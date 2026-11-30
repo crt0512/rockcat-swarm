@@ -10,7 +10,7 @@ One file per protocol family. A family is a bunch of devices that talk the same 
 | sova | Sova membrane, Sova MK | [sova.md](sova.md) | implemented, membrane tested (firmware 1.27), MK untested and without its per key light |
 | lua | Lua | [lua.md](lua.md) | implemented from roccat-tools, write only. commands accepted by a real one |
 | classic | Nyth, Tyon, Kiro, Savu, Kone EMP, Kone Pure Owl-Eye, Leadr, Kova AIMO (one table per mouse, Kova 2016 style reports) | [classic.md](classic.md) | implemented from roccat-tools (the first four) and from the Swarm monitor and modules (the rest), never seen on hardware |
-| isku | Isku, Isku FX | [isku.md](isku.md) | implemented from roccat-tools, never seen on hardware |
+| isku | Isku, Isku FX | [isku.md](isku.md) | implemented from roccat-tools, the Isku tested on hardware (fw 1.25), the FX not |
 | skeltr | Skeltr, Isku+ Force FX | [skeltr.md](skeltr.md) | implemented, the Skeltr from roccat-tools, the Force FX from the Swarm monitor and module (no light). never seen on hardware |
 | isku-plus | Isku+ | [isku-plus.md](isku-plus.md) | implemented from the Swarm monitor and module, never seen on hardware, no light |
 | kone-plus | Kone[+], Kone XTD, XTD Optical, Kone Pure, Pure Optical, Pure Military, Pure Optical Black | [kone-plus.md](kone-plus.md) | implemented from roccat-tools only, never seen on hardware |

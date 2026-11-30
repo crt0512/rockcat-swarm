@@ -239,6 +239,13 @@ std::string prefs_path();
 gui_prefs load_prefs();
 void save_prefs(const gui_prefs &p);
 void rounded_rect(cairo_t *cr, double x, double y, double w, double h, double r);
+// the path of a key in that layout: its outline if it has one (ISO enter, thumb keys), else its box moved in by inset with
+// round corners. true when it is an outline, those dont move in or out
+bool key_path(const rockcat_caps *caps, int region, cairo_t *cr, const rockcat_key &key, double inset);
+// fills a key that way. a negative inset grows it, for an outline too
+void key_fill(const rockcat_caps *caps, int region, cairo_t *cr, const rockcat_key &key, double inset);
+// the layout the board pictures show right now
+int keyboard_region_shown(const app_state *s);
 int combo_type(GtkWidget *combo);
 void collect(app_state *s);
 void ensure_combo_id(GtkWidget *combo, int value);

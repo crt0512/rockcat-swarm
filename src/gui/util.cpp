@@ -114,4 +114,38 @@ void rounded_rect(cairo_t *cr, double x, double y, double w, double h, double r)
     cairo_close_path(cr);
 }
 
+bool key_path(const rockcat_caps *caps, int region, cairo_t *cr, const rockcat_key &key, double inset)
+{
+    int xy[24];
+    const int n = std::min(rockcat_keyboard_key_outline(caps, region, key.name, xy, 12), 12);
+    if (n < 3) {
+        rounded_rect(cr, key.x + inset, key.y + inset, key.w - 2 * inset, key.h - 2 * inset, 3);
+        return false;
+    }
+    cairo_new_sub_path(cr);
+    for (int p = 0; p < n; ++p)
+        cairo_line_to(cr, xy[2 * p], xy[2 * p + 1]);
+    cairo_close_path(cr);
+    return true;
+}
+
+void key_fill(const rockcat_caps *caps, int region, cairo_t *cr, const rockcat_key &key, double inset)
+{
+    if (!key_path(caps, region, cr, key, inset)) {
+        cairo_fill(cr);
+        return;
+    }
+    // an outline cant be shrunk or grown by moving its corners, a stroke along it does that instead
+    cairo_save(cr);
+    if (inset < 0) {
+        cairo_fill_preserve(cr);
+        cairo_set_line_width(cr, -2 * inset);
+        cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+        cairo_stroke(cr);
+    } else {
+        cairo_fill(cr);
+    }
+    cairo_restore(cr);
+}
+
 } // namespace gui

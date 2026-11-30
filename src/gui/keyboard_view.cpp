@@ -125,11 +125,24 @@ const rockcat_key *key_at(app_state *s, GtkWidget *w, double px, double py)
     const keyboard_art *k = s->kb;
     double x = 0, y = 0;
     to_keys(k, w, px, py, &x, &y);
-    for (int i = 0; i < k->key_count; ++i)
-        if (x >= k->keys[i].x && x < k->keys[i].x + k->keys[i].w && y >= k->keys[i].y && y < k->keys[i].y + k->keys[i].h)
-            return &k->keys[i];
+    for (int i = 0; i < k->key_count; ++i) {
+        const rockcat_key &key = k->keys[i];
+        if (!(x >= key.x && x < key.x + key.w && y >= key.y && y < key.y + key.h))
+            continue;
+        // a key with an outline only counts inside it: the box of an ISO enter covers the notch the key next to it sits in
+        int xy[24];
+        const int n = std::min(rockcat_keyboard_key_outline(s->caps, k->region, key.name, xy, 12), 12);
+        bool inside = n < 3;
+        for (int a = 0, b = n - 1; a < n; b = a++)
+            if ((xy[2 * a + 1] > y) != (xy[2 * b + 1] > y) &&
+                x < xy[2 * a] + (y - xy[2 * a + 1]) * (xy[2 * b] - xy[2 * a]) / static_cast<double>(xy[2 * b + 1] - xy[2 * a + 1]))
+                inside = !inside;
+        if (inside)
+            return &key;
+    }
     return nullptr;
 }
+
 
 bool has_light(const app_state *s, const rockcat_key &key)
 {
@@ -320,8 +333,7 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
             continue;
         const rockcat_color &c = frame[static_cast<size_t>(key.led)];
         cairo_set_source_rgba(cr, c.r / 255.0, c.g / 255.0, c.b / 255.0, 0.55 * level * c.a / 255.0);
-        rounded_rect(cr, key.x - 1.5, key.y - 1.5, key.w + 3, key.h + 3, 3);
-        cairo_fill(cr);
+        key_fill(s->caps, k->region, cr, key, -1.5);
     }
     picture(k, cr, k->caps[set]);
     // what is printed on the keys, each in the colour of its key. without ROCCATs pictures there is no print,
@@ -350,11 +362,12 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
     // the keys that are picked, and the one under the pointer
     for (int i = 0; i < k->key_count; ++i) {
         const rockcat_key &key = k->keys[i];
-        bool picked = (key.led >= 0 && key.led < leds) && k->picked[static_cast<size_t>(key.led)];
+        // (on a board with one light, leds runs up to the highest key number and picked has just the one entry)
+        bool picked = key.led >= 0 && key.led < static_cast<int>(k->picked.size()) && k->picked[static_cast<size_t>(key.led)];
         bool hover = s->kb_hover == key.led;
         if (!picked && !hover)
             continue;
-        rounded_rect(cr, key.x + 0.75, key.y + 0.75, key.w - 1.5, key.h - 1.5, 3);
+        key_path(s->caps, k->region, cr, key, 0.75);
         if (picked) {
             cairo_set_source_rgba(cr, 1, 1, 1, 0.16);
             cairo_fill_preserve(cr);
@@ -432,6 +445,11 @@ void keyboard_draw_board(app_state *s, GtkWidget *w, cairo_t *cr, const std::fun
 const rockcat_key *keyboard_key_at(app_state *s, GtkWidget *w, double x, double y)
 {
     return s->kb ? key_at(s, w, x, y) : nullptr;
+}
+
+int keyboard_region_shown(const app_state *s)
+{
+    return s->kb ? s->kb->region : 0;
 }
 
 int keyboard_key_count(app_state *s, const rockcat_key **keys)

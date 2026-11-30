@@ -28,6 +28,7 @@ Protocol notes per family: [docs/protocol/](docs/protocol/).
 - [x] **Ryos MK FX** - `1E7D:2FDA`, module `RYOS_MK_FX` v1.2128 (4.7 MB) - tested, firmware 1.31
 - [x] **Ryos MK Pro** - `1E7D:3232`, no Swarm module - tested, firmware 1.26
 - [x] **Sova** - `1E7D:2F76`, module `SOVA_MEMBRANE` v1.1128 (4.9 MB) - tested, firmware 1.27 (membrane)
+- [x] **Isku** - `1E7D:319C`, no Swarm module - tested, firmware 1.25 (no talk fx yet obviously)
 
 ## Assumed to Work
 
@@ -45,6 +46,7 @@ Protocol notes per family: [docs/protocol/](docs/protocol/).
 - [x] **Ryos TKL** - `1E7D:3106`, no Swarm module - untested, the MK FX / MK Pro reports
 - [x] **Ryos TKL Pro** - `1E7D:316A`, no Swarm module - untested, the MK Pro reports
 - [x] **Sova** - `1E7D:2F94`, module `SOVA_MECHANICAL` v1.1128 (4.9 MB) - untested, treated like the tested membrane one, should technically support per key lighting but not sure, treated like membranes one backlight for now
+- [x] **Isku FX** - `1E7D:3264`, no Swarm module - untested, keys and macros are the same reports as the tested Isku, only the colour light is from roccat-tools alone
 
 ## Might Work
 
@@ -70,8 +72,6 @@ Protocol notes per family: [docs/protocol/](docs/protocol/).
 
 ### Keyboard
 
-- [x] **Isku** - `1E7D:319C`, no Swarm module - untested
-- [x] **Isku FX** - `1E7D:3264`, no Swarm module - untested
 - [x] **Magma** - `1E7D:3124`, module `MAGMA` v1.0009 (5.1 MB) - untested, from the Swarm monitor and module (the Vulcan Pro family): 5 profiles, keys on three layers, the 5 colour zones (which key is in which zone is a guess), effects
 - [x] **Magma Mini** - `1E7D:69A0`, module `MAGMA_MINI` v1.0000 (2.3 MB) - untested, from the Swarm monitor and module (the Vulcan Pro family): 5 profiles, keys on three layers, the 5 colour zones (which key is in which zone is a guess), effects
 - [x] **Pyro** - `1E7D:314C`, module `PYRO` v1.0009 (5.1 MB) - untested, from the Swarm monitor and module (the Vulcan Pro family): 5 profiles, keys on three layers, per key colour, effects. no macros, no light from the pc

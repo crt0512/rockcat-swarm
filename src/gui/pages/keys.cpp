@@ -506,9 +506,8 @@ gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer data)
         const bool picked = key.led == k->selected, hover = key.led == k->hover;
         if (mine) {
             // a key that does something else than it did out of the box: tinted, with what it does now written on it
-            rounded_rect(cr, key.x + 1, key.y + 1, key.w - 2, key.h - 2, 3);
             cairo_set_source_rgba(cr, 0.20, 0.55, 0.95, 0.55);
-            cairo_fill(cr);
+            key_fill(s->caps, keyboard_region_shown(s), cr, key, 1);
             rockcat_assignment a{};
             get(s, k->layer, key.led, &a);
             std::string text = does(s->caps, a);
@@ -526,7 +525,7 @@ gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer data)
             cairo_restore(cr);
         }
         if (picked || hover) {
-            rounded_rect(cr, key.x + 0.75, key.y + 0.75, key.w - 1.5, key.h - 1.5, 3);
+            key_path(s->caps, keyboard_region_shown(s), cr, key, 0.75);
             cairo_set_line_width(cr, picked ? 2 : 1);
             cairo_set_source_rgba(cr, 1, 1, 1, picked ? 0.95 : 0.55);
             cairo_stroke(cr);

@@ -1283,7 +1283,7 @@ static int isku_checks()
             return 1;
         CHECK(rockcat_profile_get_input(p, 1, 0x0f, &a) == ROCKCAT_OK && a.type == 0xb8 && a.param1 == 0x01 && a.param2 == 0x06);
         CHECK(rockcat_profile_get_input(p, 1, 0x1e, &a) == ROCKCAT_OK && a.type == 0xb0);
-        CHECK(rockcat_profile_get_input(p, 0, 0x1e, &a) == ROCKCAT_OK && a.type == 0xef); // T1 itself untouched
+        CHECK(rockcat_profile_get_input(p, 0, 0x1e, &a) == ROCKCAT_OK && a.type == 0xb1); // T1 itself untouched, profile down
         CHECK(rockcat_profile_get_input(p, 0, 0x30, &a) == ROCKCAT_OK && a.type == 0xa1);
         rockcat_macro back;
         CHECK(rockcat_profile_get_macro(dev, p, 1, 0, &back) == ROCKCAT_OK && back.count == 2 && back.button == 5 &&
@@ -1296,8 +1296,13 @@ static int isku_checks()
             CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_BREATHING);
             CHECK(rockcat_profile_get_led(p, 0, &c, &en) == ROCKCAT_OK && c.r == 255 && c.b == 0 && en == 1);
         }
+        // a slot nobody wrote to comes back all ff, report id too: no macro, not an error
+        CHECK(rockcat_profile_get_macro(dev, p, 0, 1, &back) == ROCKCAT_OK && back.count == 0);
         CHECK(rockcat_profile_reset_inputs(p) == ROCKCAT_OK);
-        CHECK(rockcat_profile_get_input(p, 1, 0x0f, &a) == ROCKCAT_OK && a.type == 0xef && a.param1 == 0);
+        // out of the box a key holds its own HID usage (Q is 14), not roccat-tools' ef placeholder
+        CHECK(rockcat_profile_get_input(p, 1, 0x0f, &a) == ROCKCAT_OK && a.type == 0x14 && a.param1 == 0);
+        CHECK(rockcat_profile_get_input(p, 1, 0x1e, &a) == ROCKCAT_OK && a.type == 0xb8 && a.param2 == 0x39); // Caps Lock
+        CHECK(rockcat_profile_get_input(p, 0, 0x00, &a) == ROCKCAT_OK && a.type == 0xd3); // M1 shift+1
         rockcat_profile_free(p);
         rockcat_close(dev);
     }

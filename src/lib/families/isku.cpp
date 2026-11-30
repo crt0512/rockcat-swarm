@@ -1,7 +1,8 @@
 // Isku and Isku FX, the keyboards from before the Ryos. no layer of every key here: only the keys around the edges can be
 // set (M keys, the 20 keys of the Easy-Shift zone, thumb keys, F keys, media keys, Caps Lock), each group in a report of its
 // own and stored column wise (all types, then all modifiers, then all keys). the FX adds a light with a colour. roccat-tools
-// (isku/libroccatisku, iskufx/libroccatiskufx), never on hardware. docs/protocol/isku.md
+// (isku/libroccatisku, iskufx/libroccatiskufx). the Isku read, written and restored on a real one (fw 1.25), the FX
+// never on hardware. docs/protocol/isku.md
 
 #include "../internal.h"
 #include "../keyboards.h"
@@ -45,7 +46,41 @@ const part &pt(uint16_t pid, int p)
 
 // key indices
 constexpr int K_M = 0x00, K_ZONE = 0x0a, K_THUMB = 0x1e, K_F = 0x24, K_MEDIA = 0x30, K_CAPS = 0x38;
-constexpr uint8_t STANDARD = 0xef; // "does what is printed on it", what every key has out of the box
+
+// what the keys do out of the box, per column report: types, then modifiers, then keys. read off a real Isku (fw 1.25),
+// the same on all 5 profiles wherever nobody had put a macro. a key that does what is printed on it holds its own HID
+// usage as the type. roccat-tools writes ef ("standard") for that, a placeholder of its profile files the keyboard never shows
+struct factory_part {
+    int part;
+    uint8_t types[20], mods[20], keys[20];
+};
+const factory_part FACTORY[] = {
+    // F1 to F12
+    {P_FUNCTION, {0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45}, {}, {}},
+    // M1 to M5 shift+1 to shift+5, with Easy-Shift ctrl+1 to ctrl+5
+    {P_MACROKEYS, {0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xdb, 0xdc}, {}, {}},
+    // the Easy-Shift zone: 1 to 5, Q to T, A to G, Z to B
+    {P_EASYZONE, {0x1e, 0x1f, 0x20, 0x21, 0x22, 0x14, 0x1a, 0x08, 0x15, 0x17, 0x04, 0x16, 0x07, 0x09, 0x0a, 0x1d, 0x1b, 0x06, 0x19, 0x05}, {}, {}},
+    // mute, volume down, volume up, play/pause, previous, next, browser, my computer
+    {P_MEDIA, {0xa0, 0xa2, 0xa1, 0xa4, 0xa5, 0xa6, 0xa8, 0xa9}, {}, {}},
+    // T1 profile down, T2 open driver, T3 profile up. with Easy-Shift: Caps Lock (Caps Lock itself is Easy-Shift), player, email
+    {P_THUMB, {0xb1, 0xdd, 0xb0, 0xb8, 0xcb, 0xc0}, {}, {0, 0, 0, 0x39, 0, 0}},
+};
+
+// fills the key columns of a report (or the Caps Lock byte) with the factory content
+void put_factory(int p, uint8_t *b, int count)
+{
+    if (!count) {
+        b[3] = 0xff; // Caps Lock: Easy-Shift
+        return;
+    }
+    for (const factory_part &f : FACTORY)
+        if (f.part == p) {
+            std::copy(f.types, f.types + count, b + 3);
+            std::copy(f.mods, f.mods + count, b + 3 + count);
+            std::copy(f.keys, f.keys + count, b + 3 + 2 * count);
+        }
+}
 
 // light. Isku: [10 0a profile ? ? brightness dim minutes sum]. FX: [10 10 profile on breathing colourtype index r g b
 // brightness dim minutes talkfx sum]
@@ -112,15 +147,17 @@ int macro_read(rockcat_device *dev, int profile, int index, rockcat_macro *m)
         return r;
     std::vector<uint8_t> b(MACRO_SIZE, 0);
     b[0] = REPORT_MACRO;
-    r = get_raw(dev, b.data(), b.size());
-    if (r != ROCKCAT_OK)
+    r = dev->io->get_feature(b.data(), b.size());
+    if (r < 0)
         return r;
     std::memset(m, 0, sizeof *m);
     m->profile = static_cast<uint8_t>(profile);
     m->button = static_cast<uint8_t>(index);
-    // erased flash: no macro
+    // erased flash: no macro. the real one sends all ff for that, the report id too (seen on fw 1.25)
     if (b[MM_PROFILE] == 0xff && b[MM_INDEX] == 0xff)
         return ROCKCAT_OK;
+    if (b[0] != REPORT_MACRO)
+        return ROCKCAT_ERR_PROTOCOL;
     if (!checksum_ok(b.data(), b.size()))
         return ROCKCAT_ERR_CHECKSUM;
     m->loop = b[MM_LOOP];
@@ -386,22 +423,18 @@ struct isku_profile final : rockcat_profile {
         return ROCKCAT_OK;
     }
 
-    static rockcat_assignment factory(int part)
+    rockcat_assignment factory(spot s) const
     {
-        return part == P_CAPS ? rockcat_assignment{0xff, 0, 0} : rockcat_assignment{STANDARD, 0, 0};
+        const int n = P(s.part).count;
+        std::vector<uint8_t> b(P(s.part).size, 0);
+        put_factory(s.part, b.data(), n);
+        return n ? rockcat_assignment{b[3 + s.col], b[3 + n + s.col], b[3 + 2 * n + s.col]} : rockcat_assignment{b[3], 0, 0};
     }
 
     int reset_inputs() override
     {
         for (int p : {P_FUNCTION, P_CAPS, P_MACROKEYS, P_EASYZONE, P_MEDIA, P_THUMB}) {
-            const int n = P(p).count;
-            uint8_t *b = raw[p].data();
-            if (!n) {
-                b[3] = factory(p).type;
-            } else {
-                std::fill(b + 3, b + 3 + n, STANDARD);
-                std::fill(b + 3 + n, b + 3 + 3 * n, 0);
-            }
+            put_factory(p, raw[p].data(), P(p).count);
             dirty[p] = true;
         }
         return ROCKCAT_OK;
@@ -426,7 +459,7 @@ struct isku_profile final : rockcat_profile {
         spot s = find(layer, input);
         if (s.part < 0)
             return ROCKCAT_ERR_UNSUPPORTED;
-        *a = factory(s.part);
+        *a = factory(s);
         return ROCKCAT_OK;
     }
 
@@ -579,7 +612,7 @@ constexpr uint32_t bit(int n)
 
 const device_desc DEVICES[] = {
     {PID_ISKU, "ROCCAT Isku", &ISKU_FAMILY, nullptr, 0x08,
-     {ROCKCAT_KIND_KEYBOARD, "isku", ROCKCAT_TESTED_NO, "", ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, PROFILES, INPUTS, 2, 0, 0, 0,
+     {ROCKCAT_KIND_KEYBOARD, "isku", ROCKCAT_TESTED_HARDWARE, "1.25", ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, PROFILES, INPUTS, 2, 0, 0, 0,
       0, 0, {0}, 0, 0, 0, 0, -1},
      &ISKU_KEYBOARD},
     {PID_ISKU_FX, "ROCCAT Isku FX", &ISKU_FAMILY, nullptr, 0x08,
@@ -590,7 +623,7 @@ const device_desc DEVICES[] = {
 };
 const device_registration reg(DEVICES, static_cast<int>(sizeof DEVICES / sizeof DEVICES[0]));
 
-// pretend Isku / Isku FX: every key standard, Caps Lock Easy-Shift, brightness 3, 15 minutes, the FX in roccat blue
+// pretend Isku / Isku FX: keys as they come out of the box, brightness 3, 15 minutes, the FX in roccat blue
 struct isku_sim final : transport {
     const uint16_t pid;
     uint8_t active = 0, select_a = 0, select_b = 0;
@@ -609,10 +642,8 @@ struct isku_sim final : transport {
                 b[0] = q.id;
                 b[1] = static_cast<uint8_t>(q.size);
                 b[2] = prof;
-                if (q.count)
-                    std::fill(b.begin() + 3, b.begin() + 3 + q.count, STANDARD);
-                if (i == P_CAPS)
-                    b[3] = 0xff;
+                if (q.count || i == P_CAPS)
+                    put_factory(i, b.data(), q.count);
                 if (i == P_KEYMASK)
                     b[3] = 0x3f;
                 if (i == P_LIGHT && pid == PID_ISKU_FX) {
@@ -663,8 +694,7 @@ struct isku_sim final : transport {
                 if (it != macros.end()) {
                     out = it->second;
                 } else {
-                    out.assign(MACRO_SIZE, 0xff);
-                    out[0] = REPORT_MACRO;
+                    out.assign(MACRO_SIZE, 0xff); // an empty slot, report id and all, like the real one
                 }
                 break;
             }

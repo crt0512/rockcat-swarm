@@ -1,6 +1,6 @@
 # rockcat-swarm
 
-ROCCAT Swarm, but open source and on linux, because Turtle Beach kinda killed Swarm and you cant even download it anymore without extracting links from their CDN.
+ROCCAT Swarm, but open source and on linux, because Turtle Beach kinda killed Swarm and you cant even download it and its modules anymore without extracting links from their CDN.
 
 <p align="center"><img src="data/rockcat-swarm.svg" alt="rockcat-swarm icon" width="128"></p>
 
@@ -23,7 +23,7 @@ It comes in three parts:
 
 ## What works
 
-TLDR: 56 devices, 6 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into tested and working, assumed to work (siblings of tested ones), might work, basics might work and todo.
+TLDR: 56 devices, 7 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into tested and working, assumed to work (siblings of tested ones), might work, basics might work and todo.
 
 Tested on a real hardware:
 
@@ -33,6 +33,7 @@ Tested on a real hardware:
 - **ROCCAT Sova** membrane (`1e7d:2f76`)
 - **ROCCAT Lua** (`1e7d:2c2e`)
 - **ROCCAT Nyth** black (`1e7d:2e7c`)
+- **ROCCAT Isku** (`1e7d:319c`)
 
 Soon to be tested/supported hardware (I made bad financial decissions) :
 - Mice
@@ -40,16 +41,15 @@ Soon to be tested/supported hardware (I made bad financial decissions) :
     - Kova Aimo (Aka. Kova Remastered)
     - Kone Aimo
     - Kone Pure (Military)
-    - Kone XTD
 - Keyboards
     - Sova MK
-    - Isku
     - Horde Aimo
     - Vulkan 122 Aimo
     - Valo (their first 2009 Keyboard)
 
-The Roccat Leadr would've also been on that list but some doofus overbid me on the only reasonably priced one I could find. **IF YOU HAVE ONE AND DONT WANT IT ANYMORE ILL HAPPILY TAKE IT OFF YOUR HANDS** 
-All above are currently being shipped to me and should therefore soon gain verified support.
+The Following used to be on this list but either I was overbid or the seller cancelled/didnt ship the product :
+- Roccat Leadr (If you have one I am begging you I'll buy it off you)
+- Roccat Kone XTD
 
 ## Building
 

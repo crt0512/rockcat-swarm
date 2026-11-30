@@ -46,6 +46,9 @@ void on_group_right(GtkButton *, gpointer d) { apply_group_color(static_cast<app
 
 uint8_t current_effect(app_state *s)
 {
+    // no effects to choose from (Isku): the light is simply on
+    if (!s->effect)
+        return ROCKCAT_EFFECT_FULLY_LIT;
     int e = combo_type(s->effect);
     return e < 0 ? 0 : static_cast<uint8_t>(e);
 }
@@ -423,6 +426,72 @@ void on_shift_toggled(GObject *, GParamSpec *, gpointer data)
     update_effect_ui(s);
 }
 
+// the values a 0 to 255 setting really keeps, asked of a throwaway copy of the profile. empty when it keeps them all (or
+// nearly), a handful when the device only has steps (the Isku: off and 1 to 5)
+static std::vector<int> setting_levels(app_state *s, rockcat_setting which)
+{
+    std::vector<int> levels;
+    rockcat_profile *p = rockcat_profile_clone(s->profile);
+    if (!p)
+        return levels;
+    for (int v = 0; v < 256; ++v) {
+        int got = -1;
+        if (rockcat_profile_set_int(p, which, v) == ROCKCAT_OK && rockcat_profile_get_int(p, which, &got) == ROCKCAT_OK &&
+            std::find(levels.begin(), levels.end(), got) == levels.end())
+            levels.push_back(got);
+    }
+    rockcat_profile_free(p);
+    std::sort(levels.begin(), levels.end());
+    if (levels.size() > 16)
+        levels.clear();
+    return levels;
+}
+
+static const std::vector<int> *levels_of(GtkRange *r)
+{
+    return static_cast<const std::vector<int> *>(g_object_get_data(G_OBJECT(r), "rc-levels"));
+}
+
+// dragging or keys land on the nearest level the device has
+static gboolean on_level_change(GtkRange *r, GtkScrollType, gdouble value, gpointer)
+{
+    const std::vector<int> &lv = *levels_of(r);
+    int best = lv.front();
+    for (int l : lv)
+        if (std::fabs(l - value) < std::fabs(best - value))
+            best = l;
+    gtk_range_set_value(r, best);
+    return TRUE;
+}
+
+// the number over the slider: Off, then the step the device counts in
+static gchar *on_level_format(GtkScale *scale, gdouble value, gpointer)
+{
+    const std::vector<int> &lv = *levels_of(GTK_RANGE(scale));
+    for (size_t i = 0; i < lv.size(); ++i)
+        if (static_cast<int>(value + 0.5) == lv[i])
+            return i == 0 && lv[i] == 0 ? g_strdup("Off") : g_strdup_printf("%d", static_cast<int>(i));
+    return g_strdup_printf("%d", static_cast<int>(value));
+}
+
+// a 0 to 255 slider for a brightness. when the device only has a few steps, it snaps to them and counts them
+static GtkWidget *brightness_scale(app_state *s, rockcat_setting which)
+{
+    GtkWidget *w = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 255, 1);
+    gtk_widget_set_hexpand(w, TRUE);
+    std::vector<int> lv = setting_levels(s, which);
+    if (lv.size() < 2)
+        return w;
+    for (int l : lv)
+        gtk_scale_add_mark(GTK_SCALE(w), l, GTK_POS_BOTTOM, nullptr);
+    gtk_range_set_increments(GTK_RANGE(w), lv[1] - lv[0], lv[1] - lv[0]);
+    g_object_set_data_full(G_OBJECT(w), "rc-levels", new std::vector<int>(lv),
+                           [](gpointer d) { delete static_cast<std::vector<int> *>(d); });
+    g_signal_connect(w, "change-value", G_CALLBACK(on_level_change), nullptr);
+    g_signal_connect(w, "format-value", G_CALLBACK(on_level_format), nullptr);
+    return w;
+}
+
 GtkWidget *build_illumination_page(app_state *s)
 {
     const rockcat_caps *caps = s->caps;
@@ -452,29 +521,32 @@ GtkWidget *build_illumination_page(app_state *s)
     gtk_grid_set_column_spacing(GTK_GRID(eg), 12);
     gtk_grid_set_row_spacing(GTK_GRID(eg), 8);
     int row = 0;
-    s->effect = gtk_combo_box_text_new();
-    for (int e = 0; e < 32; ++e) {
-        const char *name = rockcat_effect_name(static_cast<uint8_t>(e));
-        if (!name || !((caps->effects >> e) & 1))
-            continue;
-        char id[8], text[64];
-        std::snprintf(id, sizeof id, "%d", e);
-        std::snprintf(text, sizeof text, pc_only(s, e) ? "%s  (engine)" : "%s", name);
-        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->effect), id, text);
+    // a light that only knows how bright it is (Isku) gets no effect list at all
+    if (caps->effects || engine) {
+        s->effect = gtk_combo_box_text_new();
+        for (int e = 0; e < 32; ++e) {
+            const char *name = rockcat_effect_name(static_cast<uint8_t>(e));
+            if (!name || !((caps->effects >> e) & 1))
+                continue;
+            char id[8], text[64];
+            std::snprintf(id, sizeof id, "%d", e);
+            std::snprintf(text, sizeof text, pc_only(s, e) ? "%s  (engine)" : "%s", name);
+            gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->effect), id, text);
+        }
+        g_signal_connect(s->effect, "changed", G_CALLBACK(on_effect_changed), s);
+        GtkWidget *effbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+        gtk_box_pack_start(GTK_BOX(effbox), s->effect, TRUE, TRUE, 0);
+        if (engine) {
+            s->render_engine = gtk_check_button_new_with_label("Render with rockcat engine");
+            gtk_widget_set_tooltip_text(s->render_engine,
+                                        "The PC draws the effect (the mouse stores AIMO). Needed for a custom "
+                                        "Easy-Shift[+] colour; requires the engine to run.");
+            g_signal_connect(s->render_engine, "toggled", G_CALLBACK(on_render_toggled), s);
+            gtk_box_pack_start(GTK_BOX(effbox), s->render_engine, FALSE, FALSE, 0);
+        }
+        gtk_grid_attach(GTK_GRID(eg), label("EFFECT"), 0, row, 1, 1);
+        gtk_grid_attach(GTK_GRID(eg), effbox, 1, row++, 1, 1);
     }
-    g_signal_connect(s->effect, "changed", G_CALLBACK(on_effect_changed), s);
-    GtkWidget *effbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-    gtk_box_pack_start(GTK_BOX(effbox), s->effect, TRUE, TRUE, 0);
-    if (engine) {
-        s->render_engine = gtk_check_button_new_with_label("Render with rockcat engine");
-        gtk_widget_set_tooltip_text(s->render_engine,
-                                    "The PC draws the effect (the mouse stores AIMO). Needed for a custom "
-                                    "Easy-Shift[+] colour; requires the engine to run.");
-        g_signal_connect(s->render_engine, "toggled", G_CALLBACK(on_render_toggled), s);
-        gtk_box_pack_start(GTK_BOX(effbox), s->render_engine, FALSE, FALSE, 0);
-    }
-    gtk_grid_attach(GTK_GRID(eg), label("EFFECT"), 0, row, 1, 1);
-    gtk_grid_attach(GTK_GRID(eg), effbox, 1, row++, 1, 1);
     if (has_setting(s, ROCKCAT_SET_EFFECT_SPEED)) {
         s->speed = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, caps->effect_speed_min, caps->effect_speed_max, 1);
         gtk_widget_set_hexpand(s->speed, TRUE);
@@ -483,8 +555,7 @@ GtkWidget *build_illumination_page(app_state *s)
         gtk_grid_attach(GTK_GRID(eg), s->speed, 1, row++, 1, 1);
     }
     if (has_setting(s, ROCKCAT_SET_BRIGHTNESS)) {
-        s->brightness = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 255, 1);
-        gtk_widget_set_hexpand(s->brightness, TRUE);
+        s->brightness = brightness_scale(s, ROCKCAT_SET_BRIGHTNESS);
         g_signal_connect(s->brightness, "value-changed", G_CALLBACK(on_light_changed), s);
         gtk_grid_attach(GTK_GRID(eg), label("BRIGHTNESS"), 0, row, 1, 1);
         gtk_grid_attach(GTK_GRID(eg), s->brightness, 1, row++, 1, 1);
@@ -536,7 +607,7 @@ GtkWidget *build_illumination_page(app_state *s)
         gtk_label_set_max_width_chars(GTK_LABEL(hint), 40);
         gtk_grid_attach(GTK_GRID(eg), hint, 0, row++, 2, 1);
     }
-    gtk_box_pack_start(GTK_BOX(right), box_panel("LIGHTING EFFECT", eg), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(right), box_panel(s->effect ? "LIGHTING EFFECT" : "LIGHT", eg), FALSE, FALSE, 0);
     if (caps->software_effects) {
         // filled by show_fx_options() with whatever the picked effect can be told. stays away for effects without settings
         s->fx_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -656,10 +727,12 @@ GtkWidget *build_illumination_page(app_state *s)
         gtk_box_pack_start(GTK_BOX(mb), label("minutes, 0 = never", "rc-hint"), FALSE, FALSE, 0);
         s->idle_style = gtk_combo_box_text_new();
         gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->idle_style), "0", "Dim");
-        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->idle_style), "1", "Starlit sky");
-        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->idle_style), "3", "Fall asleep");
-        s->idle_brightness = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 255, 1);
-        gtk_widget_set_hexpand(s->idle_brightness, TRUE);
+        // the Isku can only dim
+        if (has_setting(s, ROCKCAT_SET_IDLE_STYLE)) {
+            gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->idle_style), "1", "Starlit sky");
+            gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->idle_style), "3", "Fall asleep");
+        }
+        s->idle_brightness = brightness_scale(s, ROCKCAT_SET_IDLE_BRIGHTNESS);
         gtk_grid_attach(GTK_GRID(ig), label("AFTER"), 0, 0, 1, 1);
         gtk_grid_attach(GTK_GRID(ig), mb, 1, 0, 1, 1);
         gtk_grid_attach(GTK_GRID(ig), label("THEN"), 0, 1, 1, 1);

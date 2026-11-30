@@ -402,14 +402,16 @@ void print_keys(const rockcat_caps *caps, const rockcat_profile *p)
     std::printf("Profile %d keys (second column: with Easy-Shift[+] held, or with Fn where it says so)\n", rockcat_profile_index(p) + 1);
     for (int input = 0; input < caps->input_count; ++input) {
         rockcat_assignment a{}, b{};
-        if (rockcat_profile_get_input(p, 0, input, &a) != ROCKCAT_OK)
+        // the Isku's Easy-Shift zone (1 to 5, Q to T, A to G, Z to B) can only be set with Easy-Shift held
+        const bool normal = rockcat_profile_get_input(p, 0, input, &a) == ROCKCAT_OK;
+        if (!normal && rockcat_profile_get_input(p, 1, input, &b) != ROCKCAT_OK)
             continue; // no key in that slot
-        std::string second;
+        std::string first = normal ? key_assignment(caps, a) : "(fixed)", second;
         if (rockcat_profile_get_input(p, 1, input, &b) == ROCKCAT_OK)
             second = key_assignment(caps, b);
         else if (caps->layer_count > 2 && rockcat_profile_get_input(p, 2, input, &b) == ROCKCAT_OK)
             second = "fn: " + key_assignment(caps, b);
-        std::printf("  %-10s %-24s %s\n", rockcat_input_label(caps, input), key_assignment(caps, a).c_str(), second.c_str());
+        std::printf("  %-10s %-24s %s\n", rockcat_input_label(caps, input), first.c_str(), second.c_str());
     }
 }
 

@@ -3,6 +3,9 @@
 #include "internal.h"
 #include "keyboards.h"
 
+#include <algorithm>
+#include <cstring>
+
 #include "keyboards/ryos_mk_fx.inc"
 
 const keyboard_layout RYOS_MK_FX_KEYBOARD = {RYOS_MK_FX_REGIONS, static_cast<int>(sizeof RYOS_MK_FX_REGIONS / sizeof RYOS_MK_FX_REGIONS[0]), 693, 368};
@@ -49,6 +52,29 @@ int rockcat_keyboard_keys(const rockcat_caps *caps, int region, const rockcat_ke
                 *keys = d->keyboard->regions[i].keys;
             return d->keyboard->regions[i].count;
         }
+    return 0;
+}
+
+int rockcat_keyboard_key_outline(const rockcat_caps *caps, int region, const char *name, int *xy, int max_points)
+{
+    const device_desc *d = device_of(caps);
+    const keyboard_region *r = nullptr;
+    for (int i = 0; d && d->keyboard && i < d->keyboard->region_count; ++i)
+        if (d->keyboard->regions[i].id == region)
+            r = &d->keyboard->regions[i];
+    if (!r || !name)
+        return 0;
+    for (int i = 0; i < r->outline_count; ++i) {
+        const key_outline &o = r->outlines[i];
+        if (std::strcmp(o.name, name) != 0)
+            continue;
+        if (xy)
+            for (int p = 0; p < std::min(o.points, max_points); ++p) {
+                xy[2 * p] = o.xy[2 * p];
+                xy[2 * p + 1] = o.xy[2 * p + 1];
+            }
+        return o.points;
+    }
     return 0;
 }
 

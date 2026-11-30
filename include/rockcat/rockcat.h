@@ -515,6 +515,10 @@ ROCKCAT_API const char *rockcat_keyboard_region_name(const rockcat_caps *caps, i
 ROCKCAT_API int rockcat_keyboard_size(const rockcat_caps *caps, int *width, int *height);
 /* points *keys at the key table of that layout and returns its length */
 ROCKCAT_API int rockcat_keyboard_keys(const rockcat_caps *caps, int region, const rockcat_key **keys);
+/* a key that is no box on the picture in that layout (ISO enter, thumb keys): writes up to max_points x/y pairs of its
+ * outline into xy, in the same space as x/y/w/h (its box is the box around them), and returns how many points it has.
+ * 0 for a key that is just its box. never more than 12 */
+ROCKCAT_API int rockcat_keyboard_key_outline(const rockcat_caps *caps, int region, const char *name, int *xy, int max_points);
 
 /* A profile is read from the device, changed through the calls below and written back. It keeps the raw reports
  * inside, so whatever we dont understand yet goes back to the device exactly as it came. */

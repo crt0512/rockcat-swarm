@@ -1,6 +1,6 @@
 // the Isku+ table (tools/assets/kbmatrix.py out of ROCCATs Swarm) with its numbers swapped for the Isku key indices of roccat-tools:
 // M1-M5 0-4, the 20 Easy-Shift keys 0a-1d, T1-T3 1e-20, F1-F12 24-2f, Caps Lock 38. keys nothing can be set on are 100 + their Swarm number
-// name, led index, then x / y / width / height in pixels of the 1024x768 picture set
+// name, led index, then x / y / width / height in pixels of the 1024x768 picture set. outlines: name, points, x / y pairs
 static const rockcat_key ISKU_US[] = {
     {"Esc", 223, 83, 83, 24, 16},
     {"F1", 36, 131, 83, 24, 16},
@@ -111,9 +111,14 @@ static const rockcat_key ISKU_US[] = {
     {"Right", 211, 501, 202, 24, 23},
     {"Num_0", 101, 531, 202, 50, 23},
     {"Num_.", 135, 580, 202, 24, 23},
-    {"T1", 30, 214, 245, 28, 21},
-    {"T2", 31, 238, 245, 28, 21},
-    {"T3", 32, 260, 245, 28, 21},
+    {"T1", 30, 213, 245, 27, 13},
+    {"T2", 31, 237, 245, 24, 13},
+    {"T3", 32, 260, 245, 24, 13},
+};
+static const key_outline ISKU_US_OUTLINES[] = {
+    {"T1", 5, {215, 245, 240, 245, 237, 258, 224, 258, 213, 248}},
+    {"T2", 4, {240, 245, 259, 245, 261, 258, 237, 258}},
+    {"T3", 7, {260, 245, 282, 245, 284, 247, 284, 249, 274, 258, 262, 258, 260, 249}},
 };
 static const rockcat_key ISKU_DE[] = {
     {"Esc", 223, 83, 83, 24, 16},
@@ -168,7 +173,7 @@ static const rockcat_key ISKU_DE[] = {
     {"P", 180, 337, 130, 24, 23},
     {"[", 181, 361, 130, 24, 23},
     {"]", 197, 385, 130, 24, 23},
-    {"Enter", 168, 410, 157, 37, 46},
+    {"Enter", 168, 410, 130, 35, 47},
     {"Del", 234, 452, 130, 24, 23},
     {"End", 131, 477, 130, 24, 23},
     {"Pg_down", 210, 501, 130, 24, 23},
@@ -226,11 +231,17 @@ static const rockcat_key ISKU_DE[] = {
     {"Right", 211, 501, 202, 24, 23},
     {"Num_0", 101, 531, 202, 50, 23},
     {"Num_.", 135, 580, 202, 24, 23},
-    {"T1", 30, 214, 245, 28, 21},
-    {"T2", 31, 238, 245, 28, 21},
-    {"T3", 32, 260, 245, 28, 21},
+    {"T1", 30, 213, 245, 27, 13},
+    {"T2", 31, 237, 245, 24, 13},
+    {"T3", 32, 260, 245, 24, 13},
+};
+static const key_outline ISKU_DE_OUTLINES[] = {
+    {"Enter", 7, {410, 130, 445, 130, 444, 177, 416, 177, 416, 155, 413, 152, 410, 152}},
+    {"T1", 5, {215, 245, 240, 245, 237, 258, 224, 258, 213, 248}},
+    {"T2", 4, {240, 245, 259, 245, 261, 258, 237, 258}},
+    {"T3", 7, {260, 245, 282, 245, 284, 247, 284, 249, 274, 258, 262, 258, 260, 249}},
 };
 static const keyboard_region ISKU_REGIONS[] = {
-    {0, "US", ISKU_US, 112},
-    {1, "DE", ISKU_DE, 113},
+    {0, "US", ISKU_US, 112, ISKU_US_OUTLINES, 3},
+    {1, "DE", ISKU_DE, 113, ISKU_DE_OUTLINES, 4},
 };

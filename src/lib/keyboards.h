@@ -4,11 +4,20 @@
 
 #include "rockcat/rockcat.h"
 
+// a key that isnt a box on the picture (ISO enter, thumb keys): its outline, out of the POLYGON in Swarms kb_matrix.xml
+struct key_outline {
+    const char *name;
+    int points;
+    int xy[2 * 12];
+};
+
 struct keyboard_region {
     int id;           // ROCCATs number for the layout: 0 US, 1 DE, 3 FR, 5 nordic, 14 CZ
     const char *name;
     const rockcat_key *keys;
     int count;
+    const key_outline *outlines = nullptr;
+    int outline_count = 0;
 };
 
 struct keyboard_layout {
