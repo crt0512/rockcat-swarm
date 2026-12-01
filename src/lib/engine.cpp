@@ -566,6 +566,8 @@ void run_keyboard(rockcat_engine *e)
     // one colour boards (on or off per key): which keys are lit right now, for the hysteresis below
     bool mono = false;
     std::vector<char> lit;
+    // one colour boards that dim every key on their own (Sova MK): no hue, but every level and no squashing
+    bool grey = false;
     // the Easy-Shift light layer of the active profile, and whether Easy-Shift is down right now
     std::vector<rockcat_color> shift_colors;
     int shift_on = 0, shift_effect = ROCKCAT_EFFECT_FULLY_LIT;
@@ -647,6 +649,8 @@ void run_keyboard(rockcat_engine *e)
             board = kb_board{};
             board.leds = dev->desc->caps.led_count;
             mono = one_colour(dev->desc->caps);
+            grey = grey_levels(dev->desc->caps);
+            board.grey = grey;
             lit.assign(static_cast<size_t>(board.leds), 0);
             board.x.assign(static_cast<size_t>(board.leds), -1);
             board.y.assign(static_cast<size_t>(board.leds), -1);
@@ -708,8 +712,9 @@ void run_keyboard(rockcat_engine *e)
                 int brightness = 255;
                 rockcat_profile_get_int(prof, ROCKCAT_SET_BRIGHTNESS, &brightness);
                 // the brightness of a one colour board is the keyboards own business (its 6 steps dim whatever is lit,
-                // ours included). dimming the frame here would only push keys under the cut below and switch them off
-                board.level = mono ? 1.0 : brightness / 255.0;
+                // ours included). dimming the frame here would only push keys under the cut below and switch them off.
+                // a board with levels doesnt dim frames from the pc by itself (Sova MK), that one gets dimmed here
+                board.level = mono && !grey ? 1.0 : brightness / 255.0;
                 board.base.assign(static_cast<size_t>(board.leds), rockcat_color{255, 0, 0, 0});
                 for (int i = 0; i < board.leds; ++i) {
                     int on = 0;
@@ -815,7 +820,16 @@ void run_keyboard(rockcat_engine *e)
         }
         // one colour boards: every key lit or dark. a key goes on above 55 % and only off again below 45 %, otherwise the
         // keys right at the edge of a wave or a flame flicker on every frame
-        if (mono)
+        // one colour boards with levels: how bright, in the colour the board has (blue, see ONE_COLOUR_ON). the family
+        // takes the brightest channel, which is the blue one
+        if (grey)
+            for (int i = 0; i < board.leds; ++i) {
+                rockcat_color &c = frame[static_cast<size_t>(i)];
+                const int level = std::max({c.r, c.g, c.b}) * c.a / 255;
+                c = rockcat_color{255, static_cast<uint8_t>(ONE_COLOUR_ON.r * level / 255), static_cast<uint8_t>(ONE_COLOUR_ON.g * level / 255),
+                                  static_cast<uint8_t>(ONE_COLOUR_ON.b * level / 255)};
+            }
+        else if (mono)
             for (int i = 0; i < board.leds; ++i) {
                 rockcat_color &c = frame[static_cast<size_t>(i)];
                 const int level = std::max({c.r, c.g, c.b}) * c.a / 255;

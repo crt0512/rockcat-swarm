@@ -19,8 +19,10 @@ namespace {
 
 #include "sova_tables.inc"
 #include "../keyboards/sova_membrane.inc"
+#include "../keyboards/sova_mk.inc"
 
 const keyboard_layout SOVA_KEYBOARD = {SOVA_MEMBRANE_REGIONS, static_cast<int>(sizeof SOVA_MEMBRANE_REGIONS / sizeof SOVA_MEMBRANE_REGIONS[0]), 705, 415};
+const keyboard_layout SOVA_MK_KEYBOARD = {SOVA_MK_REGIONS, static_cast<int>(sizeof SOVA_MK_REGIONS / sizeof SOVA_MK_REGIONS[0]), 705, 415};
 
 constexpr uint8_t REPORT_PROFILE = 0x05, REPORT_MACRO = 0x0e, REPORT_INFO = 0x0f;
 // inputs are Swarms numbers, which are the slots of the primary report for 0 to 143 (checked on a real one: every slot
@@ -71,41 +73,109 @@ constexpr int EFFECTS[][2] = {
     {ROCKCAT_EFFECT_HEARTBEAT, 4}, {ROCKCAT_EFFECT_IMPULSE, 5},   {ROCKCAT_EFFECT_HEATMAP, 6},
 };
 
-// where each key lives besides the primary report. out of roccat-tools (sova_key_relations.c), but matched to Swarms numbers by
-// the order of the keys: roccat-tools has Z, U and Y in the wrong slots, the real keyboard agrees with Swarm
+// where each key lives besides the primary report. the reports list the keys in the same order on both boards, only the slot of
+// each key differs: the membrane mixes them up, the MK goes column by column like the Ryos. the order is roccat-tools
+// (sova_key_relations.c), the membrane numbers are matched to Swarm by that order (roccat-tools has Z, U and Y in the wrong
+// slots, the real keyboard agrees with Swarm). the MK numbers come from the usages its slots held on a real one
 constexpr int FUNCTION_KEYS = 15, ZONE_KEYS = 40;
-constexpr uint8_t FUNCTION_INPUT[FUNCTION_KEYS] = {72, 17, 25, 50, 43, 32, 24, 16, 73, 41, 49, 64, 96, 80, 81};
-constexpr uint8_t ZONE_INPUT[ZONE_KEYS] = {79, 71, 63, 55, 47,  34, 26,  18, 74, 42, 0,   119, 1,   2,  3,  35, 27, 19, 75, 83,
-                                           127, 135, 143, 4, 5, 37, 29, 21, 77, 85, 6, 15, 23, 31, 39, 38, 30, 22, 86, 94};
-constexpr int ESC_INPUT = 120, CAPS_INPUT = 225, FN_INPUT = 241;
+// Caps Lock and Fn are outside the slots on the membrane (Swarm gives them 225 and 241). on the MK they have a slot (holding
+// 39 and e7), Caps Lock still lives in the extra report like on the Ryos
+constexpr int CAPS_INPUT = 225, FN_INPUT = 241;
+
+struct sova_model {
+    uint16_t pid;
+    const keyboard_layout *keyboard;
+    const uint8_t *factory_primary;
+    uint8_t function[FUNCTION_KEYS]; // F1 to F12, Print, Insert, Del
+    uint8_t zone[ZONE_KEYS];         // 1 to 0, Q to P, A to L, Ö (german), Z to M, comma, dot, minus
+    int esc, caps, fn;
+};
+const sova_model MODELS[] = {
+    {0x2f76, &SOVA_KEYBOARD, FACTORY_PRIMARY,
+     {72, 17, 25, 50, 43, 32, 24, 16, 73, 41, 49, 64, 96, 80, 81},
+     {79, 71, 63, 55, 47, 34, 26, 18, 74, 42, 0, 119, 1, 2, 3, 35, 27, 19, 75, 83,
+      127, 135, 143, 4, 5, 37, 29, 21, 77, 85, 6, 15, 23, 31, 39, 38, 30, 22, 86, 94},
+     120, CAPS_INPUT, FN_INPUT},
+    {0x2f94, &SOVA_MK_KEYBOARD, FACTORY_PRIMARY_MK,
+     {0, 8, 17, 16, 24, 32, 40, 49, 48, 56, 64, 72, 80, 88, 89},
+     {3, 9, 18, 19, 26, 33, 41, 50, 57, 58, 10, 11, 20, 27, 35, 43, 44, 51, 59, 66,
+      12, 21, 28, 37, 36, 45, 52, 53, 60, 67, 22, 29, 30, 38, 46, 55, 54, 62, 69, 77},
+     1, 5, 71},
+};
+constexpr int MODEL_COUNT = static_cast<int>(sizeof MODELS / sizeof MODELS[0]);
+
+int model_index(uint16_t pid)
+{
+    for (int m = 0; m < MODEL_COUNT; ++m)
+        if (MODELS[m].pid == pid)
+            return m;
+    return 0;
+}
 
 enum key_kind : uint8_t { K_NONE, K_PLAIN, K_ZONE, K_FUNCTION, K_CAPS };
 struct key_place {
     uint8_t kind = K_NONE, at = 0;
 };
 
-const key_place &place(int input)
+const key_place &place(int model, int input)
 {
-    static const struct table {
+    struct table {
         key_place key[INPUTS];
-        table()
+        explicit table(const sova_model &m)
         {
             // every slot a key of the tables sits on can be another key. Esc and Fn cant be anything else (roccat-tools)
-            for (int r = 0; r < SOVA_KEYBOARD.region_count; ++r)
-                for (int i = 0; i < SOVA_KEYBOARD.regions[r].count; ++i) {
-                    int led = SOVA_KEYBOARD.regions[r].keys[i].led;
-                    if (led >= 0 && led < SLOTS && led != ESC_INPUT)
+            for (int r = 0; r < m.keyboard->region_count; ++r)
+                for (int i = 0; i < m.keyboard->regions[r].count; ++i) {
+                    int led = m.keyboard->regions[r].keys[i].led;
+                    if (led >= 0 && led < SLOTS && led != m.esc && led != m.fn)
                         key[led] = key_place{K_PLAIN, 0};
                 }
             for (int i = 0; i < ZONE_KEYS; ++i)
-                key[ZONE_INPUT[i]] = key_place{K_ZONE, static_cast<uint8_t>(i)};
+                key[m.zone[i]] = key_place{K_ZONE, static_cast<uint8_t>(i)};
             for (int i = 0; i < FUNCTION_KEYS; ++i)
-                key[FUNCTION_INPUT[i]] = key_place{K_FUNCTION, static_cast<uint8_t>(i)};
-            key[CAPS_INPUT] = key_place{K_CAPS, 0};
+                key[m.function[i]] = key_place{K_FUNCTION, static_cast<uint8_t>(i)};
+            key[m.caps] = key_place{K_CAPS, 0};
+        }
+    };
+    static const table T[MODEL_COUNT] = {table(MODELS[0]), table(MODELS[1])};
+    static_assert(MODEL_COUNT == 2, "one table per model");
+    static const key_place none;
+    return input >= 0 && input < INPUTS ? T[model].key[input] : none;
+}
+
+// the factory report of a part, the primary one is the models own
+const uint8_t *factory_of(int model, int p)
+{
+    return p == P_PRIMARY ? MODELS[model].factory_primary : FACTORY[p];
+}
+
+// the MK lights every key on its own, one colour (blue), a brightness per key. the leds are numbered like its keys (0 to 95). the
+// membrane has one backlight and none of this
+constexpr uint16_t PID_MK = 0x2f94;
+constexpr int MK_LEDS = 96;
+constexpr uint8_t REPORT_LIGHT_CONTROL = 0x13, REPORT_FRAME = 0x18;
+
+bool is_mk(const rockcat_device *dev)
+{
+    return dev && dev->desc && dev->desc->pid == PID_MK;
+}
+
+// which of the 96 leds sit under a key of the MK table. the others stay dark (Swarm leaves them out the same way)
+bool mk_key_led(int led)
+{
+    static const struct table {
+        bool lit[MK_LEDS] = {};
+        table()
+        {
+            for (int r = 0; r < SOVA_MK_KEYBOARD.region_count; ++r)
+                for (int i = 0; i < SOVA_MK_KEYBOARD.regions[r].count; ++i) {
+                    int led = SOVA_MK_KEYBOARD.regions[r].keys[i].led;
+                    if (led >= 0 && led < MK_LEDS)
+                        lit[led] = true;
+                }
         }
     } T;
-    static const key_place none;
-    return input >= 0 && input < INPUTS ? T.key[input] : none;
+    return led >= 0 && led < MK_LEDS && T.lit[led];
 }
 
 struct sova_profile final : rockcat_profile {
@@ -118,6 +188,7 @@ struct sova_profile final : rockcat_profile {
     uint8_t *at(int p) { return raw + offset_of(p); }
     const uint8_t *at(int p) const { return raw + offset_of(p); }
     const rockcat_caps &caps() const { return desc->caps; }
+    int model() const { return model_index(desc->pid); }
     rockcat_profile *clone() const override { return new sova_profile(*this); }
 
     static bool shaped(const uint8_t *b, int p)
@@ -249,6 +320,10 @@ struct sova_profile final : rockcat_profile {
             l[L_SLEEP_AFTER] = static_cast<uint8_t>(value);
             break;
         case ROCKCAT_SET_EFFECT: {
+            // one the pc draws (the MK, see the caps): no number for it here, rockcat_profile_select_effect stores the carrier.
+            // heatmap has a number, but on the MK that number only shows the last frame from the pc
+            if (value >= 0 && value < 32 && ((caps().software_effects >> value) & 1))
+                return ROCKCAT_ERR_UNSUPPORTED;
             bool known = false;
             for (const auto &e : EFFECTS)
                 if (e[0] == value) {
@@ -266,15 +341,30 @@ struct sova_profile final : rockcat_profile {
         return ROCKCAT_OK;
     }
 
+    // the MK keeps a light per key in its profiles too (report 17 probably), nobody knows how to read it yet. until then the
+    // profile says "every key lit at full" in the blue the MK has, which is what the effects that start from the key lights
+    // (wave) need
+    int get_led(int led, rockcat_color *c, int *enabled) const override
+    {
+        if (led < 0 || led >= caps().led_count)
+            return ROCKCAT_ERR_ARGUMENT;
+        const bool lit = mk_key_led(led);
+        if (c)
+            *c = lit ? ONE_COLOUR_ON : rockcat_color{255, 0, 0, 0};
+        if (enabled)
+            *enabled = lit;
+        return ROCKCAT_OK;
+    }
+
     struct spot {
         int part = -1;
         size_t at = 0;
         bool wide = false;
     };
 
-    static spot find(int layer, int input)
+    spot find(int layer, int input) const
     {
-        const key_place &k = place(input);
+        const key_place &k = place(model(), input);
         if (layer == 0) {
             switch (k.kind) {
             case K_PLAIN:
@@ -292,7 +382,7 @@ struct sova_profile final : rockcat_profile {
         return {};
     }
 
-    bool known(int layer, int input) const { return layer >= 0 && layer < caps().layer_count && place(input).kind != K_NONE; }
+    bool known(int layer, int input) const { return layer >= 0 && layer < caps().layer_count && place(model(), input).kind != K_NONE; }
 
     int get_input(int layer, int input, rockcat_assignment *a) const override
     {
@@ -331,11 +421,11 @@ struct sova_profile final : rockcat_profile {
             // keys only, the header stays ours (profile number) and so do the bytes nobody knows in the extra report
             const size_t head = PART[p].profile_at + 1;
             if (p == P_EXTRA)
-                at(p)[3] = FACTORY[p][3];
+                at(p)[3] = factory_of(model(), p)[3];
             else if (p == P_EASYZONE)
-                std::memcpy(at(p) + head, FACTORY[p] + head, 3 * ZONE_KEYS);
+                std::memcpy(at(p) + head, factory_of(model(), p) + head, 3 * ZONE_KEYS);
             else
-                std::memcpy(at(p) + head, FACTORY[p] + head, PART[p].size - head - 2);
+                std::memcpy(at(p) + head, factory_of(model(), p) + head, PART[p].size - head - 2);
             dirty[p] = true;
         }
         return ROCKCAT_OK;
@@ -360,15 +450,15 @@ struct sova_profile final : rockcat_profile {
         spot s = find(layer, input);
         if (s.part < 0)
             return ROCKCAT_ERR_UNSUPPORTED;
-        const uint8_t *p = FACTORY[s.part] + s.at;
+        const uint8_t *p = factory_of(model(), s.part) + s.at;
         *a = s.wide ? rockcat_assignment{p[0], p[1], p[2]} : rockcat_assignment{p[0], 0, 0};
         return ROCKCAT_OK;
     }
 
     // a macro per Easy-Shift key, the slot is its place in the Easy-Shift report
-    static int macro_slot(int layer, int input)
+    int macro_slot(int layer, int input) const
     {
-        const key_place &k = place(input);
+        const key_place &k = place(model(), input);
         return layer == 1 && k.kind == K_ZONE ? k.at : -1;
     }
 
@@ -443,21 +533,74 @@ int set_active(rockcat_device *dev, uint8_t profile)
     return set_raw(dev, rep, sizeof rep, true);
 }
 
-int no_direct(rockcat_device *)
+// light from the pc, MK only. like the Ryos: [13 08 01 ...] takes the leds, [13 08 00 ...] gives them back to the profile
+int light_control(rockcat_device *dev, bool host, bool wait)
 {
-    return ROCKCAT_ERR_UNSUPPORTED;
+    if (!is_mk(dev))
+        return ROCKCAT_ERR_UNSUPPORTED;
+    const uint8_t rep[8] = {REPORT_LIGHT_CONTROL, 0x08, static_cast<uint8_t>(host ? 1 : 0)};
+    return set_raw(dev, rep, sizeof rep, wait);
 }
-int no_frame(rockcat_device *, const rockcat_color *, int)
+
+int direct_begin(rockcat_device *dev)
 {
-    return ROCKCAT_ERR_UNSUPPORTED;
+    return light_control(dev, true, true);
 }
-int no_switch(rockcat_device *, bool)
+
+int direct_end(rockcat_device *dev)
 {
-    return ROCKCAT_ERR_UNSUPPORTED;
+    return light_control(dev, false, true);
 }
-int direct_active(rockcat_device *)
+
+// nobody timed the switch on the MK, so it gets asked, just without waiting first
+int direct_switch(rockcat_device *dev, bool host)
 {
-    return 0;
+    int r = light_control(dev, host, false);
+    return r != ROCKCAT_OK ? r : wait_ready_after(dev, 0);
+}
+
+// a frame, out of Swarms monitor: [18 a1] a bit per led (on), from byte 17 a brightness per led 0 to 255, checksum. (Swarm
+// has a 255 -> 63 scale next to it, thats for something else: on the real one 63 is about a quarter and 255 is full)
+// the colour of a led doesnt matter, its brightest channel times its alpha is how bright it gets. afterwards the keyboard
+// says through 13 whether it took it (byte 6: 1 yes, 3 still busy), like the Ryos MK FX. the brightness setting of the
+// keyboard does not dim these (seen on the real one), the engine does that itself
+int direct_frame(rockcat_device *dev, const rockcat_color *colors, int count)
+{
+    if (!is_mk(dev))
+        return ROCKCAT_ERR_UNSUPPORTED;
+    if (!colors || count != MK_LEDS)
+        return ROCKCAT_ERR_ARGUMENT;
+    uint8_t rep[161] = {REPORT_FRAME, sizeof rep};
+    for (int k = 0; k < MK_LEDS; ++k) {
+        const rockcat_color &c = colors[k];
+        const int level = (std::max({c.r, c.g, c.b}) * c.a + 127) / 255;
+        if (!mk_key_led(k) || level <= 0)
+            continue;
+        rep[2 + k / 8] = static_cast<uint8_t>(rep[2 + k / 8] | (1 << (k % 8)));
+        rep[17 + k] = static_cast<uint8_t>(level);
+    }
+    put_checksum(rep, sizeof rep);
+    int r = set_raw(dev, rep, sizeof rep, false);
+    if (r != ROCKCAT_OK)
+        return r;
+    for (int i = 0; i < 200; ++i) {
+        dev->io->sleep_ms(2);
+        uint8_t check[8] = {REPORT_LIGHT_CONTROL};
+        r = get_raw(dev, check, sizeof check);
+        if (r != ROCKCAT_OK)
+            return r;
+        if (check[6] == 1)
+            return ROCKCAT_OK;
+        if (check[6] != 3)
+            return ROCKCAT_ERR_REJECTED;
+    }
+    return ROCKCAT_ERR_BUSY;
+}
+
+// nobody has seen the MK take its leds back by itself
+int direct_active(rockcat_device *dev)
+{
+    return is_mk(dev) ? 1 : 0;
 }
 
 // the event report is the Ryos one, number for number
@@ -528,8 +671,8 @@ bool type_is_function(uint8_t type)
     return names().function[type];
 }
 
-const family_ops SOVA_FAMILY = {firmware,  get_active,    set_active,   new_profile, no_direct, no_frame,  no_direct,
-                                no_switch, direct_active, decode_event, input_label, led_label, layer_label, type_label,
+const family_ops SOVA_FAMILY = {firmware,      get_active,    set_active,   new_profile, direct_begin, direct_frame, direct_end,
+                                direct_switch, direct_active, decode_event, input_label, led_label,   layer_label,  type_label,
                                 type_is_function};
 
 constexpr uint32_t bit(int n)
@@ -537,21 +680,28 @@ constexpr uint32_t bit(int n)
     return 1u << n;
 }
 
-// one backlight for the whole board on the membrane. the MK lights every key on its own (says the user, roccat-tools has no
-// report for that), until somebody finds how it does that it gets the same as the membrane
-#define SOVA_CAPS(tested, firmware)                                                                                          \
-    {ROCKCAT_KIND_KEYBOARD, "sova", tested, firmware, ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, PROFILES, INPUTS, 3, 0, 0, 0, \
-     0, 0, {0},                                                                                                              \
-     bit(ROCKCAT_EFFECT_OFF) | bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BLINKING) | bit(ROCKCAT_EFFECT_BREATHING) |  \
-         bit(ROCKCAT_EFFECT_HEARTBEAT) | bit(ROCKCAT_EFFECT_IMPULSE) | bit(ROCKCAT_EFFECT_HEATMAP),                          \
-     0, 1, 3, -1}
+// one backlight for the whole board on the membrane. the MK lights every key on its own with a brightness per key and takes
+// frames from the pc (seen on the real one, docs/protocol/sova.md): one colour with levels, so no RGB but LED_BRIGHTNESS.
+// it gets what the engine draws, while it draws the keyboard has "fully lit" stored (the carrier). heatmap is among them:
+// the MKs own heatmap only shows the last frame from the pc and does nothing when typing
+constexpr uint32_t FIRMWARE_EFFECTS = bit(ROCKCAT_EFFECT_OFF) | bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BLINKING) |
+                                      bit(ROCKCAT_EFFECT_BREATHING) | bit(ROCKCAT_EFFECT_HEARTBEAT) | bit(ROCKCAT_EFFECT_IMPULSE);
+constexpr uint32_t MK_ENGINE_EFFECTS = bit(ROCKCAT_EFFECT_WAVE) | bit(ROCKCAT_EFFECT_RIPPLE) | bit(ROCKCAT_EFFECT_HEATMAP) |
+                                       bit(ROCKCAT_EFFECT_EQUALIZER) | bit(ROCKCAT_EFFECT_FIRE) | bit(ROCKCAT_EFFECT_DRIP);
+#define SOVA_CAPS(tested, firmware, features, leds, effects, software)                                                       \
+    {ROCKCAT_KIND_KEYBOARD, "sova", tested, firmware, ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT | (features), PROFILES, INPUTS, \
+     3, leds, 0, 0, 0, 0, {0}, (effects) | (software), software, 1, 3, (software) ? ROCKCAT_EFFECT_FULLY_LIT : -1}
 
 const device_desc DEVICES[] = {
     // read, written back and switched on a real one (firmware 1.27), with the 2 ms select wait (a backup takes 0.7 s, not 5)
-    {0x2f76, "ROCCAT Sova Membrane", &SOVA_FAMILY, nullptr, 0x06, SOVA_CAPS(ROCKCAT_TESTED_HARDWARE, "1.27"), &SOVA_KEYBOARD, 2},
-    // the MK has a key table of its own in Swarm with other numbers (its led numbers, probably). the report slots are the
-    // membranes as far as roccat-tools knows, so it gets the membrane table and the membrane picture for now
-    {0x2f94, "ROCCAT Sova MK", &SOVA_FAMILY, nullptr, 0x06, SOVA_CAPS(ROCKCAT_TESTED_NO, ""), &SOVA_KEYBOARD},
+    {0x2f76, "ROCCAT Sova Membrane", &SOVA_FAMILY, nullptr, 0x06, SOVA_CAPS(ROCKCAT_TESTED_HARDWARE, "1.27", 0, 0, FIRMWARE_EFFECTS | bit(ROCKCAT_EFFECT_HEATMAP), 0),
+     &SOVA_KEYBOARD, 2},
+    // read on a real one (firmware 1.23), nothing written yet. its slots are in another order than the membranes, Swarms MK
+    // table has them right (checked key by key against the usages in the slots)
+    {0x2f94, "ROCCAT Sova MK", &SOVA_FAMILY, nullptr, 0x06, SOVA_CAPS(ROCKCAT_TESTED_HARDWARE, "1.23",
+                                                                         ROCKCAT_HAS_DIRECT_LIGHT | ROCKCAT_HAS_LED_BRIGHTNESS, MK_LEDS,
+                                                                         FIRMWARE_EFFECTS, MK_ENGINE_EFFECTS),
+     &SOVA_MK_KEYBOARD, 2},
 };
 const device_registration reg(DEVICES, static_cast<int>(sizeof DEVICES / sizeof DEVICES[0]));
 

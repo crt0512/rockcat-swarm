@@ -28,6 +28,7 @@ Protocol notes per family: [docs/protocol/](docs/protocol/).
 - [x] **Ryos MK FX** - `1E7D:2FDA`, module `RYOS_MK_FX` v1.2128 (4.7 MB) - tested, firmware 1.31
 - [x] **Ryos MK Pro** - `1E7D:3232`, no Swarm module - tested, firmware 1.26
 - [x] **Sova** - `1E7D:2F76`, module `SOVA_MEMBRANE` v1.1128 (4.9 MB) - tested, firmware 1.27 (membrane)
+- [x] **Sova MK** - `1E7D:2F94`, module `SOVA_MECHANICAL` v1.1128 (4.9 MB) - tested, firmware 1.23. per key light with a brightness per key, the effects drawn by the pc work.
 - [x] **Isku** - `1E7D:319C`, no Swarm module - tested, firmware 1.25 (no talk fx yet obviously)
 
 ## Assumed to Work
@@ -45,7 +46,6 @@ Protocol notes per family: [docs/protocol/](docs/protocol/).
 - [x] **Ryos MK Glow** - `1E7D:31CE`, no Swarm module - untested, the MK FX / MK Pro reports
 - [x] **Ryos TKL** - `1E7D:3106`, no Swarm module - untested, the MK FX / MK Pro reports
 - [x] **Ryos TKL Pro** - `1E7D:316A`, no Swarm module - untested, the MK Pro reports
-- [x] **Sova** - `1E7D:2F94`, module `SOVA_MECHANICAL` v1.1128 (4.9 MB) - untested, treated like the tested membrane one, should technically support per key lighting but not sure, treated like membranes one backlight for now
 - [x] **Isku FX** - `1E7D:3264`, no Swarm module - untested, keys and macros are the same reports as the tested Isku, only the colour light is from roccat-tools alone
 
 ## Might Work

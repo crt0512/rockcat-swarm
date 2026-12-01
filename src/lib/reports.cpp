@@ -25,7 +25,8 @@ int wait_ready(rockcat_device *dev)
     return wait_ready_after(dev, dev->wait.first_delay_ms);
 }
 
-int wait_ready_after(rockcat_device *dev, int first_delay_ms)
+// last = the status that ended the wait
+static int wait_status(rockcat_device *dev, int first_delay_ms, uint8_t *last)
 {
     dev->io->sleep_ms(first_delay_ms);
     for (int i = 0; i < dev->wait.max_polls; ++i) {
@@ -33,6 +34,7 @@ int wait_ready_after(rockcat_device *dev, int first_delay_ms)
         int r = dev->io->get_feature(status, sizeof status);
         if (r < 0)
             return r;
+        *last = status[1];
         switch (status[1]) {
         case 3: // busy
             dev->io->sleep_ms(dev->wait.poll_delay_ms);
@@ -46,6 +48,12 @@ int wait_ready_after(rockcat_device *dev, int first_delay_ms)
     return ROCKCAT_ERR_BUSY;
 }
 
+int wait_ready_after(rockcat_device *dev, int first_delay_ms)
+{
+    uint8_t last = 0;
+    return wait_status(dev, first_delay_ms, &last);
+}
+
 int set_raw(rockcat_device *dev, const uint8_t *buf, size_t len, bool wait)
 {
     if (!dev || !dev->io || !buf || len == 0)
@@ -56,11 +64,23 @@ int set_raw(rockcat_device *dev, const uint8_t *buf, size_t len, bool wait)
     return wait ? wait_ready(dev) : ROCKCAT_OK;
 }
 
+// status 4 after a select ("critical" in roccat-tools) means it was not taken: a Sova MK says that to the first select
+// after a write, still busy saving, and then hands out whatever was selected before. so that one gets sent again. a device
+// that says 4 for no reason gets the old behaviour after the third try (go ahead and read)
 int select_data(rockcat_device *dev, uint8_t a, uint8_t b)
 {
     const uint8_t sel[3] = {REPORT_CONTROL, a, b};
-    int r = set_raw(dev, sel, sizeof sel, false);
-    return r == ROCKCAT_OK ? wait_ready_after(dev, dev->wait.select_delay_ms) : r;
+    int r = ROCKCAT_OK;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        r = set_raw(dev, sel, sizeof sel, false);
+        if (r != ROCKCAT_OK)
+            return r;
+        uint8_t last = 0;
+        r = wait_status(dev, dev->wait.select_delay_ms, &last);
+        if (r != ROCKCAT_OK || last != 4)
+            return r;
+    }
+    return r;
 }
 
 void put_checksum(uint8_t *buf, size_t len)

@@ -605,6 +605,12 @@ void kb_fx_render(kb_fx *fx, const kb_board &b, double t, double dt, rockcat_col
             fx->heat[k] *= std::exp(-dt * 0.693 / cool * 2);
             if (b.x[k] < 0)
                 continue;
+            // a board that only shows brightness: from the background straight up to full. the colours below are all
+            // about as bright as each other, there the first press would already be nearly red hot
+            if (b.grey) {
+                px[k] = mix(base_of(fx, b, k), {1, 1, 1}, clamp01(fx->heat[k] / full));
+                continue;
+            }
             // a cold key has the background colour, from there it goes over green and yellow to red
             const rgb ramp[4] = {base_of(fx, b, k), {0.1, 0.9, 0.1}, {1, 0.85, 0}, {1, 0.05, 0}};
             double pos = clamp01(fx->heat[k] / full) * 3;

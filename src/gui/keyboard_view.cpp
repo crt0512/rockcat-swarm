@@ -4,6 +4,8 @@
 
 #include "app.h"
 
+#include <algorithm>
+
 namespace gui {
 
 struct keyboard_art {
@@ -331,8 +333,13 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
         const rockcat_key &key = k->keys[i];
         if (!(key.led >= 0 && key.led < leds) || !on[static_cast<size_t>(key.led)])
             continue;
+        // light adds up: the hue of the key at full, as strong as the key is bright. a key fading out fades into the
+        // picture this way, a dark colour painted over it would make it darker than an unlit key and flicker at the edge
         const rockcat_color &c = frame[static_cast<size_t>(key.led)];
-        cairo_set_source_rgba(cr, c.r / 255.0, c.g / 255.0, c.b / 255.0, 0.55 * level * c.a / 255.0);
+        const double top = std::max({c.r, c.g, c.b});
+        if (top <= 0)
+            continue;
+        cairo_set_source_rgba(cr, c.r / top, c.g / top, c.b / top, 0.55 * level * top / 255.0 * c.a / 255.0);
         key_fill(s->caps, k->region, cr, key, -1.5);
     }
     picture(k, cr, k->caps[set]);
@@ -343,11 +350,14 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
         bool lit = (key.led >= 0 && key.led < leds) && on[static_cast<size_t>(key.led)];
         double r = 0.33, g = 0.34, b = 0.36;
         if (lit) {
+            // from the grey print of an unlit key to the colour of the key, by how bright the key is. without the grey
+            // part a key just above off prints nearly black and the next frame grey again (the edge of a wave flickered)
             const rockcat_color &c = frame[static_cast<size_t>(key.led)];
             double a = level * c.a / 255.0;
-            r = c.r / 255.0 * a;
-            g = c.g / 255.0 * a;
-            b = c.b / 255.0 * a;
+            const double bright = std::max({c.r, c.g, c.b}) / 255.0 * c.a / 255.0;
+            r = r * (1 - bright) + c.r / 255.0 * a;
+            g = g * (1 - bright) + c.g / 255.0 * a;
+            b = b * (1 - bright) + c.b / 255.0 * a;
         }
         cairo_save(cr);
         cairo_rectangle(cr, key.x, key.y, key.w, key.h);

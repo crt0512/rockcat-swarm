@@ -14,6 +14,7 @@ struct kb_board {
     double aspect = 0.4;             // height of the board over its width
     std::vector<rockcat_color> base; // the colours the profile has for the keys, black where a key is off
     double level = 1;                // brightness of the profile, 0 to 1
+    bool grey = false;               // one colour with levels (Sova MK): only how bright counts, so ramps go by brightness
 };
 
 struct kb_fx;

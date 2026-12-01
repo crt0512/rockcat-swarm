@@ -125,12 +125,17 @@ const device_desc *device_at(int i);
 // the table entry a caps pointer belongs to, nullptr for a pointer that didnt come from us
 const device_desc *device_of(const rockcat_caps *caps);
 
-// what a lit led of a device without HAS_RGB reports (Ryos MK Pro, TKL Pro: blue and nothing else). the engine sends
-// this or black to those and nothing in between, so whoever shows its frames shows what the device does
+// what a lit led of a device without HAS_RGB reports (Ryos MK Pro, TKL Pro, Sova MK: blue and nothing else). the engine
+// sends this or black to those (the Sova MK: this, dimmed), so whoever shows its frames shows what the device does
 constexpr rockcat_color ONE_COLOUR_ON = {255, 0x20, 0x60, 0xff};
 inline bool one_colour(const rockcat_caps &c)
 {
     return c.led_count > 0 && !(c.features & ROCKCAT_HAS_RGB);
+}
+// a one colour board that dims every led on its own (Sova MK): no hue, but levels and not just on and off
+inline bool grey_levels(const rockcat_caps &c)
+{
+    return one_colour(c) && (c.features & ROCKCAT_HAS_LED_BRIGHTNESS);
 }
 
 // a keyboard whose led numbers are its keys (Ryos, Vulcan) and not a handful of zones (Skeltr: keys and four corners).

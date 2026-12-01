@@ -10,12 +10,13 @@ struct sova_sim final : transport {
     std::map<int, std::vector<uint8_t>> macros; // profile * 256 + slot -> whole report
     std::mutex lock;
 
-    sova_sim()
+    explicit sova_sim(uint16_t pid)
     {
         for (uint8_t p = 0; p < PROFILES; ++p)
             for (int i = 0; i < PARTS; ++i) {
                 std::vector<uint8_t> &b = data[p][i];
-                b.assign(FACTORY[i], FACTORY[i] + PART[i].size);
+                const uint8_t *f = factory_of(model_index(pid), i);
+                b.assign(f, f + PART[i].size);
                 b[PART[i].profile_at] = p;
                 // something to tell the profiles apart by: brightness goes down with every profile
                 if (i == P_LIGHT)
@@ -136,7 +137,7 @@ sova_sim &shared_sova(uint16_t pid)
     static std::map<uint16_t, sova_sim> sims;
     static std::mutex guard;
     std::lock_guard<std::mutex> g(guard);
-    return sims[pid];
+    return sims.try_emplace(pid, pid).first->second;
 }
 
 template <uint16_t PID> struct sova_door final : transport {
