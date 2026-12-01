@@ -713,8 +713,9 @@ void run_keyboard(rockcat_engine *e)
                 rockcat_profile_get_int(prof, ROCKCAT_SET_BRIGHTNESS, &brightness);
                 // the brightness of a one colour board is the keyboards own business (its 6 steps dim whatever is lit,
                 // ours included). dimming the frame here would only push keys under the cut below and switch them off.
-                // a board with levels doesnt dim frames from the pc by itself (Sova MK), that one gets dimmed here
-                board.level = mono && !grey ? 1.0 : brightness / 255.0;
+                // a board with levels doesnt dim frames from the pc by itself (Sova MK), that one gets dimmed here.
+                // a board that dims them itself (Vulcan AIMO) is left to it
+                board.level = (mono && !grey) || dev->desc->dims_frames ? 1.0 : brightness / 255.0;
                 board.base.assign(static_cast<size_t>(board.leds), rockcat_color{255, 0, 0, 0});
                 for (int i = 0; i < board.leds; ++i) {
                     int on = 0;

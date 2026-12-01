@@ -23,7 +23,7 @@ It comes in three parts:
 
 ## What works
 
-TLDR: 56 devices, 8 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into tested and working, assumed to work (siblings of tested ones), might work, basics might work and todo.
+TLDR: 56 devices, 9 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into tested and working, assumed to work (siblings of tested ones), might work, basics might work and todo.
 
 Tested on a real hardware:
 
@@ -32,6 +32,7 @@ Tested on a real hardware:
 - **ROCCAT Kova 2016** gray (`1e7d:2cee`)
 - **ROCCAT Sova** membrane (`1e7d:2f76`)
 - **ROCCAT Sova MK** (`1e7d:2f94`)
+- **ROCCAT Vulcan 120 AIMO** (`1e7d:3098`)
 - **ROCCAT Lua** (`1e7d:2c2e`)
 - **ROCCAT Nyth** black (`1e7d:2e7c`)
 - **ROCCAT Isku** (`1e7d:319c`)
@@ -44,7 +45,6 @@ Soon to be tested/supported hardware (I made bad financial decissions) :
     - Kone Pure (Military)
 - Keyboards
     - Horde Aimo
-    - Vulkan 122 Aimo
     - Valo (their first 2009 Keyboard)
 
 The Following used to be on this list but either I was overbid or the seller cancelled/didnt ship the product :

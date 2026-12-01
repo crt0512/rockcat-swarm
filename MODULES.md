@@ -28,6 +28,7 @@ Protocol notes per family: [docs/protocol/](docs/protocol/).
 - [x] **Ryos MK FX** - `1E7D:2FDA`, module `RYOS_MK_FX` v1.2128 (4.7 MB) - tested, firmware 1.31
 - [x] **Ryos MK Pro** - `1E7D:3232`, no Swarm module - tested, firmware 1.26
 - [x] **Sova** - `1E7D:2F76`, module `SOVA_MEMBRANE` v1.1128 (4.9 MB) - tested, firmware 1.27 (membrane)
+- [x] **Vulcan 120/121/122 AIMO** - `1E7D:3098`, module `VULCAN` v1.0036 (6.1 MB) - tested, firmware 1.31 (a 120). per key colours and pc effects work too.
 - [x] **Sova MK** - `1E7D:2F94`, module `SOVA_MECHANICAL` v1.1128 (4.9 MB) - tested, firmware 1.23. per key light with a brightness per key, the effects drawn by the pc work.
 - [x] **Isku** - `1E7D:319C`, no Swarm module - tested, firmware 1.25 (no talk fx yet obviously)
 
@@ -47,6 +48,7 @@ Protocol notes per family: [docs/protocol/](docs/protocol/).
 - [x] **Ryos TKL** - `1E7D:3106`, no Swarm module - untested, the MK FX / MK Pro reports
 - [x] **Ryos TKL Pro** - `1E7D:316A`, no Swarm module - untested, the MK Pro reports
 - [x] **Isku FX** - `1E7D:3264`, no Swarm module - untested, keys and macros are the same reports as the tested Isku, only the colour light is from roccat-tools alone
+- [x] **Vulcan 100 AIMO** - `1E7D:307A`, module `VULCAN` v1.0036 (6.1 MB) - untested, the tested 120 without the palm rest: same reports, same key table, same light from the pc
 
 ## Might Work
 
@@ -77,8 +79,6 @@ Protocol notes per family: [docs/protocol/](docs/protocol/).
 - [x] **Pyro** - `1E7D:314C`, module `PYRO` v1.0009 (5.1 MB) - untested, from the Swarm monitor and module (the Vulcan Pro family): 5 profiles, keys on three layers, per key colour, effects. no macros, no light from the pc
 - [x] **Skeltr** - `1E7D:2FC6`, module `SKELTR` v1.2128 (6.1 MB) - untested
 - [x] **Suora** - `1E7D:2FA8`, module `SUORA` v1.3124 (6.2 MB) - untested, from roccat-tools: keys (one layer), the backlight and its effects. no macros
-- [x] **Vulcan 100 AIMO** - `1E7D:307A`, module `VULCAN` v1.0036 (6.1 MB) - untested, keys and stored lights, no light from the pc yet
-- [x] **Vulcan 120/121/122 AIMO** - `1E7D:3098`, module `VULCAN` v1.0036 (6.1 MB) - untested, keys and stored lights, no light from the pc yet
 - [x] **Vulcan TKL AIMO** - `1E7D:2FEE`, module `VULCAN` v1.0012 (5.6 MB) - untested, keys and stored lights like the 100 / 120, no light from the pc yet
 - [x] **Vulcan 80** - `1E7D:305C`, module `VULCAN_80` v1.0027 (4.7 MB) - untested, from the Swarm module and firmware: keys, the blue light per key, its five effects. no effects from the pc
 - [x] **Vulcan Pro** - `1E7D:30F7`, module `VULCAN_PRO` v1.0013 (6.2 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys, no light from the pc

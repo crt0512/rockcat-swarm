@@ -3165,12 +3165,14 @@ G 04 3 : 04 03 00
 G 04 3 : 04 01 00
 
 $ rockcat-cli direct #00ff00
-rockcat-cli: enter direct mode: this device has no such thing
-[exit 1]
+the lights stay like this until 'rockcat-cli direct off', switching profiles does not bring them back
+[exit 0]
 
 $ rockcat-cli direct off
-rockcat-cli: leave direct mode: this device has no such thing
-[exit 1]
+[exit 0]
+G 05 4 : 05 04 00 04
+S 05 04 00 04
+G 04 3 : 04 01 00
 
 $ rockcat-cli info
 Device:         ROCCAT Vulcan II Mini Air (simulated)

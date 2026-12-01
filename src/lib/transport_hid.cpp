@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
+#include <dirent.h>
 #include <thread>
 
 void transport::sleep_ms(int ms)
@@ -118,4 +120,47 @@ std::unique_ptr<transport> transport_open_hid(const std::string &path)
     if (!h)
         return nullptr;
     return std::unique_ptr<transport>(new hid_transport(h));
+}
+
+// /sys/class/hidraw/hidrawN/device points at the hid device, whose parent is the usb interface (".../2-4.3:1.1"), whose
+// parent is the usb device. a sibling is a hidraw node under the same usb device on the interface ":1.<n>"
+std::string hid_sibling(const std::string &path, int interface_number)
+{
+    auto usb_interface_of = [](const std::string &node) -> std::string {
+        const size_t slash = node.rfind('/');
+        const std::string link = "/sys/class/hidraw/" + (slash == std::string::npos ? node : node.substr(slash + 1)) + "/device";
+        char *real = realpath(link.c_str(), nullptr);
+        if (!real)
+            return "";
+        std::string hid(real);
+        std::free(real);
+        const size_t up = hid.rfind('/');
+        return up == std::string::npos ? "" : hid.substr(0, up);
+    };
+    const std::string mine = usb_interface_of(path);
+    const size_t colon = mine.rfind(':'), up = mine.rfind('/');
+    if (mine.empty() || colon == std::string::npos || up == std::string::npos || colon < up)
+        return "";
+    const std::string usb_device = mine.substr(0, up);
+    // ":1.1" -> ":1.3": the configuration stays, the interface number changes
+    const size_t dot = mine.rfind('.');
+    if (dot == std::string::npos || dot < colon)
+        return "";
+    const std::string wanted = mine.substr(0, dot + 1) + std::to_string(interface_number);
+    DIR *dir = opendir("/sys/class/hidraw");
+    if (!dir)
+        return "";
+    std::string found;
+    while (dirent *e = readdir(dir)) {
+        const std::string name = e->d_name;
+        if (name.compare(0, 6, "hidraw") != 0)
+            continue;
+        const std::string iface = usb_interface_of(name);
+        if (iface == wanted && iface.compare(0, usb_device.size(), usb_device) == 0) {
+            found = "/dev/" + name;
+            break;
+        }
+    }
+    closedir(dir);
+    return found;
 }

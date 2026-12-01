@@ -26,6 +26,10 @@ struct rockcat_device {
     // nullptr when the device was opened raw and isnt in the table
     const device_desc *desc = nullptr;
     wait_params wait{};
+    // a second node of the same device, opened by the family when it needs one (the Vulcan AIMO streams its lights to
+    // interface 3), and when the last frame went out there
+    std::unique_ptr<transport> side;
+    long long side_last_ms = 0;
 };
 
 // two handles on the same device (the gui and a lighting engine in the same program) must not talk into each others

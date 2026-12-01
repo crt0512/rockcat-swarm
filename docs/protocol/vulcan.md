@@ -2,7 +2,7 @@
 
 Vulcan 100 AIMO (`1e7d:307a`) and Vulcan 120/121/122 AIMO (`1e7d:3098`, the three only differ in the palm rest). Code: `src/lib/families/vulcan.cpp`, tables in `vulcan_tables.inc` and `vulcan_keys.inc`, the pretend one in `src/lib/sim_vulcan.h` (`ROCKCAT_SIM=vulcan-120-aimo`).
 
-NOBODY HERE HAS ONE. roccat-tools never heard of it either. Everything below comes out of three places and none of it was ever sent to a real keyboard:
+A Vulcan 120 AIMO is here since 2026-12-01 (firmware 1.31, see below), what was tried on it is in "On a real one" at the end. roccat-tools never heard of it. Everything else below comes out of three places:
 
 - the keyboard firmware that ships in the Swarm module, `VULCAN_AIMO/firmware/VULCAN_AIMO_v1.36.bin` (plain ARM Cortex-M image, loads at `0x2000`, the first 8 KiB are the bootloader). Ghidra: `analyzeHeadless ... -loader BinaryLoader -processor ARM:LE:32:Cortex -loader-baseAddr 0x2000 -postScript FwFix.java`. The switch tables (`__ARM_common_switch8`) dont decompile, they had to be read off the disassembly
 - `ROCCAT_Swarm_Monitor.exe` from Swarm 1.9477 (class `vulcan_aimo_device_c` / `vulcan_base_device_c`, all the usb traffic) and its Qt resources under `config/vulcan/` (`VULCAN_AIMO` is a default profile as a QSettings file, every value is a list of five raw reports, one per profile)
@@ -81,15 +81,22 @@ Effects: the monitor treats 1 as "fully lit" and 9 as "AIMO, drawn by the pc" (`
 
 `set_led` with "off" writes black, there is no per key on/off bit. There is one brightness for the board, so the alpha of a colour goes into the colour.
 
-## Lights from the pc (NOT implemented)
+## Lights from the pc
 
 Swarm streams frames to a second interface, the one whose top collection is usage page 1 / usage 0 (`FUN_0042b900(0x1e7d, pid, 0, 1, -1)` in the monitor, `hid_open` matches usage page and usage). A frame is 436 bytes: `a1 01 01 b4` and the 432 colour bytes laid out like in `0d`, sent as 7 output reports of 64 bytes with report id 0 (`hid_write(dev, buf, 0x41)`, 1 ms apart, the last one padded with zeros). The firmware side is `FUN_00003698` (collects packets that start with `a1 01 01 b4` until it has `0x1b4` bytes). Around that Swarm sends report `13` on the control interface, `[13 08 a profile b level 00 00]`, with `a` and `b` flipping between 0 and 1 depending on who owns the leds (`FUN_0056f2b0`, `FUN_00571b70`), `level` is its brightness as a step of the table above. Which combination means what was not worked out.
 
-rockcats transport can only do feature reports on one hidraw node, so this needs a transport that can write output reports to a second node first.
+rockcat does this for the 100 / 120 AIMO (`direct_frame` in vulcan.cpp): it finds interface 3 of the same usb device through sysfs (`hid_sibling`), keeps at least 25 ms between frames (see "On a real one") and writes `05` back to end it. The engine draws wave, ripple, heatmap, equalizer, fire and drip on it, with fully lit stored meanwhile. The other Vulcans are left out until somebody tries one.
 
 ## Events
 
-Not worked out. The firmware has an Easy-Shift callback into the monitor (`vulcan_base_device_c::on_recviving_easyshift`), what goes over the wire for it was not looked at.
+Report `03` on the control interface, like the Ryos. A key: `[03 00 fb n 01]` down, `[03 00 fb n 00]` up, n = its slot in `06` + 16 (seen on a real Vulcan 120 AIMO: Esc `11`, slot 1; A `1c`, slot 12). They come without asking, no engine or Swarm needed. The rest, from the same keyboard:
+
+- Easy-Shift (Caps Lock out of the box): the Ryos events, `[03 00 0a ff 00]` down / `[.. 0a ff 01]` up and `[03 00 fd 01 00]` / `[.. fd 00 00]`
+- volume wheel: `[03 00 cc 01 m]` a notch up, `[03 00 cc ff m]` down, m = what the wheel does (0 volume, 1 FX). The wheel does not click
+- in volume mode each notch is followed by the consumer report `[02 e9 00 00]` / `[02 ea 00 00]` (volume up / down) and `[02 00 00 00]`
+- in FX mode each notch is followed by `[03 00 0c step 00]`: the new brightness step of the keyboard, 1 to 69 like byte 7 of `0d` (seen from `15` to `45`). It dims frames from the pc too (a running wave got darker), so rockcat leaves the brightness of engine frames to the keyboard on these (`dims_frames`). Whether the new step ends up in `0d` was not checked
+- mute key: only the consumer report `[02 e2 00 00]`
+- FX and the speaker icon next to it pick what the wheel does (FX: brightness, speaker: volume, the speaker key is lit in volume mode). Both are handled inside the keyboard and send nothing on any of the four interfaces
 
 ## Firmware version
 
@@ -164,3 +171,16 @@ A backup keeps the parts in the old order with `08` last, so the AIMO boards bac
 ## Not done, and what is known about the neighbours
 
 - Vulcan Pro / TKL Pro / II / II Max / II Mini: a different report set altogether (`backlit_default_data`, `es_zone_default_data`, `game_mode_default_data`, `caps_default_data`, the monitor calls the class `core_kb_base_device_c` for some of them). See [swarm-ident.md](swarm-ident.md)
+
+## On a real one
+
+A Vulcan 120 AIMO (`1e7d:3098`, bcdDevice `0100`), 2026-12-01:
+
+- every read works with the selects above and answers with the sizes above, status `01` after each select. `0b` comes back with 294 bytes, the 65 byte form at the front
+- `06`, `07`, `0a` and `0b` were byte for byte Swarms default profile, so the slot table and the factory reports are right. `0d` was the firmwares own default: effect 1, speed 6, byte 6 `00`, brightness 69, theme `00`, every colour black (the board was dark)
+- writing `0d` works: every key in one colour, then W A S D red and Esc and Enter green on a dim blue, all of it showed on the right keys in the right colours, and read back the same
+- `0f` answers `[0f 08 83 66 00 01 09 0a]`. Byte 2 is the firmware on the Ryos, `83` would be 1.31 (Swarm ships 1.36). Not checked in the firmware yet. bcdDevice is not the firmware
+- `13` reads `[13 08 00 ...]` and the stream below did not change it
+- the light stream works as described above, on interface 3 (`hidraw` with usage page 1 / usage 0, 64 byte input and output reports without a report id, so a write is a `00` and the 64 bytes). One frame turned the board red, no `13` needed before it. Writing `05` with what it already holds (`05 04 00 01`) brings the stored lights back
+- the keyboard needs time to take a frame in. Sent back to back (7 writes of 64 bytes 1 ms apart, 71 frames a second) the first two or three rows were right and the rest flashed wildly, so the later packets of a frame get lost or land in the wrong place. With 10 ms between frames (42 a second) it flickered at the start and then ran clean, with 30 ms (23 a second) it was clean all the time. A frame every 33 ms (the engine) is fine, faster is asking for trouble
+

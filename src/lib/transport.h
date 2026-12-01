@@ -38,6 +38,8 @@ std::vector<hid_node> hid_nodes(uint16_t vid);
 // report ids the node declares in its descriptor, empty if it cant be opened or read
 std::vector<uint8_t> hid_report_ids(const std::string &path);
 std::unique_ptr<transport> transport_open_hid(const std::string &path);
+// the hidraw node of another interface of the same usb device as the node at path, "" if there is none (or not on linux)
+std::string hid_sibling(const std::string &path, int interface_number);
 
 // sim.cpp. what ROCKCAT_SIM can be set to, nullptr for a name nobody knows
 std::unique_ptr<transport> transport_sim(const std::string &name, rockcat_device_info *info);

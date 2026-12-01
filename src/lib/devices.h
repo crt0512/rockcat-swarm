@@ -110,6 +110,9 @@ struct device_desc {
     // the hidraw node to talk to by interface number, for a device whose control interface declares no report ids to find it
     // by (the Suora: interface 2, output reports without an id). -1 = go by probe_report
     int interface_number = -1;
+    // the device dims frames from the pc by its own brightness setting (Vulcan AIMO: its wheel in FX mode dims what the
+    // engine sends). then the engine leaves the brightness to it, or it would count twice
+    bool dims_frames = false;
 };
 
 // a family in a file of its own adds its devices from there, at file scope:

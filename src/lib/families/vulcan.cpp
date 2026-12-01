@@ -9,6 +9,7 @@
 #include "../sim_vulcan.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -393,6 +394,9 @@ struct vulcan_profile final : rockcat_profile {
             return set_int_80(l, which, value);
         switch (which) {
         case ROCKCAT_SET_EFFECT:
+            // one the pc draws: no number for it here, rockcat_profile_select_effect stores the carrier
+            if (value >= 0 && value < 32 && ((caps().software_effects >> value) & 1))
+                return ROCKCAT_ERR_UNSUPPORTED;
             if (value < 0 || value > 31 || !(caps().effects & (1u << value)))
                 return ROCKCAT_ERR_ARGUMENT;
             l[L_EFFECT] = static_cast<uint8_t>(value);
@@ -589,16 +593,128 @@ int set_active(rockcat_device *, uint8_t profile)
     return profile == 0 ? ROCKCAT_OK : ROCKCAT_ERR_ARGUMENT;
 }
 
-// lights from the pc go out as 64 byte output reports on another interface (usage page 1, usage 0), see the doc.
-// our transport only does feature reports on one node, so not yet
-int direct_begin(rockcat_device *) { return ROCKCAT_ERR_UNSUPPORTED; }
-int direct_frame(rockcat_device *, const rockcat_color *, int) { return ROCKCAT_ERR_UNSUPPORTED; }
-int direct_end(rockcat_device *) { return ROCKCAT_ERR_UNSUPPORTED; }
-int direct_switch(rockcat_device *, bool) { return ROCKCAT_ERR_UNSUPPORTED; }
-int direct_active(rockcat_device *) { return 0; }
+// lights from the pc: a frame of 436 bytes, [a1 01 01 b4] + the colours laid out like in 0d, goes out as 7 output reports of 64
+// bytes (no report id) on interface 3, 1 ms apart. no 13 needed before it. writing 05 back (what it already holds) brings the
+// stored lights back. seen on a real Vulcan 120 AIMO, see the doc. only the 100 / 120 AIMO, nobody tried the others
+constexpr int STREAM_INTERFACE = 3, STREAM_PACKET = 64, STREAM_PACKETS = 7;
+// back to back (71 frames a second) the lower rows came out garbled, 42 a second flickered at first, 23 was clean. the engine
+// sends one every 33 ms, this keeps anybody else from going faster than 40 a second
+constexpr int STREAM_GAP_MS = 25;
 
-// what the keyboard sends on its own is not worked out
-bool decode_event(const uint8_t *, int, rockcat_event *) { return false; }
+bool streams(const rockcat_device *dev)
+{
+    return dev && dev->desc && (dev->desc->pid == 0x3098 || dev->desc->pid == 0x307a);
+}
+
+long long now_ms()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// the stream node. a pretend keyboard (no /dev path) takes the frames on its one door
+transport *stream_of(rockcat_device *dev)
+{
+    if (std::strncmp(dev->info.path, "/dev/", 5) != 0)
+        return dev->io.get();
+    if (!dev->side) {
+        const std::string path = hid_sibling(dev->info.path, STREAM_INTERFACE);
+        if (!path.empty())
+            dev->side = transport_open_hid(path);
+    }
+    return dev->side.get();
+}
+
+int direct_begin(rockcat_device *dev)
+{
+    if (!streams(dev))
+        return ROCKCAT_ERR_UNSUPPORTED;
+    return stream_of(dev) ? ROCKCAT_OK : ROCKCAT_ERR_IO;
+}
+
+int direct_frame(rockcat_device *dev, const rockcat_color *colors, int count)
+{
+    if (!streams(dev))
+        return ROCKCAT_ERR_UNSUPPORTED;
+    const model &m = model_of(dev->desc->pid);
+    if (!colors || count != m.leds)
+        return ROCKCAT_ERR_ARGUMENT;
+    transport *out = stream_of(dev);
+    if (!out)
+        return ROCKCAT_ERR_IO;
+    uint8_t frame[STREAM_PACKET * STREAM_PACKETS] = {0xa1, 0x01, 0x01, 0xb4};
+    for (int led = 0; led < count; ++led) {
+        if (m.led[led] < 0)
+            continue;
+        const rockcat_color &c = colors[led];
+        // the same blocks as in 0d (12 red, 12 green, 12 blue), behind a 4 byte header instead of 9
+        uint8_t *p = frame + 4 + 36 * (m.led[led] / 12) + m.led[led] % 12;
+        p[0] = static_cast<uint8_t>((c.r * c.a + 127) / 255);
+        p[12] = static_cast<uint8_t>((c.g * c.a + 127) / 255);
+        p[24] = static_cast<uint8_t>((c.b * c.a + 127) / 255);
+    }
+    const long long wait = dev->side_last_ms + STREAM_GAP_MS - now_ms();
+    if (wait > 0)
+        dev->io->sleep_ms(static_cast<int>(wait));
+    for (int i = 0; i < STREAM_PACKETS; ++i) {
+        uint8_t packet[1 + STREAM_PACKET] = {0}; // report number 0, the device has no ids on that interface
+        std::memcpy(packet + 1, frame + i * STREAM_PACKET, STREAM_PACKET);
+        int r = out->write(packet, sizeof packet);
+        if (r != ROCKCAT_OK)
+            return r;
+        if (i + 1 < STREAM_PACKETS)
+            dev->io->sleep_ms(1);
+    }
+    dev->side_last_ms = now_ms();
+    return ROCKCAT_OK;
+}
+
+// 05 written back as it is makes the firmware load its stored lights again
+int direct_end(rockcat_device *dev)
+{
+    if (!streams(dev))
+        return ROCKCAT_ERR_UNSUPPORTED;
+    uint8_t rep[4] = {0x05};
+    int r = get_raw(dev, rep, sizeof rep);
+    if (r != ROCKCAT_OK)
+        return r;
+    return set_raw(dev, rep, sizeof rep, true);
+}
+
+int direct_switch(rockcat_device *dev, bool host)
+{
+    return host ? direct_begin(dev) : direct_end(dev);
+}
+
+// the keyboard keeps showing the last frame until it is told otherwise
+int direct_active(rockcat_device *dev)
+{
+    return streams(dev) ? 1 : 0;
+}
+
+// the keyboard talks on report 03 like the Ryos. a key: [03 00 fb slot+16 01] down, [.. 00] up, where slot is its place in 06
+// (seen on a real Vulcan 120 AIMO: Esc 11, A 1c). turned back into the key number through the slot table of the 100 / 120 AIMO,
+// the only ones whose events anybody reads (the engine, and only on boards it can draw on). the rest goes the Ryos way
+bool decode_event(const uint8_t *in, int n, rockcat_event *ev)
+{
+    if (n >= 5 && in[0] == 0x03 && in[2] == 0xfb) {
+        static const struct table {
+            int16_t key[256];
+            table()
+            {
+                std::fill(key, key + 256, -1);
+                for (int k = 0; k < INPUTS; ++k)
+                    if (KEY_SLOT[k] >= 0 && KEY_SLOT[k] < 256)
+                        key[KEY_SLOT[k]] = static_cast<int16_t>(k);
+            }
+        } T;
+        const int slot = in[3] - 16;
+        if (slot < 0 || T.key[slot] < 0)
+            return false;
+        *ev = rockcat_event{ROCKCAT_EVENT_KEY, T.key[slot], in[4] == 1};
+        return true;
+    }
+    return RYOS_FAMILY.decode_event(in, n, ev);
+}
 
 const char *input_label(int) { return "?"; }
 const char *led_label(int) { return "?"; }
@@ -620,11 +736,17 @@ const family_ops VULCAN_FAMILY = {firmware,     get_active,   set_active,    new
 constexpr uint32_t bit(int n) { return 1u << n; }
 
 // 1 profile (see get_active), keys numbered like Swarm, 112 led numbers of which 111 are real keys, three layers like the Ryos.
-// effects: only the four whose numbers every Swarm device shares. speed 1 to 11 is what the firmware lets through
-#define VULCAN_CAPS                                                                                                                  \
-    {ROCKCAT_KIND_KEYBOARD, "vulcan", ROCKCAT_TESTED_NO, "", ROCKCAT_HAS_EASYSHIFT | ROCKCAT_HAS_RGB, 1, INPUTS, 3, LEDS, 0, 0, 0, 0, \
-     {0}, bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BLINKING) | bit(ROCKCAT_EFFECT_BREATHING) | bit(ROCKCAT_EFFECT_HEARTBEAT), \
-     0, 1, 11, -1}
+// effects: only the four whose numbers every Swarm device shares. speed 1 to 11 is what the firmware lets through.
+// the 100 / 120 AIMO take frames from the pc, so they get what the engine draws, with fully lit stored meanwhile. key presses
+// come in on 03 (decode_event), so ripple and heatmap work too
+constexpr uint32_t VULCAN_ENGINE_EFFECTS = bit(ROCKCAT_EFFECT_WAVE) | bit(ROCKCAT_EFFECT_RIPPLE) | bit(ROCKCAT_EFFECT_HEATMAP) |
+                                           bit(ROCKCAT_EFFECT_EQUALIZER) | bit(ROCKCAT_EFFECT_FIRE) | bit(ROCKCAT_EFFECT_DRIP);
+#define VULCAN_CAPS(tested, firmware)                                                                                                \
+    {ROCKCAT_KIND_KEYBOARD, "vulcan", tested, firmware, ROCKCAT_HAS_EASYSHIFT | ROCKCAT_HAS_RGB | ROCKCAT_HAS_DIRECT_LIGHT, 1, INPUTS, \
+     3, LEDS, 0, 0, 0, 0, {0},                                                                                                       \
+     bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BLINKING) | bit(ROCKCAT_EFFECT_BREATHING) | bit(ROCKCAT_EFFECT_HEARTBEAT) |  \
+         VULCAN_ENGINE_EFFECTS,                                                                                                      \
+     VULCAN_ENGINE_EFFECTS, 1, 11, ROCKCAT_EFFECT_FULLY_LIT}
 
 // the Vulcan 80: one colour, so no HAS_RGB (the gui and engine treat it like the blue Ryos boards). its own five effects, none drawn
 // by the pc. 116 key numbers, led number = key number
@@ -646,8 +768,11 @@ constexpr uint32_t bit(int n) { return 1u << n; }
     {ROCKCAT_KIND_KEYBOARD, "vulcan", ROCKCAT_TESTED_NO, "", ROCKCAT_HAS_EASYSHIFT, 1, INPUTS_HORDE, 3, 0, 0, 0, 0, 0, {0}, 0, 0, 0, 0, -1}
 
 const device_desc DEVICES[] = {
-    {0x307a, "ROCCAT Vulcan 100 AIMO", &VULCAN_FAMILY, nullptr, 0x0d, VULCAN_CAPS, &VULCAN_AIMO_KEYBOARD},
-    {0x3098, "ROCCAT Vulcan 120 AIMO", &VULCAN_FAMILY, nullptr, 0x0d, VULCAN_CAPS, &VULCAN_AIMO_KEYBOARD},
+    // both dim frames from the pc by their own brightness (seen on the 120: turning the wheel in FX mode dimmed a running wave)
+    {0x307a, "ROCCAT Vulcan 100 AIMO", &VULCAN_FAMILY, nullptr, 0x0d, VULCAN_CAPS(ROCKCAT_TESTED_NO, ""), &VULCAN_AIMO_KEYBOARD, 150, -1, true},
+    // a real one here since 2026-12-01: reads, the light report and the light stream, see the doc
+    {0x3098, "ROCCAT Vulcan 120 AIMO", &VULCAN_FAMILY, nullptr, 0x0d, VULCAN_CAPS(ROCKCAT_TESTED_HARDWARE, "1.31"), &VULCAN_AIMO_KEYBOARD, 150,
+     -1, true},
     {0x305c, "ROCCAT Vulcan 80", &VULCAN_FAMILY, nullptr, 0x0d, VULCAN_80_CAPS, &VULCAN_80_KEYBOARD},
     {0x300c, "ROCCAT Horde", &VULCAN_FAMILY, nullptr, 0x0d, HORDE_CAPS, &HORDE_KEYBOARD},
     {0x303e, "ROCCAT Horde AIMO", &VULCAN_FAMILY, nullptr, 0x0d, HORDE_CAPS, &HORDE_KEYBOARD},
@@ -687,6 +812,8 @@ template <uint16_t PID> struct door final : transport {
         std::this_thread::sleep_for(std::chrono::milliseconds(timeout_ms));
         return 0;
     }
+    // light frames from the pc, nothing to keep of them
+    int write(const uint8_t *, size_t) override { return ROCKCAT_OK; }
     void sleep_ms(int) override {}
 };
 
