@@ -24,8 +24,9 @@ constexpr uint32_t bit(int n) { return 1u << n; }
 const device_desc DEVICES[] = {
     {ROCKCAT_PID_KONE_AIMO_REMASTERED, "ROCCAT Kone AIMO Remastered", &KONE_AIMO_FAMILY, KONE_AIMO_LEDS, 0x06,
      {ROCKCAT_KIND_MOUSE, "kone-aimo",
-      // upstream ran it on a real mouse with firmware 1.05. nothing since the fork has seen one, so replay is all we can honestly claim
-      ROCKCAT_TESTED_REPLAY, "1.05 (upstream, before the fork)",
+      // upstream ran it on a real mouse with firmware 1.05, and since the fork one was here (firmware 1.05 too): settings,
+      // buttons, both layers, macros, profile switching, all read back and seen working on the mouse
+      ROCKCAT_TESTED_HARDWARE, "1.05",
       ROCKCAT_HAS_DPI | ROCKCAT_HAS_DPI_XY | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT | ROCKCAT_HAS_CALIBRATION |
           ROCKCAT_HAS_DIRECT_LIGHT | ROCKCAT_HAS_LED_BRIGHTNESS | ROCKCAT_HAS_RGB | ROCKCAT_HAS_DEBOUNCE | ROCKCAT_HAS_ANGLE_SNAP,
       5, 12, 2, 11,

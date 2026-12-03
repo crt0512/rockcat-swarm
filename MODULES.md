@@ -19,9 +19,10 @@ Protocol notes per family: [docs/protocol/](docs/protocol/).
 ### Mouse
 
 - [x] **Kova** - `1E7D:2CEE`, module `KOVA` v1.2123 (3.7 MB) - tested, firmware 1.18 (gray)
-- [x] **Kone AIMO Remastered** - `1E7D:2E2C`, module `KONE_AIMO` v1.0009 (1.4 MB) - tested by upstream, firmware 1.05. dont own one though.
+- [x] **Kone AIMO Remastered** - `1E7D:2E2C`, module `KONE_AIMO` v1.0009 (1.4 MB) - tested, firmware 1.05 (by upstream, and here since the fork: macros were broken until then)
 - [x] **Lua** - `1E7D:2C2E`, no Swarm module - settings get through on a real one, the mouse cant be read afaik, does what it should when configured from PC though.
 - [x] **Nyth** - `1E7D:2E7C`, module `NYTH` v1.7124 (6.2 MB) - tested, firmware 1.38 (black)
+- [x] **Tyon** - `1E7D:2E4A`, no Swarm module - tested, firmware 1.33 (black), no macros yet
 
 ### Keyboard
 
@@ -40,6 +41,7 @@ Protocol notes per family: [docs/protocol/](docs/protocol/).
 - [x] **Kova** - `1E7D:2CF0`, module `KOVA` v1.2123 (3.7 MB) - untested, same mouse as the tested gray one in black
 - [x] **Kone AIMO** - `1E7D:2E27`, module `KONE_AIMO` v1.0135 (3.5 MB) - untested, the original of the Remastered
 - [x] **Nyth** - `1E7D:2E7D`, module `NYTH` v1.7124 (6.2 MB) - untested, same mouse as the tested black one in white
+- [x] **Tyon** - `1E7D:2E4B`, no Swarm module - untested, same mouse as the tested black one in white
 
 ### Keyboard
 
@@ -69,7 +71,6 @@ Protocol notes per family: [docs/protocol/](docs/protocol/).
 - [x] **Kone Pure Optical** - `1E7D:2DB4`, no Swarm module - untested
 - [x] **Kone Pure Military** - `1E7D:2DBF`, no Swarm module - untested
 - [x] **Kone Pure Optical Black** - `1E7D:2DC2`, no Swarm module - untested
-- [x] **Tyon** - `1E7D:2E4A` (black), `1E7D:2E4B` (white), no Swarm module - untested
 - [x] **Savu** - `1E7D:2D5A`, no Swarm module - untested, no macros yet
 
 ### Keyboard

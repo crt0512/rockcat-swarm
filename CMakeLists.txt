@@ -189,6 +189,8 @@ if(ROCKCAT_BUILD_TESTS)
   add_test(NAME ryos-mk COMMAND rockcat-test-replay ryos-mk)
   add_test(NAME lua COMMAND rockcat-test-replay lua)
   add_test(NAME classic-mice COMMAND rockcat-test-replay classic)
+  add_test(NAME real-mice COMMAND rockcat-test-replay real-mice ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/kone-aimo-remastered-readonly.cap
+           ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/tyon-black-readonly.cap)
   add_test(NAME isku COMMAND rockcat-test-replay isku)
   add_test(NAME skeltr COMMAND rockcat-test-replay skeltr)
   add_test(NAME isku-plus COMMAND rockcat-test-replay isku-plus)

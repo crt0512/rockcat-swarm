@@ -45,7 +45,9 @@ The function codes are the usual Swarm ones (`ROCKCAT_BT_*` in the header). A sh
 
 ## Macros, report `08`
 
-A macro is 1997 bytes cut into two 1024 byte halves (the second one padded): profile, button (0-23), loop count, 40 bytes set name, 32 bytes macro name, 16 bit event count, then up to 480 events of 4 bytes each (key, 1 = press / 2 = release, 16 bit delay in ms). No header and no checksum, thats the difference to the Kone AIMO. A slot that was never written reads back as all `ff`.
+A macro is 1997 bytes cut into two 1024 byte halves (the second one padded): profile, button (0-23), loop count, 40 bytes set name, 32 bytes macro name, 16 bit event count, then up to 480 events of 4 bytes each (key, 1 = press / 2 = release, 16 bit delay in ms). No checksum, thats the difference to the Kone AIMO, which has the same layout with a byte sum at 1997. A slot that was never written reads back as all `ff`.
+
+Nobody pressed a button with a macro from rockcat on a real Kova yet. Be suspicious: a real Tyon would not play one without the byte sum at 1997 (see [classic.md](classic.md)), and the Kone AIMO has one too.
 
 ## Not looked at yet
 

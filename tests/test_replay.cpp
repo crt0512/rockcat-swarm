@@ -1172,6 +1172,65 @@ static int lua_checks()
     return failures ? 1 : 0;
 }
 
+// a real Kone AIMO Remastered (firmware 1.05) and a real Tyon (black, firmware 1.33), both read out with 'backup'. every
+// value checked here was also looked at on the mouse itself, see docs/protocol/kone-aimo.md and classic.md
+static int real_mouse_checks(const char *kone_file, const char *tyon_file)
+{
+    int failures = 0;
+    for (const char *file : {kone_file, tyon_file}) {
+        rockcat_device_info info;
+        std::unique_ptr<transport> rep = transport_replay(file, &info);
+        if (!rep)
+            return fail("cant read the recording");
+        const bool kone = info.product_id == ROCKCAT_PID_KONE_AIMO_REMASTERED;
+        rockcat_device *dev = device_from_transport(std::move(rep), info);
+        const rockcat_caps *caps = rockcat_get_caps(dev);
+        CHECK(caps && caps->tested == ROCKCAT_TESTED_HARDWARE);
+        rockcat_profile *p[5] = {};
+        for (int i = 0; i < 5; ++i)
+            CHECK(rockcat_profile_read(dev, i, &p[i]) == ROCKCAT_OK && p[i]);
+        CHECK(rockcat_replay_verdict(dev, 1) == ROCKCAT_OK);
+        for (rockcat_profile *x : p)
+            if (!x)
+                return 1;
+        int x = 0, en = -1, v = -1;
+        rockcat_color c{};
+        rockcat_assignment a{};
+        if (kone) {
+            // profile 2: dpi 400 800 1200 1600 3200 with 1200 on, 1000 Hz, 8 ms, AIMO theme 7 (index 6), green wheel
+            CHECK(rockcat_profile_get_dpi(p[1], 2, &x, nullptr, &en) == ROCKCAT_OK && x == 1200 && en == 1);
+            CHECK(rockcat_profile_get_int(p[1], ROCKCAT_SET_DPI_ACTIVE, &v) == ROCKCAT_OK && v == 2);
+            CHECK(rockcat_profile_get_int(p[1], ROCKCAT_SET_POLLING_HZ, &v) == ROCKCAT_OK && v == 1000);
+            CHECK(rockcat_profile_get_int(p[1], ROCKCAT_SET_DEBOUNCE_MS, &v) == ROCKCAT_OK && v == 8);
+            CHECK(rockcat_profile_get_int(p[1], ROCKCAT_SET_COLOR_THEME, &v) == ROCKCAT_OK && v == 6);
+            CHECK(rockcat_profile_get_led(p[1], 0, &c, &en) == ROCKCAT_OK && c.r == 0 && c.g == 255 && c.b == 0 && en == 1);
+            // thumb Easy-Shift[+] is a shortcut (4) there, Easy-Shift + DPI up switches profiles
+            CHECK(rockcat_profile_get_input(p[1], 0, 9, &a) == ROCKCAT_OK && a.type == 0x05);
+            CHECK(rockcat_profile_get_input(p[1], 1, 10, &a) == ROCKCAT_OK && a.type == 0x11);
+        } else {
+            // profile 1: 1200 2000 3000 on, 5400 8200 off, 3000 active, 1000 Hz, fully lit with both lights off
+            CHECK(rockcat_profile_get_dpi(p[0], 0, &x, nullptr, &en) == ROCKCAT_OK && x == 1200 && en == 1);
+            CHECK(rockcat_profile_get_dpi(p[0], 3, &x, nullptr, &en) == ROCKCAT_OK && x == 5400 && en == 0);
+            CHECK(rockcat_profile_get_int(p[0], ROCKCAT_SET_DPI_ACTIVE, &v) == ROCKCAT_OK && v == 2);
+            CHECK(rockcat_profile_get_int(p[0], ROCKCAT_SET_POLLING_HZ, &v) == ROCKCAT_OK && v == 1000);
+            CHECK(rockcat_profile_get_int(p[0], ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_FULLY_LIT);
+            CHECK(rockcat_profile_get_led(p[0], 0, &c, &en) == ROCKCAT_OK && c.r == 0xe7 && c.g == 0xdc && en == 0);
+            // profile 5: heartbeat, blue wheel. its buttons in the roccat-tools order, which a real one agrees with:
+            // thumb back is browser back, the fin goes tilt right / left, the wheel scrolls
+            CHECK(rockcat_profile_get_int(p[4], ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_HEARTBEAT);
+            CHECK(rockcat_profile_get_led(p[4], 0, &c, &en) == ROCKCAT_OK && c.b == 0xff && c.r == 0 && en == 1);
+            CHECK(rockcat_profile_get_input(p[4], 0, 3, &a) == ROCKCAT_OK && a.type == 0x08);
+            CHECK(rockcat_profile_get_input(p[4], 0, 12, &a) == ROCKCAT_OK && a.type == 0x0a);
+            CHECK(rockcat_profile_get_input(p[4], 0, 14, &a) == ROCKCAT_OK && a.type == 0x0d);
+            CHECK(caps && !(caps->features & ROCKCAT_HAS_MACROS));
+        }
+        for (rockcat_profile *q : p)
+            rockcat_profile_free(q);
+        rockcat_close(dev);
+    }
+    return failures ? 1 : 0;
+}
+
 // Nyth, Tyon, Kiro, Savu against their pretend selves: what goes out has to come back, macros where there are some
 static int classic_checks()
 {
@@ -1181,7 +1240,7 @@ static int classic_checks()
         int dpi; // a value the mouse can take on level 1
         bool macros;
         int profile;
-    } mice[] = {{"nyth", 1230, true, 3}, {"tyon", 1400, true, 2}, {"kiro", 1250, false, 0}, {"savu", 800, false, 4}, {"kone-emp", 1300, true, 1}, {"kone-pure-owl-eye", 1100, true, 2}, {"leadr", 2400, true, 3}, {"kova-aimo", 1250, true, 1}};
+    } mice[] = {{"nyth", 1230, true, 3}, {"tyon", 1400, false, 2}, {"kiro", 1250, false, 0}, {"savu", 800, false, 4}, {"kone-emp", 1300, true, 1}, {"kone-pure-owl-eye", 1100, true, 2}, {"leadr", 2400, true, 3}, {"kova-aimo", 1250, true, 1}};
     for (const auto &m : mice) {
         std::fprintf(stderr, "%s\n", m.sim);
         setenv("ROCKCAT_SIM", m.sim, 1);
@@ -1715,6 +1774,8 @@ int main(int argc, char **argv)
         return isku_checks();
     if (mode == "classic")
         return classic_checks();
+    if (mode == "real-mice")
+        return argc > 3 ? real_mouse_checks(argv[2], argv[3]) : fail("real-mice needs the Kone and the Tyon recording");
     if (mode == "lua")
         return lua_checks();
     if (mode == "ryos-mk")

@@ -88,7 +88,8 @@ struct kone_sim final : transport {
             // select was [profile | 0x10 or 0x20, button], the high nibble picks the chunk
             int chunk = (select_a & 0x20) ? 1 : 0;
             auto it = macros.find((select_a & 0x0f) * 256 + select_b);
-            out.assign(0x402, 0);
+            // a slot nobody wrote to is erased flash on the real one (firmware 1.05): all ff
+            out.assign(0x402, 0xff);
             out[0] = 0x08;
             out[1] = static_cast<uint8_t>(chunk + 1);
             if (it != macros.end())
@@ -139,9 +140,9 @@ struct kone_sim final : transport {
                 std::memcpy(buttons[buf[2]], buf, len);
             break;
         case 0x08:
-            // chunk 1 carries profile and button in its header, chunk 2 just belongs to whatever came before
+            // chunk 1 starts with profile and button, chunk 2 just belongs to whatever came before
             if (buf[1] == 1)
-                macro_slot = buf[2 + 3] * 256 + buf[2 + 4];
+                macro_slot = buf[2] * 256 + buf[2 + 1];
             macros[macro_slot].resize(0x800);
             std::memcpy(macros[macro_slot].data() + (buf[1] == 2 ? 0x400 : 0), buf + 2, 0x400);
             break;

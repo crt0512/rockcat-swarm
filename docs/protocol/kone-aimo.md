@@ -5,7 +5,8 @@ HID **feature reports** on the interface whose report descriptor declares report
 ID `0x06`. Multi-byte values are little endian.
 
 Everything below was verified on a Kone AIMO Remastered (firmware 1.05)
-unless marked otherwise; rockcat-swarm implements all of it.
+unless marked otherwise; rockcat-swarm implements all of it. Upstream had one;
+since the fork another one (also 1.05) was here, see "On a real one" at the end.
 
 Source of truth: `ROCCAT_Swarm_Monitor.exe` (class `kone_aimo_base_device_c`,
 which does all device I/O) and the downloadable Swarm module `KONE_AIMO.dll`
@@ -150,23 +151,37 @@ interface 1 (verified on hardware).
 
 ## Macros - report `0x08`
 
-A macro is a 2002-byte blob transferred as two 1026-byte reports:
-`[08 01 blob[0..1023]]` and `[08 02 blob[1024..2001] 00...]`
-(`FUN_004b1880`). Reading selects each half first with
-`[04 profile|0x10 button]` / `[04 profile|0x20 button]` (`FUN_004b1560`).
+A macro goes out as two 1026-byte reports, `[08 01 data[0..1023]]` and
+`[08 02 data[1024..2047]]` (the rest of the second one zeros). Reading selects
+each half first with `[04 profile|0x10 button]` / `[04 profile|0x20 button]`
+(`FUN_004b1560`) and then reads `08`, 1026 bytes.
 
 | Offset | Size | Field |
 |---|---|---|
-| `0x000` | 1 | `0x0e` |
-| `0x001` | 2 | `0x07d2` |
-| `0x003` | 1 | profile |
-| `0x004` | 1 | button |
-| `0x005` | 1 | loop count |
-| `0x006` | 40 | macro set name |
-| `0x02e` | 32 | macro name |
-| `0x04e` | 2 | `mode << 12 | keystroke count` (mode 0 on press, 1 while pressed, 2 infinite) |
-| `0x050` | 4x480 | keystrokes `[HID usage, action (1 press / 2 release), delay ms u16]` |
-| `0x7d0` | 2 | checksum |
+| `0x000` | 1 | profile |
+| `0x001` | 1 | button (0-23) |
+| `0x002` | 1 | loop count |
+| `0x003` | 40 | macro set name |
+| `0x02b` | 32 | macro name |
+| `0x04b` | 2 | `mode << 12 | keystroke count` (mode 0 on press, 1 while pressed, 2 infinite) |
+| `0x04d` | 4x480 | keystrokes `[HID usage, action (1 press / 2 release), delay ms u16]` |
+| `0x7cd` | 2 | checksum: `0x0e + 0xd2 + 0x07` plus the byte sum of everything before it |
+
+Swarm keeps the macro on the pc behind a 3 byte header `[0e d2 07]` (an id
+and the size, 2002) and sums that header into the checksum, but the header
+never goes to the mouse. That is what a real one (firmware 1.05) has stored
+for two macros Swarm wrote: profile and button right at the start, the
+checksum at 1997, then nothing (Swarm copies a few bytes from past the end of
+its buffer after it, `4a` here, which mean nothing). Up to rockcat 2.1.5 the
+header was sent along: the mouse files a macro under the profile and button
+in its first two bytes, took `0e d2` for profile 14, button 210, and the macro
+turned up in the slot of profile 2, button 11. That fits the slot being
+`(profile x 24 + button) & 127` ((14 x 24 + 210) & 127 = 34 = 1 x 24 + 10),
+nobody checked further. Nothing ever read it back from where it was meant to be.
+
+A slot nobody wrote to reads back as all `ff`. Written in the layout above,
+on profile 5, button 9: read back at the same select, checksum fine, and
+pressing the button typed it.
 
 ## Profile switching - report `0x05`
 
@@ -215,3 +230,20 @@ rockcat sends `[0e 06 01 01 ff ff]` and applies brightness itself.
 Colours: `[0d 2e]` + 11 x `[R G B A]`, A = amber LED. rockcat draws the white
 part of a colour, min(R, G, B), with the hand-calibrated neutral mix
 R 200 / G 190 / B 170 / A 255 (verified by eye on hardware).
+
+## On a real one
+
+A Kone AIMO Remastered with firmware 1.05, read out with `backup`
+(`tests/captures/kone-aimo-remastered-readonly.cap`, all five profiles, the
+checksums fine). Then on profile 5, which was not the active one: dpi, active
+level, polling, angle snapping, debounce, effect, speed, brightness, every led
+colour, a button in each layer and a macro written and read back, the mouse
+answering only "ready" and "busy". With that profile switched to: red
+breathing at half brightness, the macro typed, Easy-Shift + front thumb turned
+the volume up. Afterwards profile 5 was restored from the backup and all five
+profiles were byte for byte what they were before.
+
+The macros were the only thing wrong (see Macros). Effect 9 (AIMO) with no
+engine running is not "nothing": this one breathed between a pale purple and
+blue on its own.
+

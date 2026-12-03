@@ -23,7 +23,7 @@ It comes in three parts:
 
 ## What works
 
-TLDR: 56 devices, 9 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into tested and working, assumed to work (siblings of tested ones), might work, basics might work and todo.
+TLDR: 56 devices, 11 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into tested and working, assumed to work (siblings of tested ones), might work, basics might work and todo.
 
 Tested on a real hardware:
 
@@ -36,10 +36,11 @@ Tested on a real hardware:
 - **ROCCAT Lua** (`1e7d:2c2e`)
 - **ROCCAT Nyth** black (`1e7d:2e7c`)
 - **ROCCAT Isku** (`1e7d:319c`)
+- **ROCCAT Kone AIMO Remastered** (`1e7d:2e2c`) -> Makros were slightly Broken in Upstream 
+- **ROCCAT Tyon** black (`1e7d:2e4a`) -> No Makros yet
 
 Soon to be tested/supported hardware (I made bad financial decissions) :
 - Mice
-    - Tyon
     - Kova Aimo (Aka. Kova Remastered)
     - Kone Aimo
     - Kone Pure (Military)

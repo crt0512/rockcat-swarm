@@ -1,8 +1,8 @@
 // the mice that talk like the Kova 2016 but have their own report sizes: Nyth, Tyon, Kiro, Savu. a settings report on 06
 // and a button report on 07, each read after a select on 04, macros on 08, firmware on 09. what differs is where things sit,
 // so this is one profile class and a table per mouse (LAYOUTS). the Kova 2016 itself stays in kova.cpp, its code is the one
-// that was checked on a real mouse and it doesnt get touched for this. everything here is roccat-tools, only the Nyth (black,
-// firmware 1.38) was on real hardware so far.
+// that was checked on a real mouse and it doesnt get touched for this. everything here is roccat-tools, the Nyth (black,
+// firmware 1.38) and the Tyon (black, firmware 1.33) were on real hardware so far.
 // docs/protocol/classic.md
 
 #include "../internal.h"
@@ -88,9 +88,11 @@ const char *const TWO_LIGHTS[2] = {"Logo", "Bottom"};
 const char *const TYON_LIGHTS[2] = {"Wheel", "Bottom"};
 const char *const ONE_LIGHT[1] = {"Logo"};
 
-// Tyon and Savu ship their factory buttons as rmp files, these are the type bytes out of those
-constexpr uint8_t TYON_TYPES[32] = {0x01, 0x02, 0x03, 0x08, 0x07, 0x41, 0x82, 0x83, 0x16, 0x15, 0x8a, 0x8b, 0x09, 0x0a, 0x0d, 0x0e,
-                                    0x8c, 0x8d, 0x25, 0x06, 0x06, 0x00, 0x82, 0x83, 0x12, 0x11, 0x89, 0x88, 0x86, 0x87, 0x26, 0x27};
+// the factory buttons as type bytes. Tyon: read off a real one (black, firmware 1.33), profiles 2 and 3 were the same and
+// untouched. the roccat-tools rmp had the fin the other way around (fin right tilting left, which the real one doesnt do)
+// and another Easy-Shift layer. Savu: out of its rmp
+constexpr uint8_t TYON_TYPES[32] = {0x01, 0x02, 0x03, 0x08, 0x07, 0x41, 0x82, 0x83, 0x16, 0x15, 0x8a, 0x8b, 0x0a, 0x09, 0x0d, 0x0e,
+                                    0x08, 0x07, 0x25, 0x00, 0x00, 0x00, 0x80, 0x81, 0x12, 0x11, 0x88, 0x89, 0x86, 0x87, 0x26, 0x27};
 constexpr uint8_t SAVU_TYPES[14] = {0x01, 0x02, 0x03, 0x07, 0x41, 0x0d, 0x0e, 0x08, 0x07, 0x25, 0x00, 0x06, 0x26, 0x27};
 
 // Tyon and Savu have no default report in roccat-tools either, made from their default rmp values: dpi 800 1600 3200
@@ -108,7 +110,10 @@ const layout NYTH = {0x2e7c, "nyth", 0x80, 0x90, 33, 31, 2, 123, -1, 3, 20, 2, {
                      // leds, at, stride, on, custom bit, all, index, effects, effect, speed, flow, flow bit
                      2, 23, 4, 19, 4, -1, false, EFFECT_BYTE, 21, 22, 20, -1, FACTORY_NYTH_SETTINGS, FACTORY_NYTH_BUTTONS, nullptr,
                      NYTH_INPUTS, TWO_LIGHTS};
-const layout TYON = {0x2e4a, "tyon", 0x80, 0x90, 30, 28, 2, 99, -1, 3, 16, 2, {0, 0, 0}, MACRO_SINGLE, PROFILE_3, 8,
+// macros are off: a real one (black, firmware 1.33) takes report 08 as two halves of 1026 (not one 2002 byte report as
+// roccat-tools has it), wants the Kova layout plus a byte sum at 1997, and cant read one back. which button then plays
+// which stored macro made no sense yet, see docs/protocol/classic.md
+const layout TYON = {0x2e4a, "tyon", 0x80, 0x90, 30, 28, 2, 99, -1, 3, 16, 2, {0, 0, 0}, MACRO_NONE, PROFILE_3, 8,
                      5, 7, 1, 50, 200, 8200, 200, 6, 12, nullptr,
                      13, 0x0f, -1, -1,
                      2, 18, 5, 14, -1, 4, false, EFFECT_BYTE, 16, 17, 15, -1, TYON_SETTINGS, nullptr, TYON_TYPES,
@@ -846,8 +851,11 @@ const device_desc DEVICES[] = {
     {0x2e7c, "ROCCAT Nyth Black", &nyth_ops, nullptr, 0x06,
      CLASSIC_CAPS_TESTED(NYTH, ROCKCAT_TESTED_HARDWARE, "1.38", MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT | NYTH_SENSOR, 5, FIVE, 3)},
     {0x2e7d, "ROCCAT Nyth White", &nyth_ops, nullptr, 0x06, CLASSIC_CAPS(NYTH, MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT | NYTH_SENSOR, 5, FIVE, 3)},
-    {0x2e4a, "ROCCAT Tyon Black", &ops<TYON>, nullptr, 0x06, CLASSIC_CAPS(TYON, MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, FIVE, 3)},
-    {0x2e4b, "ROCCAT Tyon White", &ops<TYON>, nullptr, 0x06, CLASSIC_CAPS(TYON, MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, FIVE, 3)},
+    // a black one (firmware 1.33) was here: settings, both button layers, lights and profiles read back and seen on the mouse,
+    // every button pressed. the white one is the same mouse in another shell
+    {0x2e4a, "ROCCAT Tyon Black", &ops<TYON>, nullptr, 0x06,
+     CLASSIC_CAPS_TESTED(TYON, ROCKCAT_TESTED_HARDWARE, "1.33", MOUSE | ROCKCAT_HAS_EASYSHIFT, 5, FIVE, 3)},
+    {0x2e4b, "ROCCAT Tyon White", &ops<TYON>, nullptr, 0x06, CLASSIC_CAPS(TYON, MOUSE | ROCKCAT_HAS_EASYSHIFT, 5, FIVE, 3)},
     {0x2c38, "ROCCAT Kiro", &ops<KIRO>, nullptr, 0x06, CLASSIC_CAPS(KIRO, MOUSE, 1, THREE, 3)},
     {0x2e24, "ROCCAT Kone EMP", &ops<EMP>, nullptr, 0x06, CLASSIC_CAPS(EMP, MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, FIVE, 3)},
     {0x2dcd, "ROCCAT Kone Pure Owl-Eye", &ops<OWL>, nullptr, 0x06, CLASSIC_CAPS(OWL, MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, FIVE, 3)},

@@ -19,7 +19,6 @@ extern "C" {
 /* Raw report sizes (including report id and, where present, checksum). */
 #define ROCKCAT_SETTINGS_SIZE   0x7e /* report 0x06 */
 #define ROCKCAT_BUTTONS_SIZE    0x4b /* report 0x07, no checksum */
-#define ROCKCAT_MACRO_SIZE      0x7d2 /* report 0x08, sent as two chunks */
 #define ROCKCAT_DCU_SIZE        6    /* report 0x0f */
 
 /* LED index layout (verified on hardware, front to back):

@@ -64,11 +64,17 @@ double noise(double x, double y)
 // through libpulse-simple, which gets loaded when the effect is first used and not before: no sound server, no library,
 // no problem, the effect then just shows its base colour. nothing that gets heard is kept, only how loud each band is
 constexpr int BANDS = 24, CHUNK = 1024, RATE = 44100;
+// the frequencies the bars can start and end at, see "low" and "high" in EQUALIZER_OPTIONS (same order as the lists there)
+const double EQ_LOW[] = {20, 30, 40, 50, 60, 80, 100, 150, 200, 300, 400, 600, 800, 1000, 1500, 2000, 3000, 4000, 6000, 8000};
+const double EQ_HIGH[] = {100, 150, 200, 300, 400, 600, 800, 1000, 1500, 2000, 3000, 4000, 6000, 8000, 10000, 14000, 20000};
 
 struct listener {
     std::thread worker;
     std::atomic<bool> stop{false};
     std::atomic<bool> works{false};
+    // what to listen for, whoever draws may change these any time: the bars spread from low to high (Hz), and tilt is
+    // how much more every band counts than the one below it (on the 50 Hz to 14 kHz scale, wherever the bars sit on it)
+    std::atomic<double> low{50}, high{14000}, tilt{0.18};
     std::mutex lock;
     double band[BANDS] = {}; // how loud each band was at its loudest since somebody last took them
     double loud = 0;
@@ -129,7 +135,8 @@ struct listener {
         works = true;
         std::vector<int16_t> pcm(CHUNK);
         std::vector<double> re(CHUNK), im(CHUNK);
-        double peak = 1e-3;
+        std::vector<double> mag(CHUNK / 2);
+        double peak = 1e-3, had_low = 0, had_high = 0;
         while (!stop) {
             if (pa_read(pa, pcm.data(), CHUNK * sizeof(int16_t), nullptr) < 0)
                 break;
@@ -141,20 +148,41 @@ struct listener {
                 im[static_cast<size_t>(i)] = 0;
             }
             fft(re, im);
-            // bands from 50 Hz to 14 kHz, each as wide again as the one before by the same factor (the way ears hear it)
+            for (int i = 0; i < CHUNK / 2; ++i)
+                mag[static_cast<size_t>(i)] = std::hypot(re[static_cast<size_t>(i)], im[static_cast<size_t>(i)]);
+            // how loud it is at a frequency that sits between two of the steps the fft has (43 Hz apart). there is
+            // nothing below the first step, so everything under 43 Hz counts as that one
+            auto at = [&](double step) {
+                step = std::min(std::max(step, 1.0), CHUNK / 2 - 1.0);
+                size_t i = static_cast<size_t>(step), j = std::min<size_t>(i + 1, CHUNK / 2 - 1);
+                return mag[i] + (mag[j] - mag[i]) * (step - static_cast<double>(i));
+            };
+            // bands from low to high (50 Hz to 14 kHz unless told otherwise), each as wide again as the one before by
+            // the same factor (the way ears hear it). the top stays clear of the bottom, whatever was asked for
+            const double low_hz = low, high_hz = std::max<double>(high, low_hz * 1.25), lift = tilt;
             double now[BANDS];
             double top = 0;
             for (int b = 0; b < BANDS; ++b) {
-                double lo = 50 * std::pow(280.0, b / static_cast<double>(BANDS)), hi = 50 * std::pow(280.0, (b + 1) / static_cast<double>(BANDS));
-                int from = std::max(1, static_cast<int>(lo * CHUNK / RATE)), to = std::max(from + 1, static_cast<int>(hi * CHUNK / RATE));
-                double m = 0;
-                for (int i = from; i < to && i < CHUNK / 2; ++i)
-                    m = std::max(m, std::hypot(re[static_cast<size_t>(i)], im[static_cast<size_t>(i)]));
-                // high bands carry less energy, lift them so the right half of the board has something to do
-                now[b] = m * (1 + b * 0.18);
+                double lo = low_hz * std::pow(high_hz / low_hz, b / static_cast<double>(BANDS)),
+                       hi = low_hz * std::pow(high_hz / low_hz, (b + 1) / static_cast<double>(BANDS));
+                // the loudest thing in the band: its two ends and every step of the fft in between. a band narrower
+                // than a step still gets a value of its own that way, so a narrow range does not come out as blocks
+                double from = lo * CHUNK / RATE, to = hi * CHUNK / RATE;
+                double m = std::max(at(from), at(to));
+                for (int i = std::max(1, static_cast<int>(std::ceil(from))); i <= to && i < CHUNK / 2; ++i)
+                    m = std::max(m, mag[static_cast<size_t>(i)]);
+                // high bands carry less energy, lift them so the right half of the board has something to do. how
+                // much goes by where the band sits between 50 Hz and 14 kHz, not by which bar it ends up as
+                double place = BANDS * std::log(lo / 50) / std::log(280.0);
+                now[b] = m * std::max(0.1, 1 + place * lift);
                 top = std::max(top, now[b]);
             }
-            // loudness sets itself: the loudest thing lately is "full", and that slowly forgets
+            // loudness sets itself: the loudest thing lately in what is being listened to is "full", and that slowly
+            // forgets. another range starts over, it has nothing to do with how loud the old one was
+            if (low_hz != had_low || high_hz != had_high)
+                peak = 1e-3;
+            had_low = low_hz;
+            had_high = high_hz;
             peak = std::max(top, peak * 0.995);
             std::lock_guard<std::mutex> g(lock);
             // as heard, nothing smoothed in here: how lazy or jumpy the bars are is for whoever draws them to say. the
@@ -246,8 +274,15 @@ const R EQUALIZER_OPTIONS[] = {
     {"base_level", "Background brightness", ROCKCAT_OPTION_RANGE, 0, 100, 40, nullptr},
     {"follow", "Brightness follows the volume", ROCKCAT_OPTION_TOGGLE, 0, 1, 0, nullptr},
     {"gain", "Sensitivity", ROCKCAT_OPTION_RANGE, 1, 30, 10, nullptr},
+    // which part of what is playing the bars show, left to right. the lists are EQ_LOW and EQ_HIGH
+    {"low", "Lowest frequency", ROCKCAT_OPTION_CHOICE, 0, 0, 3,
+     "20 Hz|30 Hz|40 Hz|50 Hz|60 Hz|80 Hz|100 Hz|150 Hz|200 Hz|300 Hz|400 Hz|600 Hz|800 Hz|1 kHz|1.5 kHz|2 kHz|3 kHz|4 kHz|6 kHz|8 kHz"},
+    {"high", "Highest frequency", ROCKCAT_OPTION_CHOICE, 0, 0, 15,
+     "100 Hz|150 Hz|200 Hz|300 Hz|400 Hz|600 Hz|800 Hz|1 kHz|1.5 kHz|2 kHz|3 kHz|4 kHz|6 kHz|8 kHz|10 kHz|14 kHz|20 kHz"},
+    {"tilt", "Highs over lows (0 = as played)", ROCKCAT_OPTION_RANGE, 0, 40, 18, nullptr},
     {"react", "Reacts (1 = lazy, 20 = jumpy)", ROCKCAT_OPTION_RANGE, 1, 20, 11, nullptr},
     {"sharp", "Bars (0 = soft hills, 20 = pointy)", ROCKCAT_OPTION_RANGE, 0, 20, 15, nullptr},
+    {"fade", "Fade (0 = none, 20 = a second)", ROCKCAT_OPTION_RANGE, 0, 20, 0, nullptr},
 };
 const R FLOW_OPTIONS[] = {
     {"speed", "Speed", ROCKCAT_OPTION_RANGE, 1, 30, 6, nullptr},
@@ -442,6 +477,8 @@ struct kb_fx {
     double heard[BANDS] = {}; // equalizer: the bands as last heard, and the bars on their way there
     double bars[BANDS] = {};
     unsigned heard_chunk = 0;
+    std::vector<double> lit;  // equalizer: how much of each key is bar (1) and how much background (0), on its way there
+    std::vector<rgb> lit_as;  // and the colour the bar last had on it, to fade out from
     // idle and wake
     double last_key = -1; // not known yet
     bool asleep = false;
@@ -477,6 +514,7 @@ void kb_fx_setup(kb_fx *fx, int effect, const std::map<std::string, int> &option
         fx->drops.clear();
         std::fill(fx->heat.begin(), fx->heat.end(), 0);
         std::fill(fx->pool.begin(), fx->pool.end(), 0);
+        std::fill(fx->lit.begin(), fx->lit.end(), 0);
     }
     fx->effect = effect;
     fx->opt = options;
@@ -488,6 +526,13 @@ void kb_fx_setup(kb_fx *fx, int effect, const std::map<std::string, int> &option
     if (effect == ROCKCAT_EFFECT_EQUALIZER) {
         if (!fx->ears)
             fx->ears = new listener;
+        // (kb_fx_options has them in range, a caller with its own map may not)
+        auto pick = [&](const char *key, const double *list, size_t n, size_t unset) {
+            return fx->opt.count(key) ? list[std::min<size_t>(static_cast<size_t>(std::max(0, fx->o(key))), n - 1)] : list[unset];
+        };
+        fx->ears->low = pick("low", EQ_LOW, std::size(EQ_LOW), 3);
+        fx->ears->high = pick("high", EQ_HIGH, std::size(EQ_HIGH), 15);
+        fx->ears->tilt = fx->opt.count("tilt") ? fx->o("tilt") / 100.0 : 0.18;
         fx->ears->start();
     } else if (fx->ears) {
         // nobody listens to what you play longer than the effect that needs it is on
@@ -507,6 +552,8 @@ void grow(kb_fx *fx, const kb_board &b)
         fx->heat.assign(n, 0);
         fx->held.assign(n, 0);
         fx->dripped.assign(n, -100);
+        fx->lit.assign(n, 0);
+        fx->lit_as.assign(n, rgb{0, 0, 0});
     }
     if (fx->pool.size() != COLUMNS)
         fx->pool.assign(COLUMNS, 0);
@@ -741,6 +788,9 @@ void kb_fx_render(kb_fx *fx, const kb_board &b, double t, double dt, rockcat_col
         const double gain = fx->o("gain") / 10.0;
         const int style = fx->o("style");
         const rgb bar = from_int(fx->o("bar_colour")), peak = from_int(fx->o("peak_colour"));
+        // how long a key takes from background to bar and back, so a bar that hovers around a key does not make it
+        // flicker. 0 = there at once, 20 = a whole second
+        const double fade = fx->o("fade") * 0.05, step = fade > 0 ? dt / fade : 1;
         for (int i = 0; i < b.leds; ++i) {
             size_t k = static_cast<size_t>(i);
             if (b.x[k] < 0)
@@ -754,10 +804,12 @@ void kb_fx_render(kb_fx *fx, const kb_board &b, double t, double dt, rockcat_col
             } else {
                 // a bar stands on the bottom row and reaches as high as its band is loud
                 double up = 1 - b.y[k];
-                if (v > 0.03 && up <= v * 1.05) {
-                    rgb top = style == 1 ? hue(b.x[k] * 0.85) : mix(bar, peak, clamp01(up / std::max(v, 0.05)) * clamp01(up * 1.4));
-                    c = top;
-                }
+                const bool on = v > 0.03 && up <= v * 1.05;
+                if (on)
+                    fx->lit_as[k] = style == 1 ? hue(b.x[k] * 0.85) : mix(bar, peak, clamp01(up / std::max(v, 0.05)) * clamp01(up * 1.4));
+                double &lit = fx->lit[k];
+                lit = on ? std::min(1.0, lit + step) : std::max(0.0, lit - step);
+                c = mix(c, fx->lit_as[k], lit);
             }
             if (fx->o("follow"))
                 c = scaled(c, 0.25 + 0.75 * clamp01(loud * gain * 1.6));

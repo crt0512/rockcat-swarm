@@ -27,9 +27,15 @@ constexpr uint8_t SELECT_MACRO_2  = 0x20;
 
 constexpr size_t MACRO_CHUNK_REPORT = 0x402; // id + chunk number + 1024 payload
 constexpr size_t MACRO_CHUNK_DATA   = 0x400;
-constexpr size_t MACRO_HEADER_ID    = 0x0e;  // first byte of the macro blob
-constexpr size_t MACRO_KEYS_OFFSET  = 0x50;
-constexpr size_t MACRO_CSUM_OFFSET  = 2000;
+// what goes into the two chunks, as a real one (firmware 1.05) has it stored after Swarm wrote it: profile, button and
+// loop right at the start, no header in front. Swarm keeps a [0e d2 07] header in front of it on the pc and counts it
+// into the checksum, but never sends it. the mouse files a macro under the profile and button in its first two bytes,
+// so with the header in there it lands in some other slot
+constexpr size_t MACRO_NAME_OFFSET  = 0x03;
+constexpr size_t MACRO_COUNT_OFFSET = 0x4b;
+constexpr size_t MACRO_KEYS_OFFSET  = 0x4d;
+constexpr size_t MACRO_CSUM_OFFSET  = MACRO_KEYS_OFFSET + 4 * ROCKCAT_MACRO_KEYSTROKES; // 1997
+constexpr uint16_t MACRO_CSUM_SEED  = 0x0e + 0xd2 + 0x07; // the header that stays on the pc
 
 constexpr const char *BUTTON_NAMES[ROCKCAT_BUTTON_COUNT / 2] = {
     "Left button",   "Right button",   "Middle button", "Wheel tilt left",
@@ -269,7 +275,7 @@ int rockcat_read_macro(rockcat_device *dev, uint8_t profile, uint8_t button, roc
     if (!out || profile >= ROCKCAT_PROFILE_COUNT || button >= ROCKCAT_BUTTON_COUNT)
         return ROCKCAT_ERR_ARGUMENT;
 
-    std::vector<uint8_t> blob(ROCKCAT_MACRO_SIZE, 0);
+    std::vector<uint8_t> blob(2 * MACRO_CHUNK_DATA, 0);
     const uint8_t selects[2] = {SELECT_MACRO_1, SELECT_MACRO_2};
     for (int chunk = 0; chunk < 2; ++chunk) {
         int r = select_data(dev, static_cast<uint8_t>(profile | selects[chunk]), button);
@@ -280,27 +286,31 @@ int rockcat_read_macro(rockcat_device *dev, uint8_t profile, uint8_t button, roc
         r = get_raw(dev, rep.data(), rep.size());
         if (r != ROCKCAT_OK)
             return r;
-        size_t off = chunk * MACRO_CHUNK_DATA;
-        size_t n = std::min(MACRO_CHUNK_DATA, ROCKCAT_MACRO_SIZE - off);
-        std::memcpy(blob.data() + off, rep.data() + 2, n);
+        std::memcpy(blob.data() + chunk * MACRO_CHUNK_DATA, rep.data() + 2, MACRO_CHUNK_DATA);
     }
 
     std::memset(out, 0, sizeof *out);
     const uint8_t *b = blob.data();
-    out->profile = b[3];
-    out->button = b[4];
-    out->loop = b[5];
-    std::memcpy(out->set_name, b + 0x06, 40);
-    std::memcpy(out->name, b + 0x2e, 32);
-    uint16_t cm = get16(b + 0x4e);
+    // a slot nobody ever wrote to is erased flash, all ff. thats "no macro" and not 480 presses of key ff
+    if (b[0] == 0xff && b[1] == 0xff) {
+        out->profile = profile;
+        out->button = button;
+        return ROCKCAT_OK;
+    }
+    out->profile = b[0];
+    out->button = b[1];
+    out->loop = b[2];
+    std::memcpy(out->set_name, b + MACRO_NAME_OFFSET, 40);
+    std::memcpy(out->name, b + MACRO_NAME_OFFSET + 40, 32);
+    out->set_name[39] = out->name[31] = 0;
+    uint16_t cm = get16(b + MACRO_COUNT_OFFSET);
     out->mode = static_cast<uint8_t>(cm >> 12);
     out->count = std::min<uint16_t>(cm & 0x0fff, ROCKCAT_MACRO_KEYSTROKES);
     for (int i = 0; i < out->count; ++i) {
         const uint8_t *k = b + MACRO_KEYS_OFFSET + 4 * i;
         out->keys[i] = rockcat_keystroke{k[0], k[1], get16(k + 2)};
     }
-    // An unused slot reads back as zeros; only validate populated macros.
-    if (b[0] == MACRO_HEADER_ID && get16(b + MACRO_CSUM_OFFSET) != rockcat_checksum(b, MACRO_CSUM_OFFSET))
+    if (get16(b + MACRO_CSUM_OFFSET) != static_cast<uint16_t>(MACRO_CSUM_SEED + rockcat_checksum(b, MACRO_CSUM_OFFSET)))
         return ROCKCAT_ERR_CHECKSUM;
     return ROCKCAT_OK;
 }
@@ -311,31 +321,27 @@ int rockcat_write_macro(rockcat_device *dev, const rockcat_macro *in)
         in->count > ROCKCAT_MACRO_KEYSTROKES || in->mode > ROCKCAT_MACRO_INFINITE)
         return ROCKCAT_ERR_ARGUMENT;
 
-    std::vector<uint8_t> blob(ROCKCAT_MACRO_SIZE, 0);
+    std::vector<uint8_t> blob(2 * MACRO_CHUNK_DATA, 0);
     uint8_t *b = blob.data();
-    b[0] = MACRO_HEADER_ID;
-    put16(b + 1, ROCKCAT_MACRO_SIZE);
-    b[3] = in->profile;
-    b[4] = in->button;
-    b[5] = in->loop;
-    std::memcpy(b + 0x06, in->set_name, strnlen(in->set_name, 40));
-    std::memcpy(b + 0x2e, in->name, strnlen(in->name, 32));
-    put16(b + 0x4e, static_cast<uint16_t>((in->mode << 12) | (in->count & 0x0fff)));
+    b[0] = in->profile;
+    b[1] = in->button;
+    b[2] = in->loop;
+    std::memcpy(b + MACRO_NAME_OFFSET, in->set_name, strnlen(in->set_name, 40));
+    std::memcpy(b + MACRO_NAME_OFFSET + 40, in->name, strnlen(in->name, 32));
+    put16(b + MACRO_COUNT_OFFSET, static_cast<uint16_t>((in->mode << 12) | (in->count & 0x0fff)));
     for (int i = 0; i < in->count; ++i) {
         uint8_t *k = b + MACRO_KEYS_OFFSET + 4 * i;
         k[0] = in->keys[i].key;
         k[1] = in->keys[i].action;
         put16(k + 2, in->keys[i].delay_ms);
     }
-    put16(b + MACRO_CSUM_OFFSET, rockcat_checksum(b, MACRO_CSUM_OFFSET));
+    put16(b + MACRO_CSUM_OFFSET, static_cast<uint16_t>(MACRO_CSUM_SEED + rockcat_checksum(b, MACRO_CSUM_OFFSET)));
 
     for (int chunk = 0; chunk < 2; ++chunk) {
         std::vector<uint8_t> rep(MACRO_CHUNK_REPORT, 0);
         rep[0] = REPORT_MACRO;
         rep[1] = static_cast<uint8_t>(chunk + 1);
-        size_t off = chunk * MACRO_CHUNK_DATA;
-        size_t n = std::min(MACRO_CHUNK_DATA, ROCKCAT_MACRO_SIZE - off);
-        std::memcpy(rep.data() + 2, b + off, n);
+        std::memcpy(rep.data() + 2, b + chunk * MACRO_CHUNK_DATA, MACRO_CHUNK_DATA);
         int r = set_raw(dev, rep.data(), rep.size(), true);
         if (r != ROCKCAT_OK)
             return r;

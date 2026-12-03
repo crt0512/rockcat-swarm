@@ -1,6 +1,6 @@
 # Nyth, Tyon, Kiro, Savu, Kone EMP, Kone Pure Owl-Eye, Leadr, Kova AIMO
 
-The mice that talk like the Kova 2016 ([kova.md](kova.md)) with reports of their own sizes. One table per mouse in `src/lib/families/classic.cpp` (`NYTH`, `TYON`, `KIRO`, `SAVU`), one profile class for all of them. Everything here is out of roccat-tools 5.9.1 (`nyth/`, `tyon/`, `kiro/`, `savu/`), none of these mice was ever here. Pretend ones: `nyth`, `tyon`, `kiro`, `savu`, `kone-emp`, `kone-pure-owl-eye`, `leadr`, `kova-aimo`.
+The mice that talk like the Kova 2016 ([kova.md](kova.md)) with reports of their own sizes. One table per mouse in `src/lib/families/classic.cpp` (`NYTH`, `TYON`, `KIRO`, `SAVU`), one profile class for all of them. Everything here is out of roccat-tools 5.9.1 (`nyth/`, `tyon/`, `kiro/`, `savu/`). A black Nyth and a black Tyon were here since, see their own sections. Pretend ones: `nyth`, `tyon`, `kiro`, `savu`, `kone-emp`, `kone-pure-owl-eye`, `leadr`, `kova-aimo`.
 
 The conversation is the Kova one: `[04 profile request]` select, read the report, after a write poll `04` until it says ready. Settings on `06` (select `80`), buttons on `07` (select `90`), 3 bytes per button, normal layer then Easy-Shift. Macros on `08`, firmware in byte 2 of `09`.
 
@@ -13,12 +13,12 @@ The conversation is the Kova one: `[04 profile request]` select, read the report
 | lights | 2, index r g b, on bits 0 1, own colour bits 4 5 | 2 (wheel, bottom), index r g b spare, own colour bit 4 for both | 1, own colour bit 2 | 1, index `10` = own colour |
 | effect | byte 21: 0 off 1 lit 2 blink 3 breathe 4 heartbeat | byte 16, same numbers | byte 13, 1 to 3 | bit 1 of byte 9 = breathing, bit 0 = on |
 | colour flow | byte 20 (0 off, 1 to 3 how) | byte 15, same | byte 12 | bit 2 of byte 9 |
-| macros | two halves of 1024 | one report of 2002, like the Sova | none | its own 2083 byte layout, not done |
+| macros | two halves of 1024 | off, see "Tyon on a real one" | none | its own 2083 byte layout, not done |
 | extra | button set preset `0a` (select `a0`, 30 bytes) carried along | | left handed bit 6 of byte 10 | |
 
 Polling is the shared `0 125, 1 250, 2 500, 3 1000` everywhere, on the Tyon and Kiro in the low half of the byte (the Tyon keeps its talk fx switch in the other half, the Kiro its side button switches).
 
-Factory settings: the Nyth and Kiro ones are roccat-tools default arrays. Tyon and Savu have only default rmp files, their settings are put together from those values (that only matters for the pretend ones) and their factory buttons are the type bytes out of the rmp.
+Factory settings: the Nyth and Kiro ones are roccat-tools default arrays. Tyon and Savu have only default rmp files, their settings are put together from those values (that only matters for the pretend ones). The Savu's factory buttons are the type bytes out of the rmp, the Tyon's were read off a real one (see below).
 
 ## Nyth sensor (TCU and DCU)
 
@@ -29,6 +29,16 @@ Out of roccat-tools (`nyth_control_unit.c`, `nyth_tcu_calibration_assistant.c`).
 - `tcu 0 action 0` goes back to the factory tracking, `dcu N tcu ff action 0` sets the lift-off distance
 
 A real one (black, firmware 1.38) reads `0f 06 00 00 00 00` untouched: factory tracking, and a lift-off distance of 0, which by roccat-tools would be "off". Calibrating and the lift-off distance have only run against the pretend mouse so far.
+
+## Tyon on a real one
+
+A black Tyon (`2e4a`) with firmware 1.33, read out with `backup` (`tests/captures/tyon-black-readonly.cap`). The settings (30 bytes) and buttons (99) are where roccat-tools has them, every settings checksum was right. Written on profile 2, which was not the active one, and read back: dpi, active level, levels on, polling, effect, speed, colour flow, both light colours, a button in each layer. The mouse answered "ready" and "busy" only. Restored from the backup afterwards, all five profiles byte for byte what they were.
+
+- **buttons**: the roccat-tools order is right. Every button but left and right got a letter of its own and was pressed: wheel click, wheel up and down, the two left of the left button (front = left forward), the two right of the right button, the fin (pushed left = fin left), the jog on the thumb side (paddle up and down), the thumb buttons in front of and behind it (thumb forward and back) and the pedal under the thumb. The Swarm numbers the Leadr picture prints on them are another order: 1 2 3 left, right, middle, 4 5 wheel up and down, 6 7 left forward and back, 8 9 right forward and back, 10 11 fin left and right, 12 13 thumb forward and back, 14 the pedal, 15 16 the paddle (which of 10/11 and 15/16 is which is a guess). The views of Tyon and Leadr map them that way (`inputs` in `tools/assets/views.json`).
+- **factory buttons**: profiles 2 and 3 on this one were the same and look untouched (dpi 800 1600 3200 6400 8200, roccat blue). They are what "reset buttons" writes now. The roccat-tools rmp had the fin the other way around (fin right tilting left) and another Easy-Shift layer.
+- **lights**: Swarm left bits 4 and 5 set in byte 14 (`30` with both lights off, `33` with both on), rockcat sets only bit 4. With only bit 4 both lights still showed the colours sent (wheel red, bottom green, seen on the mouse), so bit 4 is enough. What bit 5 does is not known.
+- **types `80` to `8d`**: the paddle is `82 83` and the right buttons `8a 8b` in the factory layout, the Easy-Shift layer has `80 81 86 87 88 89`. Likely the X-Celerator / gamepad functions. No names for them yet, they show as unknown and are kept as they are.
+- **macros**: off for now. Report `08` is 1026 bytes on this one (the hid descriptor says so), two halves like the Kova, not the one 2002 byte report roccat-tools has (a 2002 byte write is answered "ready" and does nothing). Written as two halves in the Kova layout, a macro only played with a 16 bit byte sum of the first 1997 bytes at 1997 (the Kone AIMO has one there too). Reading one back does not work: `[04 profile|10 button]` and `[04 profile|20 button]` select nothing, `08` then hands back whatever report was in the buffer last. Worse, which stored macro a button plays made no sense: after writing a macro for every button of a profile, only the thumb pedal played one, and that was the macro of the paddle. Without a way to read them back rockcat would be guessing, so the Tyon has no macros until somebody works out how it files them.
 
 ## Unsure
 
