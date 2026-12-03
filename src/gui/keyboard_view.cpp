@@ -5,6 +5,7 @@
 #include "app.h"
 
 #include <algorithm>
+#include <map>
 
 namespace gui {
 
@@ -25,6 +26,14 @@ struct keyboard_art {
     bool boxing = false;
     double box[4] = {0, 0, 0, 0};      // where it started and where the pointer is, in key table coordinates
     std::vector<char> before;          // what was picked when the box started
+    // the pictures already scaled to the size the widget has, by picture. scaling the big pictures down for every frame
+    // (and the prints once for every key) was nearly all a redraw cost, scrolling the page stuttered from it
+    struct scaled {
+        cairo_surface_t *surface = nullptr;
+        int w = 0, h = 0, factor = 0;
+        double x0 = 0, y0 = 0, x1 = 0, y1 = 0; // the part shown when it was made (another layout shows another part)
+    };
+    mutable std::map<std::pair<GtkWidget *, cairo_surface_t *>, scaled> scaled_cache;
 };
 
 namespace {
@@ -111,6 +120,54 @@ void picture(const keyboard_art *k, cairo_t *cr, cairo_surface_t *surface)
     cairo_scale(cr, static_cast<double>(k->space_w) / k->picture_w, static_cast<double>(k->space_h) / k->picture_h);
     cairo_set_source_surface(cr, surface, 0, 0);
     cairo_paint(cr);
+    cairo_restore(cr);
+}
+
+// the picture as fit() and picture() would draw it onto the widget, made once per size. drawn with the matrix the widget
+// started with (base), so it lands pixel on pixel
+cairo_surface_t *scaled_picture(const keyboard_art *k, GtkWidget *w, cairo_t *cr, cairo_surface_t *surface)
+{
+    const int W = gtk_widget_get_allocated_width(w), H = gtk_widget_get_allocated_height(w), f = gtk_widget_get_scale_factor(w);
+    keyboard_art::scaled &c = k->scaled_cache[{w, surface}];
+    if (c.surface && c.w == W && c.h == H && c.factor == f && c.x0 == k->x0 && c.y0 == k->y0 && c.x1 == k->x1 && c.y1 == k->y1)
+        return c.surface;
+    if (c.surface)
+        cairo_surface_destroy(c.surface);
+    c.surface = cairo_surface_create_similar_image(cairo_get_target(cr), CAIRO_FORMAT_ARGB32, std::max(1, W * f), std::max(1, H * f));
+    cairo_surface_set_device_scale(c.surface, f, f);
+    c.w = W, c.h = H, c.factor = f, c.x0 = k->x0, c.y0 = k->y0, c.x1 = k->x1, c.y1 = k->y1;
+    cairo_t *pc = cairo_create(c.surface);
+    fit(k, w, pc);
+    picture(k, pc, surface);
+    cairo_destroy(pc);
+    return c.surface;
+}
+
+// paints a picture the way picture() does, out of the scaled one. cairo is in key table coordinates and stays there
+void fast_picture(const keyboard_art *k, GtkWidget *w, cairo_t *cr, const cairo_matrix_t &base, cairo_surface_t *surface)
+{
+    if (!surface)
+        return;
+    cairo_surface_t *ready = scaled_picture(k, w, cr, surface);
+    cairo_save(cr);
+    cairo_set_matrix(cr, &base);
+    cairo_set_source_surface(cr, ready, 0, 0);
+    cairo_paint(cr);
+    cairo_restore(cr);
+}
+
+// what is printed on one key, in the colour that is set as source. clipped to the key, out of the scaled prints
+void fast_print(const keyboard_art *k, GtkWidget *w, cairo_t *cr, const cairo_matrix_t &base, cairo_surface_t *legends,
+                const rockcat_key &key)
+{
+    if (!legends)
+        return;
+    cairo_surface_t *ready = scaled_picture(k, w, cr, legends);
+    cairo_save(cr);
+    cairo_rectangle(cr, key.x, key.y, key.w, key.h);
+    cairo_clip(cr);
+    cairo_set_matrix(cr, &base);
+    cairo_mask_surface(cr, ready, 0, 0);
     cairo_restore(cr);
 }
 
@@ -216,6 +273,9 @@ void keyboard_free(keyboard_art *k)
     for (cairo_surface_t *surface : {k->body, k->body_us, k->caps[0], k->caps[1], k->legends[0], k->legends[1]})
         if (surface)
             cairo_surface_destroy(surface);
+    for (auto &c : k->scaled_cache)
+        if (c.second.surface)
+            cairo_surface_destroy(c.second.surface);
     delete k;
 }
 
@@ -225,6 +285,8 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
     const keyboard_art *k = s->kb;
     if (!k || !s->profile)
         return FALSE;
+    cairo_matrix_t base;
+    cairo_get_matrix(cr, &base);
     fit(k, w, cr);
     const int set = k->region == 0 ? 1 : 0;
     // one light for the whole board (Sova membrane, MK Glow): every key on the picture is a "led" of its own here and they
@@ -327,7 +389,7 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
         }
     }
 
-    picture(k, cr, set == 1 && k->body_us ? k->body_us : k->body);
+    fast_picture(k, w, cr, base, set == 1 && k->body_us ? k->body_us : k->body);
     // light under the keys
     for (int i = 0; i < k->key_count; ++i) {
         const rockcat_key &key = k->keys[i];
@@ -342,7 +404,7 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
         cairo_set_source_rgba(cr, c.r / top, c.g / top, c.b / top, 0.55 * level * top / 255.0 * c.a / 255.0);
         key_fill(s->caps, k->region, cr, key, -1.5);
     }
-    picture(k, cr, k->caps[set]);
+    fast_picture(k, w, cr, base, k->caps[set]);
     // what is printed on the keys, each in the colour of its key. without ROCCATs pictures there is no print,
     // then the name of the key gets written on it
     for (int i = 0; i < k->key_count; ++i) {
@@ -359,15 +421,8 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
             g = g * (1 - bright) + c.g / 255.0 * a;
             b = b * (1 - bright) + c.b / 255.0 * a;
         }
-        cairo_save(cr);
-        cairo_rectangle(cr, key.x, key.y, key.w, key.h);
-        cairo_clip(cr);
         cairo_set_source_rgb(cr, r, g, b);
-        if (k->legends[set]) {
-            cairo_scale(cr, static_cast<double>(k->space_w) / k->picture_w, static_cast<double>(k->space_h) / k->picture_h);
-            cairo_mask_surface(cr, k->legends[set], 0, 0);
-        }
-        cairo_restore(cr);
+        fast_print(k, w, cr, base, k->legends[set], key);
     }
     // the keys that are picked, and the one under the pointer
     for (int i = 0; i < k->key_count; ++i) {
@@ -432,23 +487,18 @@ void keyboard_draw_board(app_state *s, GtkWidget *w, cairo_t *cr, const std::fun
     const keyboard_art *k = s->kb;
     if (!k)
         return;
+    cairo_matrix_t base;
+    cairo_get_matrix(cr, &base);
     fit(k, w, cr);
     const int set = k->region == 0 ? 1 : 0;
-    picture(k, cr, set == 1 && k->body_us ? k->body_us : k->body);
-    picture(k, cr, k->caps[set]);
+    fast_picture(k, w, cr, base, set == 1 && k->body_us ? k->body_us : k->body);
+    fast_picture(k, w, cr, base, k->caps[set]);
     for (int i = 0; i < k->key_count; ++i) {
         const rockcat_key &key = k->keys[i];
         double rgb[3] = {0.7, 0.7, 0.72};
         print(key, rgb);
-        cairo_save(cr);
-        cairo_rectangle(cr, key.x, key.y, key.w, key.h);
-        cairo_clip(cr);
         cairo_set_source_rgb(cr, rgb[0], rgb[1], rgb[2]);
-        if (k->legends[set]) {
-            cairo_scale(cr, static_cast<double>(k->space_w) / k->picture_w, static_cast<double>(k->space_h) / k->picture_h);
-            cairo_mask_surface(cr, k->legends[set], 0, 0);
-        }
-        cairo_restore(cr);
+        fast_print(k, w, cr, base, k->legends[set], key);
     }
 }
 

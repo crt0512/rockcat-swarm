@@ -5,6 +5,9 @@
 
 #include "../app.h"
 
+#include <memory>
+#include <set>
+
 #include <functional>
 
 namespace gui {
@@ -24,6 +27,7 @@ struct key_page {
     int capture = 0; // 1 = one key, 2 = a combination, 3 = recording a macro
     // macros as edited here, by layer * 256 + input. the device only hears of them on SAVE TO DEVICE
     std::map<int, rockcat_macro> macros;
+    std::set<int> fetching; // macros being read from the keyboard on the device thread
     std::vector<int> held; // keys down while recording, a held key repeats and that is not part of a macro
     gint64 last_event = 0;
     bool filling = false;
@@ -180,24 +184,58 @@ void set(app_state *s, const rockcat_assignment &a)
 
 int macro_id(const key_page *k) { return k->layer * 256 + k->selected; }
 
-// the macro of the selected key: as edited here if it was, from the device otherwise (read once, when first needed)
+void fill_macro(app_state *s);
+
+// the macro of the selected key: as edited here if it was, from the device otherwise (read once, when first needed, on the
+// device thread. until it is there the key shows an empty one)
 rockcat_macro &macro_of(app_state *s)
 {
     key_page *k = page_of(s);
-    auto it = k->macros.find(macro_id(k));
+    const int id = macro_id(k);
+    auto it = k->macros.find(id);
     if (it != k->macros.end())
         return it->second;
     rockcat_macro m{};
+    std::snprintf(m.name, sizeof m.name, "%s", rockcat_input_label(s->caps, k->selected));
+    std::snprintf(m.set_name, sizeof m.set_name, "rockcat");
+    m.loop = 1;
     rockcat_assignment a{};
-    if (s->dev && get(s, k->layer, k->selected, &a) && a.type == ROCKCAT_KF_MACRO)
-        rockcat_profile_get_macro(s->dev, s->profile, k->layer, k->selected, &m);
-    if (!m.name[0])
-        std::snprintf(m.name, sizeof m.name, "%s", rockcat_input_label(s->caps, k->selected));
-    if (!m.set_name[0])
-        std::snprintf(m.set_name, sizeof m.set_name, "rockcat");
-    if (m.loop == 0)
-        m.loop = 1;
-    return k->macros[macro_id(k)] = m;
+    if (s->dev && s->profile && get(s, k->layer, k->selected, &a) && a.type == ROCKCAT_KF_MACRO && !k->fetching.count(id)) {
+        k->fetching.insert(id);
+        struct fetched {
+            rockcat_profile *p = nullptr;
+            rockcat_macro m{};
+            int r = ROCKCAT_OK;
+            ~fetched() { rockcat_profile_free(p); }
+        };
+        auto f = std::make_shared<fetched>();
+        f->p = rockcat_profile_clone(s->profile);
+        rockcat_device *dev = s->dev;
+        const int gen = s->dev_gen, layer = k->layer, input = k->selected;
+        const rockcat_macro placeholder = m;
+        device_job(s, [dev, f, layer, input] { f->r = rockcat_profile_get_macro(dev, f->p, layer, input, &f->m); },
+                   [s, gen, id, f, placeholder] {
+                       key_page *k = page_of(s);
+                       // another device, or the page got built again
+                       if (gen != s->dev_gen || !k || !k->fetching.erase(id) || f->r != ROCKCAT_OK)
+                           return;
+                       auto at = k->macros.find(id);
+                       // edited meanwhile: what was typed wins
+                       if (at == k->macros.end() || std::memcmp(&at->second, &placeholder, sizeof placeholder) != 0)
+                           return;
+                       rockcat_macro got = f->m;
+                       if (!got.name[0])
+                           std::snprintf(got.name, sizeof got.name, "%s", placeholder.name);
+                       if (!got.set_name[0])
+                           std::snprintf(got.set_name, sizeof got.set_name, "rockcat");
+                       if (got.loop == 0)
+                           got.loop = 1;
+                       at->second = got;
+                       if (macro_id(k) == id)
+                           fill_macro(s);
+                   });
+    }
+    return k->macros[id] = m;
 }
 
 void fill_macro(app_state *s)
@@ -672,6 +710,7 @@ void keys_refresh(app_state *s)
     if (!k)
         return;
     k->macros.clear();
+    k->fetching.clear();
     show_key(s);
     if (k->view)
         gtk_widget_queue_draw(k->view);

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <dirent.h>
 #include <thread>
@@ -85,15 +86,35 @@ std::vector<hid_node> hid_nodes(uint16_t vid)
     return out;
 }
 
+// the report descriptor out of sysfs (/sys/class/hidraw/hidrawN/device/report_descriptor): no need to open the device for
+// it, which takes up to 50 ms on some mice and wants permission to the node. empty when sysfs doesnt have it
+static std::vector<unsigned char> sysfs_descriptor(const std::string &path)
+{
+    std::vector<unsigned char> desc;
+    const size_t slash = path.rfind('/');
+    const std::string file = "/sys/class/hidraw/" + (slash == std::string::npos ? path : path.substr(slash + 1)) + "/device/report_descriptor";
+    if (FILE *f = std::fopen(file.c_str(), "rb")) {
+        desc.resize(HID_API_MAX_REPORT_DESCRIPTOR_SIZE);
+        desc.resize(std::fread(desc.data(), 1, desc.size(), f));
+        std::fclose(f);
+    }
+    return desc;
+}
+
 std::vector<uint8_t> hid_report_ids(const std::string &path)
 {
     std::vector<uint8_t> ids;
-    hid_device *h = hid_open_path(path.c_str());
-    if (!h)
-        return ids;
-    unsigned char desc[HID_API_MAX_REPORT_DESCRIPTOR_SIZE];
-    int len = hid_get_report_descriptor(h, desc, sizeof desc);
-    hid_close(h);
+    std::vector<unsigned char> desc = sysfs_descriptor(path);
+    if (desc.empty()) {
+        hid_device *h = hid_open_path(path.c_str());
+        if (!h)
+            return ids;
+        desc.resize(HID_API_MAX_REPORT_DESCRIPTOR_SIZE);
+        int got = hid_get_report_descriptor(h, desc.data(), desc.size());
+        hid_close(h);
+        desc.resize(got > 0 ? static_cast<size_t>(got) : 0);
+    }
+    const int len = static_cast<int>(desc.size());
     // global item "Report ID" is encoded as 0x85 <id>
     for (int i = 0; i < len;) {
         unsigned char prefix = desc[i];

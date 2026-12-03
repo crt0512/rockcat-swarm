@@ -2,41 +2,16 @@
 
 #include "app.h"
 
+#include <memory>
+
 namespace gui {
 
-// reads the profile being edited into s->profile. says so itself when that fails
-bool read_profile(app_state *s)
-{
-    if (!s->dev)
-        return false;
-    GdkWindow *gw = gtk_widget_get_window(s->window);
-    GdkCursor *busy = gw ? gdk_cursor_new_from_name(gdk_window_get_display(gw), "wait") : nullptr;
-    if (gw)
-        gdk_window_set_cursor(gw, busy);
-    while (gtk_events_pending())
-        gtk_main_iteration();
-
-    rockcat_profile *fresh = nullptr;
-    int r = rockcat_profile_read(s->dev, s->edit_profile, &fresh);
-    if (r == ROCKCAT_OK) {
-        rockcat_profile_free(s->profile);
-        s->profile = fresh;
-    }
-
-    if (gw)
-        gdk_window_set_cursor(gw, nullptr);
-    if (busy)
-        g_object_unref(busy);
-
-    if (r != ROCKCAT_OK) {
-        if (r == ROCKCAT_ERR_IO)
-            disconnect(s, "Device disconnected");
-        else
-            report_error(s, "Reading profile failed", r);
-        return false;
-    }
-    return true;
-}
+// what a read of one profile came back with. frees the profile unless somebody took it, also when the outcome got thrown away
+struct read_result {
+    rockcat_profile *profile = nullptr;
+    int r = ROCKCAT_OK;
+    ~read_result() { rockcat_profile_free(profile); }
+};
 
 // a keyboard that some tool left in "the pc sets the lights" mode stays dark (or stuck on the last frame) through profile
 // switches and applies, until somebody tells it to show its own profile again. the window does that whenever it reads or
@@ -48,10 +23,12 @@ void lights_to_profile(app_state *s)
         return;
     // with an engine on this keyboard its the engines call: it looks at the active profile again and either takes the
     // leds (wave, ripple, heatmap) or hands them back. without one we hand them back ourselves
-    if (rockcat_engine *engine = keyboard_engine(s))
+    if (rockcat_engine *engine = keyboard_engine(s)) {
         rockcat_engine_reload(engine);
-    else
-        rockcat_direct_end(s->dev);
+    } else {
+        rockcat_device *dev = s->dev;
+        device_job(s, [dev] { rockcat_direct_end(dev); }, {}, false);
+    }
 }
 
 // the engine of the keyboard that is showing, nullptr if it has none
@@ -73,14 +50,34 @@ void show_profile(app_state *s)
     set_status(s, msg, "connected");
 }
 
-bool load_profile(app_state *s)
+void load_profile(app_state *s, bool keep_edits)
 {
-    if (!read_profile(s))
-        return false;
-    show_profile(s);
-    s->dirty = false;
-    update_profile_buttons(s);
-    return true;
+    if (!s->dev)
+        return;
+    rockcat_device *dev = s->dev;
+    const int gen = s->dev_gen, index = s->edit_profile;
+    auto res = std::make_shared<read_result>();
+    device_job(s, [dev, index, res] { res->r = rockcat_profile_read(dev, index, &res->profile); },
+               [s, gen, index, res, keep_edits] {
+                   // another device or another profile by now, this one is nobodys business any more
+                   if (gen != s->dev_gen || index != s->edit_profile)
+                       return;
+                   if (res->r != ROCKCAT_OK) {
+                       if (res->r == ROCKCAT_ERR_IO)
+                           disconnect(s, "Device disconnected");
+                       else
+                           report_error(s, "Reading profile failed", res->r);
+                       return;
+                   }
+                   if (keep_edits && s->dirty)
+                       return;
+                   rockcat_profile_free(s->profile);
+                   s->profile = res->profile;
+                   res->profile = nullptr;
+                   show_profile(s);
+                   s->dirty = false;
+                   update_profile_buttons(s);
+               });
 }
 
 // the picture next to the device name. comes out of the asset folder the build was pointed at, a device nobody added a picture for simply gets none
@@ -95,79 +92,142 @@ void show_device_icon(app_state *s, int pid)
         g_object_unref(pix);
 }
 
+// everything connecting finds out on the device thread, for the gui thread to put on screen
+struct connect_result {
+    rockcat_device *dev = nullptr;
+    int r = ROCKCAT_OK, read = ROCKCAT_OK;
+    bool want_gone = false; // the device that was asked for isnt there, the first one there is got opened instead
+    rockcat_device_info info{};
+    const rockcat_caps *caps = nullptr;
+    std::string firmware;
+    int active = 0, edit = 0;
+    rockcat_profile *profile = nullptr;
+    ~connect_result() { rockcat_profile_free(profile); }
+};
+
+// lets go of a device on the device thread, after whatever it still had to do there
+static void close_later(app_state *s, rockcat_device *dev)
+{
+    if (dev)
+        device_job(s, [dev] { rockcat_close(dev); }, {}, false);
+}
+
 void connect_device(app_state *s)
 {
-    if (s->dev)
+    if (s->dev || s->connecting)
         return;
+    s->connecting = true;
     s->unsupported_pid = 0;
     s->unsupported_path.clear();
-    // the one that was picked in the list if its still there, else whatever comes first
-    int r = s->want_path.empty() ? ROCKCAT_ERR_NO_DEVICE : rockcat_open(s->want_path.c_str(), &s->dev);
-    if (r != ROCKCAT_OK) {
-        s->want_path.clear();
-        r = rockcat_open(nullptr, &s->dev);
-    }
-    if (r != ROCKCAT_OK) {
-        s->dev = nullptr;
-        gtk_label_set_text(GTK_LABEL(s->device_label), "NO DEVICE");
-        set_status(s, r == ROCKCAT_ERR_NO_DEVICE ? "Plug in a ROCCAT device (rockcat-cli list says which ones work)"
-                                                : rockcat_strerror(r),
-                   r == ROCKCAT_ERR_NO_DEVICE ? nullptr : "error");
-        set_controls_sensitive(s, false);
-        return;
-    }
-    rockcat_get_info(s->dev, &s->info);
-    s->caps = rockcat_get_caps(s->dev);
-    view_free(s->view);
-    s->view = view_load(s->info.product_id);
-    side_panel_free(s->side);
-    s->side = side_panel_load(s->info.product_id);
-    keyboard_free(s->kb);
-    s->kb = nullptr;
-    keyboard_load(s);
-    char fw[16] = "", title[128];
-    // some never say (the Lua), then the buffer would show whatever was lying around
-    if (rockcat_get_firmware_version(s->dev, fw, sizeof fw) != ROCKCAT_OK)
-        std::snprintf(fw, sizeof fw, "unknown");
-    s->firmware = fw;
-    std::snprintf(title, sizeof title, "%s   |   FW %s", s->info.name, fw);
-    gtk_label_set_text(GTK_LABEL(s->device_label), title);
-    show_device_icon(s, s->info.product_id);
-
-    uint8_t active = 0;
-    s->active_profile = 0;
-    if (rockcat_get_active_profile(s->dev, &active, nullptr) == ROCKCAT_OK && active < n_profiles(s))
-        s->active_profile = active;
-    s->edit_profile = s->want_profile >= 0 && s->want_profile < n_profiles(s) ? s->want_profile : s->active_profile;
-    s->want_profile = -1;
-    refresh_device_list(s);
-    gtk_widget_set_visible(s->activate_button, n_profiles(s) > 1);
-    // a device we know by name only: its picture and what we know about it, no profile to read, nothing to send
-    if (s->caps && s->caps->profile_count == 0) {
+    const int seq = ++s->connect_seq;
+    const std::string want = s->want_path;
+    const int want_profile = s->want_profile;
+    auto res = std::make_shared<connect_result>();
+    device_job(s, [want, want_profile, res] {
+        // the one that was picked in the list if its still there, else whatever comes first
+        int r = want.empty() ? ROCKCAT_ERR_NO_DEVICE : rockcat_open(want.c_str(), &res->dev);
+        if (r != ROCKCAT_OK) {
+            res->want_gone = !want.empty();
+            res->dev = nullptr;
+            r = rockcat_open(nullptr, &res->dev);
+        }
+        res->r = r;
+        if (r != ROCKCAT_OK) {
+            res->dev = nullptr;
+            return;
+        }
+        rockcat_get_info(res->dev, &res->info);
+        res->caps = rockcat_get_caps(res->dev);
+        char fw[16] = "";
+        // some never say (the Lua), then the buffer would show whatever was lying around
+        if (rockcat_get_firmware_version(res->dev, fw, sizeof fw) != ROCKCAT_OK)
+            std::snprintf(fw, sizeof fw, "unknown");
+        res->firmware = fw;
+        const int profiles = res->caps ? std::max(0, std::min(N_PROFILES, res->caps->profile_count)) : N_PROFILES;
+        uint8_t active = 0;
+        if (rockcat_get_active_profile(res->dev, &active, nullptr) == ROCKCAT_OK && active < profiles)
+            res->active = active;
+        res->edit = want_profile >= 0 && want_profile < profiles ? want_profile : res->active;
+        // a device we know by name only has no profile to read
+        if (res->caps && res->caps->profile_count == 0)
+            return;
+        res->read = rockcat_profile_read(res->dev, res->edit, &res->profile);
+    }, [s, seq, res] {
+        // somebody closed it or picked another device while this was on its way
+        if (seq != s->connect_seq) {
+            close_later(s, res->dev);
+            return;
+        }
+        s->connecting = false;
+        if (res->want_gone)
+            s->want_path.clear();
+        if (res->r != ROCKCAT_OK) {
+            gtk_label_set_text(GTK_LABEL(s->device_label), "NO DEVICE");
+            set_status(s, res->r == ROCKCAT_ERR_NO_DEVICE ? "Plug in a ROCCAT device (rockcat-cli list says which ones work)"
+                                                          : rockcat_strerror(res->r),
+                       res->r == ROCKCAT_ERR_NO_DEVICE ? nullptr : "error");
+            set_controls_sensitive(s, false);
+            return;
+        }
+        s->dev = res->dev;
+        ++s->dev_gen;
+        s->info = res->info;
+        s->caps = res->caps;
+        view_free(s->view);
+        s->view = view_load(s->info.product_id);
+        side_panel_free(s->side);
+        s->side = side_panel_load(s->info.product_id);
+        keyboard_free(s->kb);
+        s->kb = nullptr;
+        keyboard_load(s);
+        s->firmware = res->firmware;
+        char title[128];
+        std::snprintf(title, sizeof title, "%s   |   FW %s", s->info.name, s->firmware.c_str());
+        gtk_label_set_text(GTK_LABEL(s->device_label), title);
+        show_device_icon(s, s->info.product_id);
+        s->active_profile = res->active;
+        s->edit_profile = res->edit;
+        s->want_profile = -1;
+        refresh_device_list(s);
+        gtk_widget_set_visible(s->activate_button, n_profiles(s) > 1);
+        // a device we know by name only: its picture and what we know about it, no profile to read, nothing to send
+        if (s->caps && s->caps->profile_count == 0) {
+            rockcat_profile_free(s->profile);
+            s->profile = nullptr;
+            s->loaded = false;
+            build_pages(s);
+            update_profile_buttons(s);
+            set_controls_sensitive(s, false);
+            set_status(s, "Known by name only, rockcat cant talk to this one yet", nullptr);
+            return;
+        }
+        if (res->read != ROCKCAT_OK) {
+            if (res->read == ROCKCAT_ERR_IO)
+                disconnect(s, "Device disconnected");
+            else
+                report_error(s, "Reading profile failed", res->read);
+            return;
+        }
+        // the pages get built from what this device has, and some of that only the profile can say. so: read first, build, then fill
         rockcat_profile_free(s->profile);
-        s->profile = nullptr;
-        s->loaded = false;
+        s->profile = res->profile;
+        res->profile = nullptr;
         build_pages(s);
         update_profile_buttons(s);
-        set_controls_sensitive(s, false);
-        set_status(s, "Known by name only, rockcat cant talk to this one yet", nullptr);
-        return;
-    }
-    // the pages get built from what this device has, and some of that only the profile can say. so: read first, build, then fill
-    if (!read_profile(s))
-        return;
-    build_pages(s);
-    update_profile_buttons(s);
-    set_controls_sensitive(s, true);
-    show_profile(s);
+        set_controls_sensitive(s, true);
+        show_profile(s);
+    });
 }
 
 // lets go of the device without calling it an error, for switching to another one
 void close_device(app_state *s)
 {
-    if (s->dev)
-        rockcat_close(s->dev);
+    close_later(s, s->dev);
     s->dev = nullptr;
+    ++s->dev_gen;
+    // a connect still on its way is for whatever was wanted before
+    ++s->connect_seq;
+    s->connecting = false;
     rockcat_profile_free(s->profile);
     s->profile = nullptr;
     s->loaded = false;
@@ -240,10 +300,43 @@ static gboolean scroll_tab_into_view(gpointer data)
     return G_SOURCE_REMOVE;
 }
 
+// what a look for devices found
+struct scan_result {
+    rockcat_device_info infos[16], raw[48];
+    int n = 0, m = 0;
+};
+
+static void show_device_list(app_state *s, const scan_result &found);
+static void after_scan(app_state *s);
+
+// looks for devices on the device thread and updates the tabs with it. the library only looks again when something in
+// /dev changed, so this is cheap enough to do every two seconds
 void refresh_device_list(app_state *s)
 {
-    rockcat_device_info infos[16];
-    int n = std::min(std::max(rockcat_enumerate(infos, 16), 0), 16);
+    if (s->scanning) {
+        s->rescan = true;
+        return;
+    }
+    s->scanning = true;
+    auto res = std::make_shared<scan_result>();
+    device_job(s, [res] {
+        res->n = std::min(std::max(rockcat_enumerate(res->infos, 16), 0), 16);
+        res->m = std::min(std::max(rockcat_enumerate_raw(res->raw, 48), 0), 48);
+    }, [s, res] {
+        s->scanning = false;
+        show_device_list(s, *res);
+        after_scan(s);
+        if (s->rescan) {
+            s->rescan = false;
+            refresh_device_list(s);
+        }
+    }, false);
+}
+
+static void show_device_list(app_state *s, const scan_result &found)
+{
+    const rockcat_device_info *infos = found.infos;
+    const int n = found.n;
     std::string now;
     for (int i = 0; i < n; ++i)
         now += std::string(infos[i].path) + "\n";
@@ -251,9 +344,8 @@ void refresh_device_list(app_state *s)
     // up once per model (a device has several hidraw nodes and nothing to tell two of the same apart by)
     std::vector<std::pair<uint16_t, std::string>> unknown;
     {
-        rockcat_device_info raw[48];
-        int m = std::min(std::max(rockcat_enumerate_raw(raw, 48), 0), 48);
-        for (int i = 0; i < m; ++i) {
+        const rockcat_device_info *raw = found.raw;
+        for (int i = 0; i < found.m; ++i) {
             uint16_t pid = 0;
             bool known = false;
             for (int k = 0; rockcat_model_at(k, &pid, nullptr, nullptr) == ROCKCAT_OK; ++k)
@@ -292,7 +384,9 @@ void refresh_device_list(app_state *s)
     }
     for (auto it = s->kb_engines.begin(); it != s->kb_engines.end();) {
         if (now.find(it->first + "\n") == std::string::npos) {
-            rockcat_engine_stop(it->second);
+            // stopping waits for its thread, which may be giving the keyboard its lights back
+            rockcat_engine *engine = it->second;
+            device_job(s, [engine] { rockcat_engine_stop(engine); }, {}, false);
             it = s->kb_engines.erase(it);
         } else {
             ++it;
@@ -365,9 +459,11 @@ void refresh_device_list(app_state *s)
 
 void disconnect(app_state *s, const char *why)
 {
-    if (s->dev)
-        rockcat_close(s->dev);
+    close_later(s, s->dev);
     s->dev = nullptr;
+    ++s->dev_gen;
+    ++s->connect_seq;
+    s->connecting = false;
     rockcat_profile_free(s->profile);
     s->profile = nullptr;
     s->loaded = false;
@@ -377,34 +473,44 @@ void disconnect(app_state *s, const char *why)
     set_controls_sensitive(s, false);
 }
 
-gboolean hotplug_tick(gpointer data)
+// after every look for devices: connects when there is something to connect to and nothing connected
+static void after_scan(app_state *s)
 {
-    // runs for as long as the window lives: keeps the list of devices current, and connects when there is something
-    // to connect to and nothing connected
-    auto *s = static_cast<app_state *>(data);
-    refresh_device_list(s);
     // a tab of a device we cant talk to is showing on purpose, no s->dev is fine then. unless it got unplugged
     if (s->unsupported_pid) {
         if (s->listed.find(s->unsupported_path + "\n") != std::string::npos)
-            return G_SOURCE_CONTINUE;
+            return;
         s->unsupported_pid = 0;
         s->unsupported_path.clear();
     }
     if (!s->dev && !s->listed.empty())
         connect_device(s);
+}
+
+gboolean hotplug_tick(gpointer data)
+{
+    // runs for as long as the window lives and keeps the list of devices current
+    refresh_device_list(static_cast<app_state *>(data));
     return G_SOURCE_CONTINUE;
 }
 
-void write_text_macros(app_state *s)
+// the macros typed into the text fields of the buttons page, by layer and input. an empty field keeps what is stored
+struct typed_macro {
+    int layer, input;
+    rockcat_macro m;
+};
+
+static std::vector<typed_macro> text_macros(app_state *s)
 {
+    std::vector<typed_macro> out;
     for (int i = 0; i < static_cast<int>(s->buttons.size()); ++i) {
         if (combo_type(s->buttons[i].combo) != ROCKCAT_BT_MACRO)
             continue;
         const char *text = gtk_entry_get_text(GTK_ENTRY(s->buttons[i].text));
         if (!text || !*text)
             continue; // keep whatever macro is stored
-        static rockcat_macro m;
-        std::memset(&m, 0, sizeof m);
+        typed_macro t{i / n_inputs(s), i % n_inputs(s), {}};
+        rockcat_macro &m = t.m;
         m.loop = 1;
         std::snprintf(m.set_name, sizeof m.set_name, "rockcat");
         std::snprintf(m.name, sizeof m.name, "button %d", i + 1);
@@ -426,13 +532,16 @@ void write_text_macros(app_state *s)
             m.keys[m.count++] = {usage, ROCKCAT_KEY_RELEASE, 20};
             if (shift) m.keys[m.count++] = {0xe1, ROCKCAT_KEY_RELEASE, 20};
         }
-        int r = rockcat_profile_set_macro(s->profile, i / n_inputs(s), i % n_inputs(s), &m);
-        if (r == ROCKCAT_OK)
-            r = rockcat_profile_write(s->dev, s->profile);
-        if (r != ROCKCAT_OK)
-            report_error(s, "Writing macro failed", r);
+        out.push_back(t);
     }
+    return out;
 }
+
+struct write_result {
+    rockcat_profile *copy = nullptr;
+    int r = ROCKCAT_OK, macro = ROCKCAT_OK;
+    ~write_result() { rockcat_profile_free(copy); }
+};
 
 void on_apply(GtkButton *, gpointer data)
 {
@@ -441,25 +550,53 @@ void on_apply(GtkButton *, gpointer data)
         return;
     collect(s);
     set_status(s, "Writing to device...", nullptr);
-    while (gtk_events_pending())
-        gtk_main_iteration();
-    // settings and buttons first, the typed macros in a second go after that (write_text_macros), same order this always had
-    int r = rockcat_profile_write(s->dev, s->profile);
-    if (r != ROCKCAT_OK) {
-        if (r == ROCKCAT_ERR_IO)
-            disconnect(s, "Device disconnected");
-        else
-            report_error(s, "Writing failed", r);
+    // the device thread writes a copy: the screen can go on changing s->profile meanwhile
+    auto res = std::make_shared<write_result>();
+    res->copy = rockcat_profile_clone(s->profile);
+    if (!res->copy)
         return;
-    }
-    write_text_macros(s);
-    if (s->engine)
-        rockcat_engine_reload(s->engine);
-    char msg[64];
-    std::snprintf(msg, sizeof msg, "Profile %d saved to the %s", s->edit_profile + 1, thing(s));
-    set_status(s, msg, "connected");
-    // re-read so the raw view and unknown bytes reflect the device state
-    load_profile(s);
+    std::vector<typed_macro> macros = text_macros(s);
+    rockcat_device *dev = s->dev;
+    const int gen = s->dev_gen, index = s->edit_profile;
+    // whats on screen is on its way. a profile switch right after this reads after the write, the jobs go in order
+    s->dirty = false;
+    update_profile_buttons(s);
+    device_job(s, [dev, res, macros] {
+        // settings and buttons first, the typed macros in a second go after that, same order this always had
+        res->r = rockcat_profile_write(dev, res->copy);
+        for (size_t i = 0; res->r == ROCKCAT_OK && i < macros.size() && res->macro == ROCKCAT_OK; ++i) {
+            res->macro = rockcat_profile_set_macro(res->copy, macros[i].layer, macros[i].input, &macros[i].m);
+            if (res->macro == ROCKCAT_OK)
+                res->macro = rockcat_profile_write(dev, res->copy);
+        }
+    }, [s, gen, index, res] {
+        if (gen != s->dev_gen)
+            return;
+        if (res->r != ROCKCAT_OK) {
+            // still not on the device
+            if (index == s->edit_profile) {
+                s->dirty = true;
+                update_profile_buttons(s);
+            }
+            if (res->r == ROCKCAT_ERR_IO)
+                disconnect(s, "Device disconnected");
+            else
+                report_error(s, "Writing failed", res->r);
+            return;
+        }
+        if (s->engine)
+            rockcat_engine_reload(s->engine);
+        if (res->macro != ROCKCAT_OK) {
+            report_error(s, "Writing macro failed", res->macro);
+        } else {
+            char msg[64];
+            std::snprintf(msg, sizeof msg, "Profile %d saved to the %s", index + 1, thing(s));
+            set_status(s, msg, "connected");
+        }
+        // read back so the raw view and unknown bytes show what the device has. unless the screen changed meanwhile
+        if (index == s->edit_profile)
+            load_profile(s, true);
+    });
 }
 
 void on_reload(GtkButton *, gpointer data)
@@ -476,20 +613,26 @@ void on_activate_profile(GtkButton *, gpointer data)
     auto *s = static_cast<app_state *>(data);
     if (!s->dev)
         return;
-    int r = rockcat_set_active_profile(s->dev, static_cast<uint8_t>(s->edit_profile));
-    if (r != ROCKCAT_OK) {
-        report_error(s, "Switching profile failed", r);
-        return;
-    }
-    s->active_profile = s->edit_profile;
-    update_profile_buttons(s);
-    if (s->engine)
-        rockcat_engine_reload(s->engine);
-    if (rockcat_engine *engine = keyboard_engine(s))
-        rockcat_engine_reload(engine);
-    char msg[64];
-    std::snprintf(msg, sizeof msg, "Profile %d is now active", s->active_profile + 1);
-    set_status(s, msg, "connected");
+    rockcat_device *dev = s->dev;
+    const int gen = s->dev_gen, index = s->edit_profile;
+    auto r = std::make_shared<int>(ROCKCAT_OK);
+    device_job(s, [dev, index, r] { *r = rockcat_set_active_profile(dev, static_cast<uint8_t>(index)); }, [s, gen, index, r] {
+        if (gen != s->dev_gen)
+            return;
+        if (*r != ROCKCAT_OK) {
+            report_error(s, "Switching profile failed", *r);
+            return;
+        }
+        s->active_profile = index;
+        update_profile_buttons(s);
+        if (s->engine)
+            rockcat_engine_reload(s->engine);
+        if (rockcat_engine *engine = keyboard_engine(s))
+            rockcat_engine_reload(engine);
+        char msg[64];
+        std::snprintf(msg, sizeof msg, "Profile %d is now active", index + 1);
+        set_status(s, msg, "connected");
+    });
 }
 
 void on_profile_toggled(GtkToggleButton *b, gpointer data)

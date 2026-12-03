@@ -4,6 +4,7 @@
 #include "app.h"
 
 #include <cstdio>
+#include <memory>
 #include <vector>
 
 namespace gui {
@@ -164,16 +165,17 @@ void on_backup(GtkButton *, gpointer data)
     if (path.empty())
         return;
     set_status(s, "Reading every profile...", nullptr);
-    while (gtk_events_pending())
-        gtk_main_iteration();
-    int n = rockcat_backup_save(s->dev, path.c_str());
-    if (n < 0) {
-        report_error(s, "Backup failed", n);
-        return;
-    }
-    char msg[96];
-    std::snprintf(msg, sizeof msg, "%d profiles backed up", n);
-    set_status(s, msg, "connected");
+    rockcat_device *dev = s->dev;
+    auto n = std::make_shared<int>(0);
+    device_job(s, [dev, path, n] { *n = rockcat_backup_save(dev, path.c_str()); }, [s, n] {
+        if (*n < 0) {
+            report_error(s, "Backup failed", *n);
+            return;
+        }
+        char msg[96];
+        std::snprintf(msg, sizeof msg, "%d profiles backed up", *n);
+        set_status(s, msg, "connected");
+    });
 }
 
 void on_restore(GtkButton *, gpointer data)
@@ -189,21 +191,25 @@ void on_restore(GtkButton *, gpointer data)
     if (!ask(s, "Restore this backup?", detail, "Restore"))
         return;
     set_status(s, "Writing every profile...", nullptr);
-    while (gtk_events_pending())
-        gtk_main_iteration();
-    int n = rockcat_backup_restore(s->dev, path.c_str(), -1);
-    if (n < 0) {
-        report_error(s, n == ROCKCAT_ERR_UNSUPPORTED ? "That backup is from another model"
-                        : n == ROCKCAT_ERR_PROTOCOL  ? "Not a backup, or it is cut off"
-                                                     : "Restoring failed", n);
-        return;
-    }
-    if (s->engine)
-        rockcat_engine_reload(s->engine);
-    load_profile(s);
-    char msg[96];
-    std::snprintf(msg, sizeof msg, "%d profiles restored", n);
-    set_status(s, msg, "connected");
+    rockcat_device *dev = s->dev;
+    const int gen = s->dev_gen;
+    auto n = std::make_shared<int>(0);
+    device_job(s, [dev, path, n] { *n = rockcat_backup_restore(dev, path.c_str(), -1); }, [s, gen, n] {
+        if (*n < 0) {
+            report_error(s, *n == ROCKCAT_ERR_UNSUPPORTED ? "That backup is from another model"
+                            : *n == ROCKCAT_ERR_PROTOCOL  ? "Not a backup, or it is cut off"
+                                                          : "Restoring failed", *n);
+            return;
+        }
+        if (s->engine)
+            rockcat_engine_reload(s->engine);
+        char msg[96];
+        std::snprintf(msg, sizeof msg, "%d profiles restored", *n);
+        set_status(s, msg, "connected");
+        // whatever was on screen is replaced too
+        if (gen == s->dev_gen)
+            load_profile(s);
+    });
 }
 
 // the box on the settings page: one profile to and from a file, all of them as a backup

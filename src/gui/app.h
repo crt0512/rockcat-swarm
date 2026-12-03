@@ -1,6 +1,6 @@
 // what the files of the gui share: the state of the one window there is, and every function that gets called across files
 // shell.cpp builds the window out of the pages in pages/, device.cpp talks to the device, sync.cpp moves values between
-// the profile and the widgets
+// the profile and the widgets. whatever waits on a device runs on the device thread of worker.cpp, never on the gui thread
 #pragma once
 
 #include "window.h"
@@ -150,7 +150,17 @@ struct app_state {
     GtkWidget *tray_show_item = nullptr;
 #endif
 
+    // only the device thread (worker.cpp) talks to it. the gui thread hands jobs over and never calls anything on it that
+    // sends something
     rockcat_device *dev = nullptr;
+    // goes up whenever dev goes or another one comes: a job that finds a different number when it is done was about a
+    // device (or a profile of it) that isnt on screen any more, and throws its outcome away
+    int dev_gen = 0;
+    // a connect is on its way (connecting), and which one: closing or picking another device makes the old one stale
+    bool connecting = false;
+    int connect_seq = 0;
+    // a look for devices is on its way, and somebody asked for another one meanwhile
+    bool scanning = false, rescan = false;
     rockcat_device_info info{};
     std::string firmware;
     // what the connected device has. the pages are built from this, nullptr while nothing is connected
@@ -178,6 +188,8 @@ struct app_state {
     GtkWidget *device_bar = nullptr;
     GtkWidget *device_scroll = nullptr; // what device_bar sits in, this is the one that gets shown and hidden
     std::string want_path, listed;
+    // the page asked for (--page) before the device was there to build it, taken by build_pages once it is
+    std::string want_page;
     // asked for on the command line: the profile to open instead of the active one. -1 = nobody asked
     int want_profile = -1;
     int edit_profile = 0;
@@ -254,12 +266,18 @@ void update_raw_view(app_state *s);
 void fill(app_state *s);
 void set_controls_sensitive(app_state *s, bool on);
 void update_profile_buttons(app_state *s);
-bool load_profile(app_state *s);
+// reads the profile being edited, on the device thread, and shows it once its there. keep_edits: changes made on screen
+// meanwhile win over what was read (reading back after a save)
+void load_profile(app_state *s, bool keep_edits = false);
+// work runs on the device thread, after every job handed over before it. done runs on the gui thread afterwards, unless
+// the window is gone by then. busy: the pointer says so while it runs (not for the look for devices every two seconds)
+void device_job(app_state *s, std::function<void()> work, std::function<void()> done = {}, bool busy = true);
+// lets the jobs that are still queued run, then stops the thread. for when the window goes
+void device_jobs_finish();
 void show_device_icon(app_state *s, int pid);
 void connect_device(app_state *s);
 void disconnect(app_state *s, const char *why);
 gboolean hotplug_tick(gpointer data);
-void write_text_macros(app_state *s);
 void on_apply(GtkButton *, gpointer data);
 void on_reload(GtkButton *, gpointer data);
 void on_activate_profile(GtkButton *, gpointer data);
@@ -371,7 +389,6 @@ gboolean on_draw_view_lights(GtkWidget *w, cairo_t *cr, gpointer data);
 gboolean on_draw_view_buttons(GtkWidget *w, cairo_t *cr, gpointer data);
 gboolean on_view_motion(GtkWidget *w, GdkEventMotion *e, gpointer data);
 gboolean on_view_click(GtkWidget *w, GdkEventButton *e, gpointer data);
-bool read_profile(app_state *s);
 void show_profile(app_state *s);
 void lights_to_profile(app_state *s);
 rockcat_engine *keyboard_engine(app_state *s);

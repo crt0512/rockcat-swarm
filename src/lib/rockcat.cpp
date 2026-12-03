@@ -8,7 +8,9 @@
 
 #include "internal.h"
 
+#include <dirent.h>
 #include <map>
+#include <sys/stat.h>
 #include <mutex>
 #include <algorithm>
 #include <cstdio>
@@ -42,7 +44,7 @@ rockcat_device_info to_info(const hid_node &n, const char *name)
 }
 
 // every hidraw node of a ROCCAT device, supported or not. with ROCKCAT_REPLAY set the recording is the only device there is
-std::vector<rockcat_device_info> scan_raw()
+std::vector<rockcat_device_info> scan_raw_now()
 {
     std::vector<rockcat_device_info> found;
     if (const char *file = env("ROCKCAT_REPLAY")) {
@@ -70,12 +72,12 @@ std::vector<rockcat_device_info> scan_raw()
 
 // Collects the control interface of every supported device. When the report
 // descriptor cannot be read the device's interface 0 is used as fallback.
-std::vector<rockcat_device_info> scan()
+std::vector<rockcat_device_info> scan_now(const std::vector<rockcat_device_info> &raw)
 {
     std::vector<rockcat_device_info> found, fallback;
     // neither a recording nor a simulated device has a report descriptor to look at
     const bool all_pretend = env("ROCKCAT_REPLAY") || env("ROCKCAT_SIM");
-    for (rockcat_device_info info : scan_raw()) {
+    for (rockcat_device_info info : raw) {
         const bool replay = all_pretend || std::strncmp(info.path, "sim:", 4) == 0;
         const device_desc *m = device_find(info.vendor_id, info.product_id);
         if (!m)
@@ -96,6 +98,92 @@ std::vector<rockcat_device_info> scan()
             fallback.push_back(info);
     }
     return found.empty() ? fallback : found;
+}
+
+// what /dev has in hidraw nodes right now: the name, inode and change time of each, and the pretend devices plugged in.
+// the same as last time means nothing got plugged in or out or had its permissions changed, and the last scan still
+// stands. a scan walks all of sysfs (libudev) and reads report descriptors, this is one directory read and a stat per
+// node, so the gui can look every two seconds without that costing anything
+std::string plug_signature()
+{
+    std::vector<std::string> nodes;
+    if (DIR *d = opendir("/dev")) {
+        while (dirent *e = readdir(d)) {
+            if (std::strncmp(e->d_name, "hidraw", 6) != 0)
+                continue;
+            struct stat st;
+            const std::string path = std::string("/dev/") + e->d_name;
+            if (stat(path.c_str(), &st) != 0)
+                continue;
+            char line[320];
+            std::snprintf(line, sizeof line, "%s %llu %lld.%09ld %o %u %u\n", e->d_name, static_cast<unsigned long long>(st.st_ino),
+                          static_cast<long long>(st.st_ctim.tv_sec), st.st_ctim.tv_nsec, static_cast<unsigned>(st.st_mode),
+                          static_cast<unsigned>(st.st_uid), static_cast<unsigned>(st.st_gid));
+            nodes.push_back(line);
+        }
+        closedir(d);
+    }
+    std::sort(nodes.begin(), nodes.end());
+    std::string sig;
+    for (const std::string &n : nodes)
+        sig += n;
+    for (const std::string &name : sims_plugged())
+        sig += "sim " + name + "\n";
+    return sig;
+}
+
+struct scan_cache {
+    std::mutex lock;
+    bool valid = false;
+    std::string signature;
+    std::vector<rockcat_device_info> raw, supported;
+};
+
+scan_cache &cache()
+{
+    static scan_cache c;
+    return c;
+}
+
+// both scans at once, or what the last one found when /dev looks the same. a recording or ROCKCAT_SIM is always looked at fresh
+void scan_cached(std::vector<rockcat_device_info> *raw, std::vector<rockcat_device_info> *supported)
+{
+    if (env("ROCKCAT_REPLAY") || env("ROCKCAT_SIM")) {
+        std::vector<rockcat_device_info> all = scan_raw_now();
+        if (supported)
+            *supported = scan_now(all);
+        if (raw)
+            *raw = all;
+        return;
+    }
+    scan_cache &c = cache();
+    std::lock_guard<std::mutex> g(c.lock);
+    std::string sig = plug_signature();
+    if (!c.valid || sig != c.signature) {
+        c.raw = scan_raw_now();
+        c.supported = scan_now(c.raw);
+        // a node can appear between the signature and the scan, then the next call looks again
+        c.signature = sig;
+        c.valid = sig == plug_signature();
+    }
+    if (raw)
+        *raw = c.raw;
+    if (supported)
+        *supported = c.supported;
+}
+
+std::vector<rockcat_device_info> scan_raw()
+{
+    std::vector<rockcat_device_info> out;
+    scan_cached(&out, nullptr);
+    return out;
+}
+
+std::vector<rockcat_device_info> scan()
+{
+    std::vector<rockcat_device_info> out;
+    scan_cached(nullptr, &out);
+    return out;
 }
 
 // real node, or the recording when ROCKCAT_REPLAY is set. ROCKCAT_CAPTURE writes everything that happens into a file

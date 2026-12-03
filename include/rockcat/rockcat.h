@@ -90,7 +90,9 @@ ROCKCAT_API int  rockcat_init(void);
 ROCKCAT_API void rockcat_exit(void);
 
 /* Fills up to `max` entries, returns the number of supported devices found
- * (may be larger than `max`) or a negative error. */
+ * (may be larger than `max`) or a negative error. Looks again only when the hidraw nodes in /dev changed since the
+ * last call (plugged, unplugged, permissions), else it answers with what it found then, so calling it every few
+ * seconds costs a directory read. */
 ROCKCAT_API int rockcat_enumerate(rockcat_device_info *out, int max);
 
 /* Opens a device. `path` may be NULL to open the first supported device. */

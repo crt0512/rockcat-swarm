@@ -3,35 +3,52 @@
 
 #include "../app.h"
 
+#include <memory>
+
 namespace gui {
 
 // what the sensor has right now: calibrated or not, and the lift-off distance. both live in the mouse and not in a
-// profile, so they are read from it every time
+// profile, so they are read from it every time (on the device thread)
 void update_tdcu_label(app_state *s)
 {
     if (!s->dev || !s->tdcu_label)
         return;
-    rockcat_tdcu t;
-    char msg[128];
-    const bool ok = rockcat_read_tdcu(s->dev, &t) == ROCKCAT_OK;
-    if (!ok)
-        std::snprintf(msg, sizeof msg, "Could not read the sensor calibration");
-    else if (t.value) // the Kone AIMO has a number for it, the Nyth hasnt
-        std::snprintf(msg, sizeof msg, t.mode == 2 ? "Calibrated for your surface (value 0x%04x)"
-                                                   : "Factory calibration (value 0x%04x)", t.value);
-    else
-        std::snprintf(msg, sizeof msg, t.mode == 2 ? "Calibrated for your surface" : "Factory calibration");
-    gtk_label_set_text(GTK_LABEL(s->tdcu_label), msg);
-    if (s->calib_off)
-        gtk_widget_set_visible(s->calib_off, ok && t.mode == 2);
-    int level = 0;
-    if (s->lift_off && rockcat_get_lift_off(s->dev, &level) == ROCKCAT_OK) {
-        s->updating = true;
-        char id[4];
-        std::snprintf(id, sizeof id, "%d", level);
-        gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->lift_off), id);
-        s->updating = false;
-    }
+    struct sensor {
+        rockcat_tdcu t{};
+        bool ok = false, has_level = false;
+        int level = 0;
+    };
+    auto got = std::make_shared<sensor>();
+    rockcat_device *dev = s->dev;
+    const bool lift_off = s->lift_off != nullptr;
+    const int gen = s->dev_gen;
+    device_job(s, [dev, lift_off, got] {
+        got->ok = rockcat_read_tdcu(dev, &got->t) == ROCKCAT_OK;
+        got->has_level = lift_off && rockcat_get_lift_off(dev, &got->level) == ROCKCAT_OK;
+    }, [s, gen, got] {
+        // the page got built again for another device meanwhile
+        if (gen != s->dev_gen || !s->tdcu_label)
+            return;
+        const rockcat_tdcu &t = got->t;
+        char msg[128];
+        if (!got->ok)
+            std::snprintf(msg, sizeof msg, "Could not read the sensor calibration");
+        else if (t.value) // the Kone AIMO has a number for it, the Nyth hasnt
+            std::snprintf(msg, sizeof msg, t.mode == 2 ? "Calibrated for your surface (value 0x%04x)"
+                                                       : "Factory calibration (value 0x%04x)", t.value);
+        else
+            std::snprintf(msg, sizeof msg, t.mode == 2 ? "Calibrated for your surface" : "Factory calibration");
+        gtk_label_set_text(GTK_LABEL(s->tdcu_label), msg);
+        if (s->calib_off)
+            gtk_widget_set_visible(s->calib_off, got->ok && t.mode == 2);
+        if (got->has_level && s->lift_off) {
+            s->updating = true;
+            char id[4];
+            std::snprintf(id, sizeof id, "%d", got->level);
+            gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->lift_off), id);
+            s->updating = false;
+        }
+    }, false);
 }
 
 // the lift-off distance goes to the mouse right away, it isnt part of a profile and APPLY has nothing to do with it
@@ -41,12 +58,16 @@ void on_lift_off_changed(GtkComboBox *box, gpointer data)
     const char *id = gtk_combo_box_get_active_id(box);
     if (s->updating || !s->dev || !id)
         return;
-    int r = rockcat_set_lift_off(s->dev, std::atoi(id));
-    if (r != ROCKCAT_OK)
-        report_error(s, "Lift-off distance", r);
-    else
-        set_status(s, "Lift-off distance set", "connected");
-    update_tdcu_label(s);
+    rockcat_device *dev = s->dev;
+    const int level = std::atoi(id);
+    auto r = std::make_shared<int>(ROCKCAT_OK);
+    device_job(s, [dev, level, r] { *r = rockcat_set_lift_off(dev, level); }, [s, r] {
+        if (*r != ROCKCAT_OK)
+            report_error(s, "Lift-off distance", *r);
+        else
+            set_status(s, "Lift-off distance set", "connected");
+        update_tdcu_label(s);
+    });
 }
 
 void on_calib_off(GtkButton *, gpointer data)
@@ -54,21 +75,53 @@ void on_calib_off(GtkButton *, gpointer data)
     auto *s = static_cast<app_state *>(data);
     if (!s->dev)
         return;
-    int r = rockcat_calibration_off(s->dev);
-    if (r != ROCKCAT_OK)
-        report_error(s, "Sensor calibration", r);
-    else
-        set_status(s, "The sensor tracks the way it came from the factory again", "connected");
-    update_tdcu_label(s);
+    rockcat_device *dev = s->dev;
+    auto r = std::make_shared<int>(ROCKCAT_OK);
+    device_job(s, [dev, r] { *r = rockcat_calibration_off(dev); }, [s, r] {
+        if (*r != ROCKCAT_OK)
+            report_error(s, "Sensor calibration", *r);
+        else
+            set_status(s, "The sensor tracks the way it came from the factory again", "connected");
+        update_tdcu_label(s);
+    });
 }
 
 struct calib_state {
     app_state *app;
+    rockcat_device *dev; // the mouse being calibrated. the window may let go of it meanwhile, then gen tells
+    int gen;
     GtkWidget *dialog, *text, *progress, *start, *save, *discard;
     guint timer = 0;
     int ticks = 0;
     bool running = false;
+    bool polling = false; // a look at how far it is is on the device thread
+    int pending = 0;      // jobs on the device thread that come back to this
+    bool closed = false;  // the dialog is gone, the last job to come back deletes this
 };
+
+namespace {
+
+// a job for the calibration dialog. the dialog can be closed while it runs, then done is skipped
+void calib_job(calib_state *c, std::function<void()> work, std::function<void()> done)
+{
+    ++c->pending;
+    device_job(c->app, std::move(work), [c, done] {
+        --c->pending;
+        if (!c->closed && done)
+            done();
+        else if (c->closed && c->pending == 0)
+            delete c;
+    }, false);
+}
+
+void calib_stop_timer(calib_state *c)
+{
+    if (c->timer)
+        g_source_remove(c->timer);
+    c->timer = 0;
+}
+
+} // namespace
 
 void calib_set_text(calib_state *c, const char *t)
 {
@@ -80,53 +133,86 @@ gboolean calib_tick(gpointer data)
     auto *c = static_cast<calib_state *>(data);
     ++c->ticks;
     gtk_progress_bar_pulse(GTK_PROGRESS_BAR(c->progress));
-    if (c->ticks < 10) // give the sensor a moment to enter calibration
+    if (c->ticks < 10 || c->polling) // give the sensor a moment to enter calibration
         return G_SOURCE_CONTINUE;
-    int finished = 0;
-    int r = rockcat_calibration_poll(c->app->dev, &finished);
-    if (r != ROCKCAT_OK || c->ticks > 600) {
+    // the window let go of the mouse (unplugged, another device picked): it is closed or about to be
+    if (c->gen != c->app->dev_gen) {
         c->timer = 0;
         c->running = false;
-        rockcat_calibration_finish(c->app->dev, 0);
-        calib_set_text(c, r != ROCKCAT_OK ? "Calibration failed. Try again on a clean, even surface."
-                                         : "Calibration timed out and was discarded.");
-        gtk_widget_set_sensitive(c->start, TRUE);
+        calib_set_text(c, "The mouse is gone, calibration stopped.");
         return G_SOURCE_REMOVE;
     }
-    if (!finished)
-        return G_SOURCE_CONTINUE;
-    c->timer = 0;
-    gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(c->progress), 1.0);
-    calib_set_text(c, "Calibration complete. Save it to the mouse, or discard it to keep the previous calibration.");
-    gtk_widget_set_sensitive(c->save, TRUE);
-    gtk_widget_set_sensitive(c->discard, TRUE);
-    return G_SOURCE_REMOVE;
+    c->polling = true;
+    struct poll { int r = ROCKCAT_OK, finished = 0; };
+    auto got = std::make_shared<poll>();
+    rockcat_device *dev = c->dev;
+    const bool too_long = c->ticks > 600;
+    calib_job(c, [dev, got, too_long] {
+        got->r = rockcat_calibration_poll(dev, &got->finished);
+        if (got->r != ROCKCAT_OK || (too_long && !got->finished))
+            rockcat_calibration_finish(dev, 0);
+    }, [c, got, too_long] {
+        c->polling = false;
+        if (!c->running)
+            return;
+        if (got->r != ROCKCAT_OK || (too_long && !got->finished)) {
+            calib_stop_timer(c);
+            c->running = false;
+            calib_set_text(c, got->r != ROCKCAT_OK ? "Calibration failed. Try again on a clean, even surface."
+                                                   : "Calibration timed out and was discarded.");
+            gtk_widget_set_sensitive(c->start, TRUE);
+            return;
+        }
+        if (!got->finished)
+            return;
+        calib_stop_timer(c);
+        gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(c->progress), 1.0);
+        calib_set_text(c, "Calibration complete. Save it to the mouse, or discard it to keep the previous calibration.");
+        gtk_widget_set_sensitive(c->save, TRUE);
+        gtk_widget_set_sensitive(c->discard, TRUE);
+    });
+    return G_SOURCE_CONTINUE;
 }
 
 void on_calib_start(GtkButton *, gpointer data)
 {
     auto *c = static_cast<calib_state *>(data);
-    int r = rockcat_calibration_start(c->app->dev);
-    if (r != ROCKCAT_OK) {
-        calib_set_text(c, rockcat_strerror(r));
+    if (c->gen != c->app->dev_gen)
         return;
-    }
-    c->running = true;
-    c->ticks = 0;
     gtk_widget_set_sensitive(c->start, FALSE);
-    calib_set_text(c, "Calibrating\u2026 keep moving the mouse in large circles and figure-eights.");
-    c->timer = g_timeout_add(100, calib_tick, c);
+    rockcat_device *dev = c->dev;
+    auto r = std::make_shared<int>(ROCKCAT_OK);
+    calib_job(c, [dev, r] { *r = rockcat_calibration_start(dev); }, [c, r] {
+        if (*r != ROCKCAT_OK) {
+            calib_set_text(c, rockcat_strerror(*r));
+            gtk_widget_set_sensitive(c->start, TRUE);
+            return;
+        }
+        c->running = true;
+        c->ticks = 0;
+        calib_set_text(c, "Calibrating\u2026 keep moving the mouse in large circles and figure-eights.");
+        c->timer = g_timeout_add(100, calib_tick, c);
+    });
 }
 
 void calib_finish(calib_state *c, bool save)
 {
-    int r = rockcat_calibration_finish(c->app->dev, save ? 1 : 0);
-    c->running = false;
-    if (r != ROCKCAT_OK)
-        report_error(c->app, "Calibration", r);
-    else
-        set_status(c->app, save ? "Sensor calibration saved" : "Sensor calibration discarded", "connected");
-    gtk_widget_destroy(c->dialog);
+    if (c->gen != c->app->dev_gen) {
+        gtk_widget_destroy(c->dialog);
+        return;
+    }
+    gtk_widget_set_sensitive(c->save, FALSE);
+    gtk_widget_set_sensitive(c->discard, FALSE);
+    rockcat_device *dev = c->dev;
+    auto r = std::make_shared<int>(ROCKCAT_OK);
+    calib_job(c, [dev, save, r] { *r = rockcat_calibration_finish(dev, save ? 1 : 0); }, [c, save, r] {
+        c->running = false;
+        if (*r != ROCKCAT_OK)
+            report_error(c->app, "Calibration", *r);
+        else
+            set_status(c->app, save ? "Sensor calibration saved" : "Sensor calibration discarded", "connected");
+        gtk_widget_destroy(c->dialog);
+    });
 }
 
 void on_calib_save(GtkButton *, gpointer data) { calib_finish(static_cast<calib_state *>(data), true); }
@@ -135,12 +221,17 @@ void on_calib_discard(GtkButton *, gpointer data) { calib_finish(static_cast<cal
 void on_calib_destroy(GtkWidget *, gpointer data)
 {
     auto *c = static_cast<calib_state *>(data);
-    if (c->timer)
-        g_source_remove(c->timer);
-    if (c->running && c->app->dev) // closed mid-way: keep the old calibration
-        rockcat_calibration_finish(c->app->dev, 0);
+    calib_stop_timer(c);
+    // closed mid-way: keep the old calibration. (the device closes on the same thread, after this)
+    if (c->running && c->gen == c->app->dev_gen) {
+        rockcat_device *dev = c->dev;
+        device_job(c->app, [dev] { rockcat_calibration_finish(dev, 0); }, {}, false);
+    }
+    c->running = false;
     update_tdcu_label(c->app);
-    delete c;
+    c->closed = true;
+    if (c->pending == 0)
+        delete c;
 }
 
 void on_calibrate(GtkButton *, gpointer data)
@@ -152,6 +243,8 @@ void on_calibrate(GtkButton *, gpointer data)
     const bool nyth = s->caps && std::strcmp(s->caps->family, "nyth") == 0;
     auto *c = new calib_state;
     c->app = s;
+    c->dev = s->dev;
+    c->gen = s->dev_gen;
     c->dialog = gtk_dialog_new();
     gtk_window_set_title(GTK_WINDOW(c->dialog), "Sensor calibration");
     gtk_window_set_transient_for(GTK_WINDOW(c->dialog), GTK_WINDOW(s->window));

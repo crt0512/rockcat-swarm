@@ -3,6 +3,8 @@
 
 #include "app.h"
 
+#include <memory>
+
 namespace gui {
 
 gboolean auto_apply_fire(gpointer data)
@@ -91,6 +93,12 @@ void build_pages(app_state *s)
     if (GtkWidget *page = was >= 0 ? gtk_notebook_get_nth_page(GTK_NOTEBOOK(s->notebook), was) : nullptr)
         was_id = static_cast<const char *>(g_object_get_data(G_OBJECT(page), "rc-page"));
     std::string keep = was_id ? was_id : "";
+    if (!s->want_page.empty()) {
+        keep = s->want_page;
+        // asked for once: later rebuilds (another device) keep whatever page somebody went to
+        if (s->dev)
+            s->want_page.clear();
+    }
 
     // whatever ticks for a page that is about to go has to stop first
     if (s->preview_source) {
@@ -184,6 +192,8 @@ void on_destroy(GtkWidget *, gpointer data)
         rockcat_engine_stop(s->engine);
     for (auto &kb : s->kb_engines)
         rockcat_engine_stop(kb.second);
+    // what is still queued for the device runs first (a save pressed right before closing), then the thread stops
+    device_jobs_finish();
     if (s->dev)
         rockcat_close(s->dev);
     view_free(s->view);
@@ -367,6 +377,7 @@ void rockcat_window_show_page(GtkWidget *window, const char *page)
     if (!s || !page)
         return;
     // remembered too, the pages get built again once the device has been read and the page should still be the one asked for
+    s->want_page = page;
     for (int i = 0; i < gtk_notebook_get_n_pages(GTK_NOTEBOOK(s->notebook)); ++i) {
         const char *id = static_cast<const char *>(g_object_get_data(G_OBJECT(gtk_notebook_get_nth_page(GTK_NOTEBOOK(s->notebook), i)), "rc-page"));
         if (id && std::strcmp(id, page) == 0)
@@ -439,6 +450,11 @@ void rockcat_window_edit_profile(GtkWidget *window, int profile)
         load_profile(s);
     } else {
         s->want_profile = profile;
+        // a connect on its way started out with the old wish
+        if (s->connecting) {
+            close_device(s);
+            connect_device(s);
+        }
     }
 }
 
@@ -447,22 +463,28 @@ void rockcat_window_show_device(GtkWidget *window, const char *which)
     auto *s = static_cast<app_state *>(g_object_get_data(G_OBJECT(window), "rockcat-state"));
     if (!s || !which)
         return;
-    rockcat_device_info infos[16];
-    int n = std::min(std::max(rockcat_enumerate(infos, 16), 0), 16);
-    for (int i = 0; i < n; ++i) {
-        char pid[8];
-        std::snprintf(pid, sizeof pid, "%04x", infos[i].product_id);
-        if (g_ascii_strcasecmp(which, pid) != 0 && std::strcmp(which, infos[i].path) != 0)
-            continue;
-        if (s->dev && std::strcmp(infos[i].path, s->info.path) == 0)
+    // which devices there are is something the device thread finds out
+    auto infos = std::make_shared<std::vector<rockcat_device_info>>(16);
+    std::string want = which;
+    device_job(s, [infos] {
+        int n = std::min(std::max(rockcat_enumerate(infos->data(), 16), 0), 16);
+        infos->resize(static_cast<size_t>(n));
+    }, [s, infos, want] {
+        for (const rockcat_device_info &info : *infos) {
+            char pid[8];
+            std::snprintf(pid, sizeof pid, "%04x", info.product_id);
+            if (g_ascii_strcasecmp(want.c_str(), pid) != 0 && want != info.path)
+                continue;
+            if (s->dev && std::strcmp(info.path, s->info.path) == 0)
+                return;
+            s->want_path = info.path;
+            // the window may have connected to the first device it found already (or be on its way), then this is a switch
+            if (s->dev || s->connecting) {
+                close_device(s);
+                connect_device(s);
+            }
             return;
-        s->want_path = infos[i].path;
-        // the window may have connected to the first device it found already, then this is a switch
-        if (s->dev) {
-            close_device(s);
-            connect_device(s);
         }
-        return;
-    }
+    }, false);
 }
 

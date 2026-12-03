@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(rockcat-swarm VERSION 2.1.5 LANGUAGES C CXX)
+project(rockcat-swarm VERSION 2.2.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -126,6 +126,7 @@ if(ROCKCAT_BUILD_GUI)
     src/gui/main.cpp
     src/gui/shell.cpp
     src/gui/device.cpp
+    src/gui/worker.cpp
     src/gui/sync.cpp
     src/gui/prefs.cpp
     src/gui/files.cpp

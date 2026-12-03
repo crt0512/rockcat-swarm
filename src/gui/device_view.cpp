@@ -21,6 +21,9 @@ struct device_view {
     std::vector<cairo_surface_t *> lights; // by led, nullptr where there is no mask
     std::vector<char> painted;           // by led: the light is part of the picture (see view.ini)
     std::vector<char> shine;             // by led: shines through the shell, only drawn on the illumination page
+    // by led: the part of the picture its mask covers at all. a light is a strip somewhere on the picture, blending
+    // the whole picture for it (three times, see paint_light) was most of what drawing the page cost
+    std::vector<cairo_rectangle_int_t> light_box;
 };
 
 namespace {
@@ -56,6 +59,35 @@ void paint_light(cairo_t *cr, cairo_surface_t *mask, double r, double g, double 
     cairo_paint(cr);
     cairo_pop_group_to_source(cr);
     cairo_paint_with_alpha(cr, alpha);
+}
+
+// where a mask isnt fully see-through, in picture pixels. empty for a mask that is see-through everywhere
+cairo_rectangle_int_t mask_box(cairo_surface_t *mask)
+{
+    cairo_rectangle_int_t box{0, 0, 0, 0};
+    cairo_surface_t *img = cairo_surface_map_to_image(mask, nullptr);
+    if (cairo_image_surface_get_format(img) != CAIRO_FORMAT_ARGB32) {
+        cairo_surface_unmap_image(mask, img);
+        return cairo_rectangle_int_t{0, 0, cairo_image_surface_get_width(img), cairo_image_surface_get_height(img)};
+    }
+    cairo_surface_flush(img);
+    const int w = cairo_image_surface_get_width(img), h = cairo_image_surface_get_height(img), stride = cairo_image_surface_get_stride(img);
+    const unsigned char *data = cairo_image_surface_get_data(img);
+    int x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (int y = 0; y < h; ++y) {
+        const uint32_t *row = reinterpret_cast<const uint32_t *>(data + y * stride);
+        for (int x = 0; x < w; ++x)
+            if (row[x] >> 24) {
+                x0 = std::min(x0, x);
+                x1 = std::max(x1, x);
+                y0 = std::min(y0, y);
+                y1 = std::max(y1, y);
+            }
+    }
+    cairo_surface_unmap_image(mask, img);
+    if (x1 >= 0)
+        box = cairo_rectangle_int_t{x0, y0, x1 - x0 + 1, y1 - y0 + 1};
+    return box;
 }
 
 int marker_at(app_state *s, GtkWidget *w, double px, double py)
@@ -149,6 +181,10 @@ device_view *view_load(int pid)
         g_strfreev(keys);
     }
     g_key_file_unref(kf);
+    v->light_box.resize(v->lights.size());
+    for (size_t i = 0; i < v->lights.size(); ++i)
+        if (v->lights[i])
+            v->light_box[i] = mask_box(v->lights[i]);
     return v;
 }
 
@@ -235,6 +271,13 @@ void draw_view_lights(app_state *s, cairo_t *cr, bool animate)
             b = c[2] * level;
         }
         double level = std::max(r, std::max(g, b));
+        const cairo_rectangle_int_t &box = v->light_box[led];
+        if (box.width <= 0)
+            continue;
+        // one pixel more around it: the scaled picture blends the edge with its neighbours
+        cairo_save(cr);
+        cairo_rectangle(cr, box.x - 1, box.y - 1, box.width + 2, box.height + 2);
+        cairo_clip(cr);
         if (v->painted[led]) {
             // part of the picture (a wheel light painted on in ROCCATs red): always painted over, dark when its off
             const double dark = 0.07;
@@ -243,6 +286,7 @@ void draw_view_lights(app_state *s, cairo_t *cr, bool animate)
             // a glow next to the device: light that isnt there isnt drawn, dimmer light is thinner and not darker
             paint_light(cr, v->lights[led], r / level, g / level, b / level, level);
         }
+        cairo_restore(cr);
     }
 }
 

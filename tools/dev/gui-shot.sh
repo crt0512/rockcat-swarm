@@ -14,6 +14,8 @@
 #   EFFECT=17 in the environment chooses that effect (a rockcat_effect number) on the illumination page first
 #   SHOT_DELAY=2500 in the environment waits that many ms before the picture is taken (default 1500), for catching an
 #   animation at another moment
+#   ROCKCAT_DRAW_BENCH=20 in the environment draws the window 20 more times before the picture and prints how many ms one
+#   draw took, for finding pages that redraw slowly (scrolling stutters above ~16 ms)
 # needs broadwayd (comes with gtk3). touches no real config: the gui gets a throwaway config dir
 # idempotent, cleans up after itself
 set -u

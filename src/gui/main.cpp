@@ -5,6 +5,7 @@
 
 #include "rockcat/rockcat.h"
 
+#include <cstdlib>
 #include <cstring>
 
 namespace {
@@ -79,6 +80,17 @@ gboolean take_shot(gpointer data)
     cairo_paint(cr);
     gtk_widget_draw(win, cr);
     cairo_destroy(cr);
+    // ROCKCAT_DRAW_BENCH=N (gui-shot.sh passes it on): draws the window N more times first and says how long one took
+    if (const char *bench = std::getenv("ROCKCAT_DRAW_BENCH")) {
+        int n = std::atoi(bench);
+        gint64 t0 = g_get_monotonic_time();
+        for (int i = 0; i < n; ++i) {
+            cairo_t *c2 = cairo_create(surface);
+            gtk_widget_draw(win, c2);
+            cairo_destroy(c2);
+        }
+        g_printerr("BENCH %.2f ms per window draw\n", (g_get_monotonic_time() - t0) / 1000.0 / n);
+    }
     cairo_surface_write_to_png(surface, g_shot_file);
     cairo_surface_destroy(surface);
     g_application_quit(g_application_get_default());
