@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -134,6 +135,26 @@ rgb hue(double h)
     }
 }
 
+// both Kone AIMOs (the Remastered and the original, two families with the same lights): they have the worker run() below
+bool kone_like(const device_desc *d)
+{
+    return d && d->leds == KONE_AIMO_LEDS;
+}
+
+// the effects render() below has its own way of drawing for a mouse. everything else the engine draws comes from
+// kb_effects.cpp, also on a Kone
+bool mouse_own(int effect)
+{
+    switch (effect) {
+    case ROCKCAT_EFFECT_OFF: case ROCKCAT_EFFECT_FULLY_LIT: case ROCKCAT_EFFECT_BLINKING: case ROCKCAT_EFFECT_BREATHING:
+    case ROCKCAT_EFFECT_COLOR_CYCLE: case ROCKCAT_EFFECT_SNAKE: case ROCKCAT_EFFECT_COLORWAVE: case ROCKCAT_EFFECT_HEARTBEAT:
+    case ROCKCAT_EFFECT_HEARTBEAT_2: case ROCKCAT_EFFECT_BREATHING_2: case ROCKCAT_EFFECT_AIMO:
+        return true;
+    default:
+        return false;
+    }
+}
+
 void render(const light_params &lp, const led_geo *geo, int effect, double t, double activity, rockcat_color *out)
 {
     int count = static_cast<int>(lp.leds.size());
@@ -173,7 +194,7 @@ void render(const light_params &lp, const led_geo *geo, int effect, double t, do
             break;
         }
         case ROCKCAT_EFFECT_COLORWAVE:
-            c = hue(t * f * 0.12 - p.depth * 0.35 - (p.side > 0 ? 0.05 : 0));
+            c = hue(t * f * 0.12 - p.depth * 0.35);
             break;
         case ROCKCAT_EFFECT_HEARTBEAT:
             c = led_color(lp, i);
@@ -314,6 +335,37 @@ void run(rockcat_engine *e)
     std::vector<rockcat_color> frame, last;
     auto last_profile_check = clock_type::now() - std::chrono::seconds(10);
     auto prev = clock_type::now();
+    // the effects of kb_effects.cpp (wave, fire, the equalizer, lua...), on a board made of where the lights sit:
+    // left to right is the side, top to bottom is front to back
+    kb_fx *fx = kb_fx_new();
+    kb_board board;
+    long long stamp = 0;
+    int fx_effect = -1;
+    auto last_look = clock_type::now();
+    auto setup_fx = [&](int which) {
+        board = kb_board{};
+        board.mouse = true;
+        board.silent = true;
+        board.leds = static_cast<int>(lp.leds.size());
+        board.aspect = 0.9;
+        for (int i = 0; i < board.leds; ++i) {
+            const led_geo g = dev->desc->leds ? dev->desc->leds[i] : led_geo{0, 0, 0, i};
+            board.x.push_back(clamp01((g.side + 1) / 2));
+            board.y.push_back(clamp01((g.depth + 0.2) / 1.2));
+            const rockcat_color &c = lp.leds[static_cast<size_t>(i)];
+            board.base.push_back(lp.on[static_cast<size_t>(i)] ? rockcat_color{255, static_cast<uint8_t>(c.r * c.a / 255), static_cast<uint8_t>(c.g * c.a / 255),
+                                                                               static_cast<uint8_t>(c.b * c.a / 255)}
+                                                               : rockcat_color{255, 0, 0, 0});
+        }
+        board.level = lp.brightness / 255.0;
+        stamp = config_stamp(dev->desc->pid);
+        fx_effect = which;
+        auto opts = kb_fx_options(dev->desc->pid, profile, which);
+        // a mouse is no place for flames that climb: the flicker of the lowest row
+        if (which == ROCKCAT_EFFECT_FIRE)
+            opts["height"] = 12;
+        kb_fx_setup(fx, which, opts, kb_fx_texts(dev->desc->pid, profile, which));
+    };
 
     auto fail = [&](int err) {
         st.last_error = err;
@@ -337,12 +389,12 @@ void run(rockcat_engine *e)
                 for (int i = 0; i < n && path.empty(); ++i) {
                     const device_desc *d = device_find(infos[i].vendor_id, infos[i].product_id);
                     // mice only for now: the effects in here are written for a handful of leds, not for 120 keys
-                    if (d && d->family == &KONE_AIMO_FAMILY && (d->caps.features & ROCKCAT_HAS_DIRECT_LIGHT))
+                    if (d && kone_like(d) && (d->caps.features & ROCKCAT_HAS_DIRECT_LIGHT))
                         path = infos[i].path;
                 }
             }
             int r = path.empty() ? ROCKCAT_ERR_NO_DEVICE : rockcat_open(path.c_str(), &dev);
-            if (r == ROCKCAT_OK && (dev->desc->family != &KONE_AIMO_FAMILY || !(dev->desc->caps.features & ROCKCAT_HAS_DIRECT_LIGHT))) {
+            if (r == ROCKCAT_OK && (!kone_like(dev->desc) || !(dev->desc->caps.features & ROCKCAT_HAS_DIRECT_LIGHT))) {
                 rockcat_close(dev);
                 dev = nullptr;
                 r = ROCKCAT_ERR_UNSUPPORTED;
@@ -385,6 +437,7 @@ void run(rockcat_engine *e)
                 profile = active;
                 rockcat_shift_lighting_load(dev->info.product_id, profile, &shift);
                 rockcat_engine_effect_load(dev->info.product_id, profile, &engine_effect);
+                fx_effect = -1; // (new colours, new settings: set up again on the next frame)
                 last.clear();
             }
         }
@@ -509,6 +562,15 @@ void run(rockcat_engine *e)
         st.rendering = rendering;
         st.last_error = ROCKCAT_OK;
         st.shift_held = shift_held;
+        // a kb_effects one: set up when it changes, and again when its settings did (somebody moved a slider)
+        if (!mouse_own(effect)) {
+            if (effect != fx_effect || (clock_type::now() - last_look > std::chrono::milliseconds(200) &&
+                                        config_stamp(dev->desc->pid) != stamp)) {
+                setup_fx(effect);
+            }
+            if (clock_type::now() - last_look > std::chrono::milliseconds(200))
+                last_look = clock_type::now();
+        }
         if (rendering) {
             if (shift_light) {
                 double k = shift.color.a / 255.0;
@@ -517,6 +579,10 @@ void run(rockcat_engine *e)
                 for (rockcat_color &c : frame)
                     c = rockcat_color{255, static_cast<uint8_t>(shift.color.r * k), static_cast<uint8_t>(shift.color.g * k),
                                       static_cast<uint8_t>(shift.color.b * k)};
+            } else if (!mouse_own(effect)) {
+                static const auto zero = clock_type::now();
+                kb_fx_render(fx, board, std::chrono::duration<double>(clock_type::now() - zero).count(), std::min(dt, 0.25), frame.data());
+                kb_fx_report(fx, dev->desc->pid, profile);
             } else {
                 render(lp, dev->desc->leds, effect, t, activity, frame.data());
             }
@@ -542,6 +608,7 @@ void run(rockcat_engine *e)
             fam->direct_end(dev);
         rockcat_close(dev);
     }
+    kb_fx_free(fx);
     delete prof;
     st.running = 0;
     st.rendering = 0;
@@ -575,9 +642,16 @@ void run_keyboard(rockcat_engine *e)
     kb_fx *shift_fx = kb_fx_new();
     kb_board shift_board;
     bool shift_down = false;
+    // keys that are down right now, and when a key last went down or up. while somebody holds keys the profile is not read
+    // again: reading it is a row of selects and reads, and a key let go meanwhile can get lost on its way to the computer,
+    // which then keeps typing that key (seen with a key combo that switches the profile or the brightness, the reload
+    // came right behind it)
+    std::set<int> held;
+    auto last_key = clock_type::now() - std::chrono::hours(1);
     int effect = ROCKCAT_EFFECT_OFF;
     long long stamp = 0;
     bool rendering = false, shift_taken = false;
+    uint32_t fallback_given = 0; // the profiles that were looked at for a missing hardware effect, a bit each
     const auto start = clock_type::now();
     auto last_check = start - std::chrono::seconds(10);
     auto last_look = start;
@@ -610,13 +684,24 @@ void run_keyboard(rockcat_engine *e)
             o["colours"] = 3;
         if (mono && which == ROCKCAT_EFFECT_EQUALIZER && o["style"] == 1)
             o["style"] = 0;
+        // ("Volume only" there: brightness and nothing else)
+        if (mono && which == ROCKCAT_EFFECT_EQUALIZER) {
+            if (o["v_style"] == 1 || o["v_style"] == 2)
+                o["v_style"] = 0;
+            o["v_rainbow"] = 0;
+        }
+        // a couple of lights in a row are no place for flames that climb: the fire is the flicker of its lowest row
+        // (the equalizer knows about mice by itself, board.mouse)
+        if (!dev->desc->keyboard && which == ROCKCAT_EFFECT_FIRE)
+            o["height"] = 12;
         return o;
     };
     auto look = [&] {
         int by_engine = 0;
         rockcat_profile_get_effect(prof, &effect, &by_engine);
         stamp = config_stamp(dev->desc->pid);
-        kb_fx_setup(fx, effect, fit(effect, kb_fx_options(dev->desc->pid, static_cast<uint8_t>(st.profile), effect)));
+        kb_fx_setup(fx, effect, fit(effect, kb_fx_options(dev->desc->pid, static_cast<uint8_t>(st.profile), effect)),
+                    kb_fx_texts(dev->desc->pid, static_cast<uint8_t>(st.profile), effect));
         st.effect = static_cast<uint8_t>(effect);
         shift_colors.assign(static_cast<size_t>(board.leds), rockcat_color{0, 0, 0, 0});
         rockcat_shift_layer_get(dev->desc->pid, static_cast<uint8_t>(st.profile), &shift_on, shift_colors.data(), board.leds);
@@ -629,14 +714,16 @@ void run_keyboard(rockcat_engine *e)
             shift_board.base[static_cast<size_t>(i)] = c.a ? rockcat_color{255, c.r, c.g, c.b} : rockcat_color{255, 0, 0, 0};
         }
         const uint8_t slot = static_cast<uint8_t>(st.profile | ROCKCAT_SHIFT_LAYER);
-        kb_fx_setup(shift_fx, shift_effect, fit(shift_effect, kb_fx_options(dev->desc->pid, slot, shift_effect)));
-        return effect >= 0 && effect < 32 && ((dev->desc->caps.software_effects >> effect) & 1);
+        kb_fx_setup(shift_fx, shift_effect, fit(shift_effect, kb_fx_options(dev->desc->pid, slot, shift_effect)),
+                    kb_fx_texts(dev->desc->pid, slot, shift_effect));
+        // (by the engine and something it can draw: that includes the devices own effects where the engine is asked to)
+        return by_engine && effect >= 0 && effect < 32 && ((rockcat_engine_effects(&dev->desc->caps) >> effect) & 1);
     };
 
     while (!e->stop) {
         if (!dev) {
             int r = rockcat_open(e->path.c_str(), &dev);
-            if (r == ROCKCAT_OK && (!dev->desc || dev->desc->family == &KONE_AIMO_FAMILY || !(dev->desc->caps.features & ROCKCAT_HAS_DIRECT_LIGHT))) {
+            if (r == ROCKCAT_OK && (!dev->desc || kone_like(dev->desc) || !(dev->desc->caps.features & ROCKCAT_HAS_DIRECT_LIGHT))) {
                 rockcat_close(dev);
                 dev = nullptr;
                 r = ROCKCAT_ERR_UNSUPPORTED;
@@ -647,19 +734,28 @@ void run_keyboard(rockcat_engine *e)
                 continue;
             }
             board = kb_board{};
-            board.leds = dev->desc->caps.led_count;
-            mono = one_colour(dev->desc->caps);
-            grey = grey_levels(dev->desc->caps);
+            // a board with one backlight (Sova membrane) has no leds in its caps but takes frames: one light for the
+            // engine, with levels, drawn like on a mouse. a one colour mouse with one light (Lua) gets levels too, its
+            // family makes them
+            const bool single = dev->desc->caps.led_count <= 1 && !(dev->desc->caps.features & ROCKCAT_HAS_RGB);
+            board.leds = std::max(1, dev->desc->caps.led_count);
+            mono = single || one_colour(dev->desc->caps);
+            grey = single || grey_levels(dev->desc->caps);
             board.grey = grey;
+            board.mouse = !dev->desc->keyboard || single;
+            board.silent = !dev->desc->keyboard;
             lit.assign(static_cast<size_t>(board.leds), 0);
             board.x.assign(static_cast<size_t>(board.leds), -1);
             board.y.assign(static_cast<size_t>(board.leds), -1);
-            // a device without a key table (a mouse) just has its lights in a row
-            for (int i = 0; i < board.leds && !dev->desc->keyboard; ++i) {
+            // a device without a key table (a mouse) just has its lights in a row. one light sits in the middle (that is
+            // also where the idle animations have their middle)
+            for (int i = 0; i < board.leds && (!dev->desc->keyboard || single); ++i) {
                 board.x[static_cast<size_t>(i)] = board.leds > 1 ? static_cast<double>(i) / (board.leds - 1) : 0.5;
                 board.y[static_cast<size_t>(i)] = 0.5;
             }
-            if (const keyboard_layout *kb = dev->desc->keyboard) {
+            if (single)
+                board.mid_x = board.mid_y = 0.5;
+            if (const keyboard_layout *kb = single ? nullptr : dev->desc->keyboard) {
                 // every layout the tables have, so a key that only exists on one of them has its place too.
                 // 0 to 1 is from the leftmost key to the rightmost and from the top row to the bottom one
                 double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
@@ -682,6 +778,24 @@ void run_keyboard(rockcat_engine *e)
                         }
                 if (x1 > x0)
                     board.aspect = (y1 - y0) / (x1 - x0);
+                // the middle people see: halfway between G and H, in the first layout that has both
+                for (int r2 = 0; r2 < kb->region_count; ++r2) {
+                    double sx = 0, sy = 0;
+                    int found = 0;
+                    for (int i = 0; i < kb->regions[r2].count; ++i) {
+                        const rockcat_key &k = kb->regions[r2].keys[i];
+                        if (k.name && (std::strcmp(k.name, "G") == 0 || std::strcmp(k.name, "H") == 0)) {
+                            sx += k.x + k.w / 2.0;
+                            sy += k.y + k.h / 2.0;
+                            ++found;
+                        }
+                    }
+                    if (found == 2 && x1 > x0 && y1 > y0) {
+                        board.mid_x = (sx / 2 - x0) / (x1 - x0);
+                        board.mid_y = (sy / 2 - y0) / (y1 - y0);
+                        break;
+                    }
+                }
             }
             st.last_error = ROCKCAT_OK;
             e->reload = true;
@@ -690,8 +804,14 @@ void run_keyboard(rockcat_engine *e)
         // which profile is active and what does it want. asked again every two seconds (somebody may have switched it
         // with a key or with the cli) and at once when somebody says so
         auto now = clock_type::now();
-        bool asked = e->reload.exchange(false);
-        if (asked || now - last_check > std::chrono::seconds(2)) {
+        // a release that went missing does not hold things up for good: after 5 s without a key event nothing counts as held
+        if (now - last_key > std::chrono::seconds(5)) {
+            held.clear();
+            shift_down = false;
+        }
+        const bool hands_on = !held.empty() || shift_down || now - last_key < std::chrono::milliseconds(300);
+        bool asked = !hands_on && e->reload.exchange(false);
+        if (asked || (!hands_on && now - last_check > std::chrono::seconds(2))) {
             last_check = now;
             uint8_t active = 0;
             int r = rockcat_get_active_profile(dev, &active, nullptr);
@@ -709,6 +829,25 @@ void run_keyboard(rockcat_engine *e)
                 rockcat_profile_free(prof);
                 prof = p;
                 st.profile = active;
+                // a profile from before the device kept its own effect under the engine: it has the number of an
+                // effect the pc draws stored, which shows nothing once nobody draws (a Ryos MK FX goes dark when the
+                // program quits). it gets its fallback now, once: the hardware effect goes into the device and the
+                // engine choice stays what it was, on the pc
+                if (dev->desc->engine_over_any && !(fallback_given & (1u << (active & 31)))) {
+                    // (once per profile for as long as this runs: if the write does not stick for whatever reason, the
+                    // next look must not write again, and again)
+                    fallback_given |= 1u << (active & 31);
+                    int stored = -1, on = 0, drawn = -1;
+                    const uint32_t own = dev->desc->caps.effects & ~dev->desc->caps.software_effects;
+                    if (prof->get_int(ROCKCAT_SET_EFFECT, &stored) == ROCKCAT_OK && !(stored >= 0 && stored < 32 && ((own >> stored) & 1)) &&
+                        rockcat_profile_get_engine(prof, &on, &drawn) == ROCKCAT_OK && rockcat_profile_set_engine(prof, on, drawn) == ROCKCAT_OK) {
+                        r = rockcat_profile_write(dev, prof);
+                        if (r != ROCKCAT_OK) {
+                            drop(r);
+                            continue;
+                        }
+                    }
+                }
                 int brightness = 255;
                 rockcat_profile_get_int(prof, ROCKCAT_SET_BRIGHTNESS, &brightness);
                 // the brightness of a one colour board is the keyboards own business (its 6 steps dim whatever is lit,
@@ -716,8 +855,11 @@ void run_keyboard(rockcat_engine *e)
                 // a board with levels doesnt dim frames from the pc by itself (Sova MK), that one gets dimmed here.
                 // a board that dims them itself (Vulcan AIMO) is left to it
                 board.level = (mono && !grey) || dev->desc->dims_frames ? 1.0 : brightness / 255.0;
-                board.base.assign(static_cast<size_t>(board.leds), rockcat_color{255, 0, 0, 0});
-                for (int i = 0; i < board.leds; ++i) {
+                // a backlight without a light in the profile (Sova membrane) is fully lit in the one colour it has: the
+                // effects that start from the colours of the lights (the equalizer as brightness) would scale black
+                const bool no_lights = dev->desc->caps.led_count == 0;
+                board.base.assign(static_cast<size_t>(board.leds), no_lights ? rockcat_color{255, 255, 255, 255} : rockcat_color{255, 0, 0, 0});
+                for (int i = 0; i < board.leds && !no_lights; ++i) {
                     int on = 0;
                     rockcat_color c{};
                     if (rockcat_profile_get_led(prof, i, &c, &on) == ROCKCAT_OK && on)
@@ -766,7 +908,13 @@ void run_keyboard(rockcat_engine *e)
                 gone = true;
                 break;
             }
+            if (ev.type == ROCKCAT_EVENT_KEY || ev.type == ROCKCAT_EVENT_EASYSHIFT)
+                last_key = clock_type::now();
             if (ev.type == ROCKCAT_EVENT_KEY) {
+                if (ev.pressed)
+                    held.insert(ev.value);
+                else
+                    held.erase(ev.value);
                 kb_fx_key(fx, board, ev.value, ev.pressed != 0, seconds());
                 kb_fx_key(shift_fx, shift_board, ev.value, ev.pressed != 0, seconds());
             }
@@ -811,6 +959,7 @@ void run_keyboard(rockcat_engine *e)
         last_frame = clock_type::now();
         frame.assign(static_cast<size_t>(board.leds), rockcat_color{255, 0, 0, 0});
         kb_fx_render(fx, board, seconds(), std::min(dt, 0.25), frame.data());
+        kb_fx_report(fx, dev->desc->pid, static_cast<uint8_t>(st.profile));
         const bool shift_moves = shift_effect >= 0 && shift_effect < 32 && ((dev->desc->caps.software_effects >> shift_effect) & 1);
         if (showing_shift && shift_moves) {
             frame.assign(static_cast<size_t>(board.leds), rockcat_color{255, 0, 0, 0});
@@ -886,7 +1035,7 @@ extern "C" int rockcat_engine_start(const char *path, rockcat_engine_mode mode, 
         int n = std::min(std::max(rockcat_enumerate(infos, 16), 0), 16);
         for (int i = 0; i < n; ++i) {
             const device_desc *d = device_find(infos[i].vendor_id, infos[i].product_id);
-            if (d && std::strcmp(infos[i].path, path) == 0 && d->family != &KONE_AIMO_FAMILY) {
+            if (d && std::strcmp(infos[i].path, path) == 0 && !kone_like(d)) {
                 char pid[8];
                 std::snprintf(pid, sizeof pid, "%04x", infos[i].product_id);
                 keyboard = true;

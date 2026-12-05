@@ -112,7 +112,10 @@ static_assert(M_SIZE <= 2 * HALF, "a macro has to fit into its two halves");
 namespace {
 
 // the macro without whatever report it travels in: profile, slot, loop, the two names, count, keystrokes
-void macro_decode(const uint8_t *b, int profile, int slot, rockcat_macro *m)
+// short names: the Tyon layout, see macro_form
+constexpr size_t M_SHORT_SET_NAME = 27, M_SHORT_NAME = 51, M_SHORT_LEN = 24;
+
+void macro_decode(const uint8_t *b, int profile, int slot, rockcat_macro *m, bool short_names = false)
 {
     std::memset(m, 0, sizeof *m);
     // a slot nobody ever wrote to is erased flash, all ff. thats "no macro" and not 480 presses of key ff
@@ -124,8 +127,13 @@ void macro_decode(const uint8_t *b, int profile, int slot, rockcat_macro *m)
     m->profile = b[M_PROFILE];
     m->button = b[M_BUTTON];
     m->loop = b[M_LOOP];
-    std::memcpy(m->set_name, b + M_SET_NAME, 40);
-    std::memcpy(m->name, b + M_NAME, 32);
+    if (short_names) {
+        std::memcpy(m->set_name, b + M_SHORT_SET_NAME, M_SHORT_LEN);
+        std::memcpy(m->name, b + M_SHORT_NAME, M_SHORT_LEN);
+    } else {
+        std::memcpy(m->set_name, b + M_SET_NAME, 40);
+        std::memcpy(m->name, b + M_NAME, 32);
+    }
     m->count = std::min<uint16_t>(get16(b + M_COUNT), ROCKCAT_MACRO_KEYSTROKES);
     for (int k = 0; k < m->count; ++k) {
         const uint8_t *e = b + M_KEYS + 4 * k;
@@ -133,13 +141,18 @@ void macro_decode(const uint8_t *b, int profile, int slot, rockcat_macro *m)
     }
 }
 
-void macro_encode(const rockcat_macro &m, uint8_t *b)
+void macro_encode(const rockcat_macro &m, uint8_t *b, bool short_names = false)
 {
     b[M_PROFILE] = m.profile;
     b[M_BUTTON] = m.button;
     b[M_LOOP] = m.loop;
-    std::memcpy(b + M_SET_NAME, m.set_name, strnlen(m.set_name, 40));
-    std::memcpy(b + M_NAME, m.name, strnlen(m.name, 32));
+    if (short_names) {
+        std::memcpy(b + M_SHORT_SET_NAME, m.set_name, strnlen(m.set_name, M_SHORT_LEN - 1));
+        std::memcpy(b + M_SHORT_NAME, m.name, strnlen(m.name, M_SHORT_LEN - 1));
+    } else {
+        std::memcpy(b + M_SET_NAME, m.set_name, strnlen(m.set_name, 40));
+        std::memcpy(b + M_NAME, m.name, strnlen(m.name, 32));
+    }
     put16(b + M_COUNT, m.count);
     for (int k = 0; k < m.count; ++k) {
         uint8_t *e = b + M_KEYS + 4 * k;
@@ -151,7 +164,7 @@ void macro_encode(const rockcat_macro &m, uint8_t *b)
 
 } // namespace
 
-int macro_halves_read(rockcat_device *dev, uint8_t report, int profile, int slot, rockcat_macro *m)
+int macro_halves_read(rockcat_device *dev, uint8_t report, int profile, int slot, rockcat_macro *m, const macro_form *form)
 {
     std::vector<uint8_t> blob(2 * HALF, 0);
     const uint8_t selects[2] = {0x10, 0x20};
@@ -166,15 +179,19 @@ int macro_halves_read(rockcat_device *dev, uint8_t report, int profile, int slot
             return r;
         std::memcpy(blob.data() + half * HALF, rep.data() + 2, HALF);
     }
-    macro_decode(blob.data(), profile, slot, m);
+    // the Tyon cleans up what it hands out: a slot nobody wrote to comes back with zeros up front and a count of 480
+    // in front of erased flash
+    if (form && form->short_names && get16(blob.data() + M_COUNT) && blob[M_KEYS] == 0xff && blob[M_KEYS + 1] == 0xff)
+        std::memset(blob.data(), 0xff, M_KEYS);
+    macro_decode(blob.data(), profile, slot, m, form && form->short_names);
     return ROCKCAT_OK;
 }
 
-int macro_halves_write(rockcat_device *dev, uint8_t report, const rockcat_macro &m)
+int macro_halves_write(rockcat_device *dev, uint8_t report, const rockcat_macro &m, const macro_form *form)
 {
     std::vector<uint8_t> blob(2 * HALF, 0);
     uint8_t *b = blob.data();
-    macro_encode(m, b);
+    macro_encode(m, b, form && form->short_names);
     for (int half = 0; half < 2; ++half) {
         std::vector<uint8_t> rep(HALF_REPORT, 0);
         rep[0] = report;
@@ -183,6 +200,8 @@ int macro_halves_write(rockcat_device *dev, uint8_t report, const rockcat_macro 
         int r = set_raw(dev, rep.data(), rep.size(), true);
         if (r != ROCKCAT_OK)
             return r;
+        if (form)
+            dev->io->sleep_ms(half == 0 ? form->half_delay_ms : form->done_delay_ms);
     }
     return ROCKCAT_OK;
 }

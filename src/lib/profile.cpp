@@ -242,32 +242,209 @@ int rockcat_profile_set_macro(rockcat_profile *p, int layer, int input, const ro
     return p ? p->set_macro(layer, input, m) : ROCKCAT_ERR_ARGUMENT;
 }
 
-// which effect a profile has is two things on some devices: what the device has stored, and (when that is the "carrier",
-// the value that means "the pc draws something") which effect the pc was told to draw, kept in the config file
+namespace {
+
+// the devices where "hardware effect" and "engine" are two choices, see the header
+bool two_choices(const rockcat_profile *p)
+{
+    return p->desc->caps.software_effects != 0;
+}
+
+uint32_t hardware_effects(const rockcat_profile *p)
+{
+    return p->desc->caps.effects & ~p->desc->caps.software_effects;
+}
+
+bool in_mask(uint32_t mask, int effect)
+{
+    return effect >= 0 && effect < 32 && ((mask >> effect) & 1);
+}
+
+int kept_number(const rockcat_profile *p, const char *key)
+{
+    const std::string v = config_get(p->desc->pid, static_cast<uint8_t>(p->index), key);
+    char *end = nullptr;
+    const long n = std::strtol(v.c_str(), &end, 10);
+    return v.empty() || !end || *end ? -1 : static_cast<int>(n);
+}
+
+// what the device itself has, and whether thats something it does by itself
+int stored_effect(const rockcat_profile *p)
+{
+    int e = -1;
+    return p->get_int(ROCKCAT_SET_EFFECT, &e) == ROCKCAT_OK ? e : -1;
+}
+
+// the old way of telling: the device has the number of an effect the pc draws, or the carrier with one remembered
+void legacy_effect(const rockcat_profile *p, int *effect, int *engine)
+{
+    const rockcat_caps &caps = p->desc->caps;
+    int e = stored_effect(p);
+    *engine = in_mask(caps.software_effects, e);
+    if (caps.carrier_effect >= 0 && e == caps.carrier_effect) {
+        uint8_t picked = static_cast<uint8_t>(e);
+        rockcat_engine_effect_load(p->desc->pid, static_cast<uint8_t>(p->index), &picked);
+        // nothing remembered (the default that comes back is the Kone's) or something this device cant do: then its just the carrier
+        if (in_mask(caps.effects, picked))
+            e = picked;
+        // on a Kone AIMO the carrier always means "the pc draws". elsewhere the carrier can be a plain effect of the
+        // device too (fully lit on a Kova), then it depends on what was remembered
+        *engine = caps.carrier_effect == ROCKCAT_EFFECT_AIMO || in_mask(caps.software_effects, e);
+    }
+    *effect = e;
+}
+
+int engine_effect_of(const rockcat_profile *p)
+{
+    const uint32_t software = p->desc->caps.software_effects;
+    uint8_t picked = 0xff;
+    rockcat_engine_effect_load(p->desc->pid, static_cast<uint8_t>(p->index), &picked);
+    if (in_mask(rockcat_engine_effects(&p->desc->caps), picked))
+        return picked;
+    int e = 0, engine = 0;
+    legacy_effect(p, &e, &engine);
+    if (in_mask(software, e))
+        return e;
+    for (int i = 0; i < 32; ++i)
+        if ((software >> i) & 1)
+            return i;
+    return -1;
+}
+
+bool engine_on(const rockcat_profile *p)
+{
+    const int kept = kept_number(p, "engine_on");
+    if (kept >= 0)
+        return kept != 0;
+    int e = 0, engine = 0;
+    legacy_effect(p, &e, &engine);
+    return engine != 0;
+}
+
+int hardware_effect_of(const rockcat_profile *p)
+{
+    const uint32_t mask = hardware_effects(p);
+    const int kept = kept_number(p, "hw_effect"), stored = stored_effect(p);
+    // what the device has counts first where it keeps the hardware effect whatever the engine does, and whenever the
+    // engine is off. only a device that has the carrier in it right now has to be asked what it had before
+    const bool carrier_in = !p->desc->engine_over_any && engine_on(p);
+    if (!carrier_in && in_mask(mask, stored))
+        return stored;
+    if (in_mask(mask, kept))
+        return kept;
+    if (in_mask(mask, stored))
+        return stored;
+    if (in_mask(mask, ROCKCAT_EFFECT_FULLY_LIT))
+        return ROCKCAT_EFFECT_FULLY_LIT;
+    for (int i = 0; i < 32; ++i)
+        if ((mask >> i) & 1)
+            return i;
+    return -1;
+}
+
+bool keep(const rockcat_profile *p, const char *key, int value)
+{
+    return config_set(p->desc->pid, static_cast<uint8_t>(p->index), key, std::to_string(value));
+}
+
+} // namespace
+
+// which effect a profile shows is two things on most devices: what the device has stored, and whether the pc draws
+// something else over it, which is kept in the config file
 int rockcat_profile_get_effect(const rockcat_profile *p, int *effect, int *by_engine)
 {
     int e = 0;
     int r = p ? p->get_int(ROCKCAT_SET_EFFECT, &e) : ROCKCAT_ERR_ARGUMENT;
     if (r != ROCKCAT_OK)
         return r;
-    const rockcat_caps &caps = p->desc->caps;
-    uint32_t software = caps.software_effects;
-    int engine = e >= 0 && e < 32 && ((software >> e) & 1);
-    if (caps.carrier_effect >= 0 && e == caps.carrier_effect) {
-        uint8_t picked = static_cast<uint8_t>(e);
-        rockcat_engine_effect_load(p->desc->pid, static_cast<uint8_t>(p->index), &picked);
-        // nothing remembered (the default that comes back is the Kone's) or something this device cant do: then its just the carrier
-        if (picked < 32 && (caps.effects & (1u << picked)))
-            e = picked;
-        // on a Kone AIMO the carrier always means "the pc draws". elsewhere the carrier can be a plain effect of the
-        // device too (fully lit on a Kova), then it depends on what was remembered
-        engine = caps.carrier_effect == ROCKCAT_EFFECT_AIMO || ((software >> e) & 1);
+    int engine = 0;
+    if (two_choices(p) && kept_number(p, "engine_on") >= 0) {
+        engine = engine_on(p) && engine_effect_of(p) >= 0;
+        e = engine ? engine_effect_of(p) : hardware_effect_of(p);
+    } else {
+        legacy_effect(p, &e, &engine);
     }
     if (effect)
         *effect = e;
     if (by_engine)
         *by_engine = engine;
     return ROCKCAT_OK;
+}
+
+int rockcat_profile_get_engine(const rockcat_profile *p, int *enabled, int *effect)
+{
+    if (!p)
+        return ROCKCAT_ERR_ARGUMENT;
+    if (!two_choices(p))
+        return ROCKCAT_ERR_UNSUPPORTED;
+    if (enabled)
+        *enabled = engine_on(p);
+    if (effect)
+        *effect = engine_effect_of(p);
+    return ROCKCAT_OK;
+}
+
+int rockcat_profile_get_hardware_effect(const rockcat_profile *p, int *effect)
+{
+    if (!p || !effect)
+        return ROCKCAT_ERR_ARGUMENT;
+    if (!two_choices(p) || hardware_effect_of(p) < 0)
+        return ROCKCAT_ERR_UNSUPPORTED;
+    *effect = hardware_effect_of(p);
+    return ROCKCAT_OK;
+}
+
+int rockcat_profile_set_engine(rockcat_profile *p, int enabled, int effect)
+{
+    if (!p)
+        return ROCKCAT_ERR_ARGUMENT;
+    if (!two_choices(p))
+        return ROCKCAT_ERR_UNSUPPORTED;
+    const rockcat_caps &caps = p->desc->caps;
+    if (effect < 0)
+        effect = engine_effect_of(p);
+    if (!in_mask(rockcat_engine_effects(&caps), effect))
+        return ROCKCAT_ERR_ARGUMENT;
+    // before anything changes: what the device should fall back to
+    const int hardware = hardware_effect_of(p);
+    int r = ROCKCAT_OK;
+    if (p->desc->engine_over_any || !enabled) {
+        // the device has (or gets back) its own effect
+        if (hardware >= 0 && stored_effect(p) != hardware)
+            r = p->set_int(ROCKCAT_SET_EFFECT, hardware);
+    } else {
+        // the way it always was: the effects own number if the device has one, the carrier if not. one of the devices
+        // own effects drawn by the pc goes under the carrier too: stored as itself the device would draw it as well
+        // (a Kone AIMO always gets the carrier: its worker draws whatever was picked once it sees AIMO)
+        const bool own_number = in_mask(caps.software_effects, effect) && caps.carrier_effect != ROCKCAT_EFFECT_AIMO;
+        r = own_number ? p->set_int(ROCKCAT_SET_EFFECT, effect) : ROCKCAT_ERR_UNSUPPORTED;
+        if (r == ROCKCAT_ERR_UNSUPPORTED && caps.carrier_effect >= 0)
+            r = p->set_int(ROCKCAT_SET_EFFECT, caps.carrier_effect);
+    }
+    if (r != ROCKCAT_OK)
+        return r;
+    if (hardware >= 0)
+        keep(p, "hw_effect", hardware);
+    if (rockcat_engine_effect_save(p->desc->pid, static_cast<uint8_t>(p->index), static_cast<uint8_t>(effect)) != ROCKCAT_OK)
+        return ROCKCAT_ERR_IO;
+    return keep(p, "engine_on", enabled ? 1 : 0) ? ROCKCAT_OK : ROCKCAT_ERR_IO;
+}
+
+int rockcat_profile_set_hardware_effect(rockcat_profile *p, int effect)
+{
+    if (!p)
+        return ROCKCAT_ERR_ARGUMENT;
+    if (!two_choices(p))
+        return ROCKCAT_ERR_UNSUPPORTED;
+    if (!in_mask(hardware_effects(p), effect))
+        return ROCKCAT_ERR_ARGUMENT;
+    // into the device unless the carrier sits there for the engine right now
+    if (p->desc->engine_over_any || !engine_on(p)) {
+        int r = p->set_int(ROCKCAT_SET_EFFECT, effect);
+        if (r != ROCKCAT_OK)
+            return r;
+    }
+    return keep(p, "hw_effect", effect) ? ROCKCAT_OK : ROCKCAT_ERR_IO;
 }
 
 int rockcat_profile_select_effect(rockcat_profile *p, int effect, int by_engine)
@@ -278,6 +455,13 @@ int rockcat_profile_select_effect(rockcat_profile *p, int effect, int by_engine)
     uint32_t software = caps.software_effects;
     if ((software >> effect) & 1)
         by_engine = 1;
+    // "show this one": an effect the pc draws switches the engine on with it, one of the device switches it off
+    if (two_choices(p)) {
+        if (by_engine)
+            return rockcat_profile_set_engine(p, 1, effect);
+        int r = rockcat_profile_set_engine(p, 0, -1);
+        return r != ROCKCAT_OK ? r : rockcat_profile_set_hardware_effect(p, effect);
+    }
     // on a Kone AIMO "by the engine" always goes through the carrier, also for effects the mouse could draw itself.
     // everywhere else an effect goes under its own number if the device has one, and under the carrier if not
     bool kone_way = caps.carrier_effect == ROCKCAT_EFFECT_AIMO;

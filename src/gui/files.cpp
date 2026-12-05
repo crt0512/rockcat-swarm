@@ -276,6 +276,28 @@ void on_app_settings(GtkButton *, gpointer data)
 #endif
     gtk_box_pack_start(GTK_BOX(area), box_panel("APPLICATION", abox), FALSE, FALSE, 0);
 
+    // what effects that follow the music take for silence. kept by the library, so the cli and the service see it too
+    GtkWidget *sbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    GtkWidget *srow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *quiet = gtk_spin_button_new_with_range(-100, -10, 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(quiet), rockcat_audio_min_db());
+    gtk_widget_set_tooltip_text(quiet, "Sound quieter than this counts as silence for the equalizer and scripts that listen. "
+                                       "Raise it (towards -10) if the lights move while nothing plays");
+    g_signal_connect(quiet, "value-changed", G_CALLBACK(+[](GtkSpinButton *b, gpointer) {
+                         rockcat_audio_set_min_db(gtk_spin_button_get_value_as_int(b));
+                     }), nullptr);
+    gtk_box_pack_start(GTK_BOX(srow), label("Quietest sound that counts"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(srow), quiet, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(srow), label("dB", "rc-hint"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(sbox), srow, FALSE, FALSE, 0);
+    GtkWidget *shint = label("Anything quieter does not move the lights (the equalizer, scripts that listen). -60 out of the "
+                             "box, raise it if they twitch while nothing plays.", "rc-hint");
+    gtk_label_set_line_wrap(GTK_LABEL(shint), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(shint), 50);
+    gtk_label_set_xalign(GTK_LABEL(shint), 0);
+    gtk_box_pack_start(GTK_BOX(sbox), shint, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(area), box_panel("SOUND", sbox), FALSE, FALSE, 0);
+
     GtkWidget *about = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     char version[64];
     std::snprintf(version, sizeof version, "rockcat-swarm %s", rockcat_version());

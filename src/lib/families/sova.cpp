@@ -315,7 +315,7 @@ struct sova_profile final : rockcat_profile {
             l[L_SPEED] = static_cast<uint8_t>(value - 1);
             break;
         case ROCKCAT_SET_IDLE_MINUTES:
-            if (value < 0 || value > 255)
+            if (value < 1 || value > 255)
                 return ROCKCAT_ERR_ARGUMENT;
             l[L_SLEEP_AFTER] = static_cast<uint8_t>(value);
             break;
@@ -533,11 +533,10 @@ int set_active(rockcat_device *dev, uint8_t profile)
     return set_raw(dev, rep, sizeof rep, true);
 }
 
-// light from the pc, MK only. like the Ryos: [13 08 01 ...] takes the leds, [13 08 00 ...] gives them back to the profile
+// light from the pc. like the Ryos: [13 08 01 ...] takes the leds, [13 08 00 ...] gives them back to the profile. the
+// membrane takes it the same way (its descriptor is the MKs, seen fading on a real one)
 int light_control(rockcat_device *dev, bool host, bool wait)
 {
-    if (!is_mk(dev))
-        return ROCKCAT_ERR_UNSUPPORTED;
     const uint8_t rep[8] = {REPORT_LIGHT_CONTROL, 0x08, static_cast<uint8_t>(host ? 1 : 0)};
     return set_raw(dev, rep, sizeof rep, wait);
 }
@@ -563,18 +562,19 @@ int direct_switch(rockcat_device *dev, bool host)
 // has a 255 -> 63 scale next to it, thats for something else: on the real one 63 is about a quarter and 255 is full)
 // the colour of a led doesnt matter, its brightest channel times its alpha is how bright it gets. afterwards the keyboard
 // says through 13 whether it took it (byte 6: 1 yes, 3 still busy), like the Ryos MK FX. the brightness setting of the
-// keyboard does not dim these (seen on the real one), the engine does that itself
+// keyboard does not dim these (seen on the real one), the engine does that itself.
+// the membrane: one light (its backlight) and the same frame with that level in every slot. on the real one (firmware
+// 1.27) the backlight faded softly with it, 144 frames a second went through, none refused
 int direct_frame(rockcat_device *dev, const rockcat_color *colors, int count)
 {
-    if (!is_mk(dev))
-        return ROCKCAT_ERR_UNSUPPORTED;
-    if (!colors || count != MK_LEDS)
+    const bool mk = is_mk(dev);
+    if (!colors || count != (mk ? MK_LEDS : 1))
         return ROCKCAT_ERR_ARGUMENT;
     uint8_t rep[161] = {REPORT_FRAME, sizeof rep};
     for (int k = 0; k < MK_LEDS; ++k) {
-        const rockcat_color &c = colors[k];
+        const rockcat_color &c = colors[mk ? k : 0];
         const int level = (std::max({c.r, c.g, c.b}) * c.a + 127) / 255;
-        if (!mk_key_led(k) || level <= 0)
+        if ((mk && !mk_key_led(k)) || level <= 0)
             continue;
         rep[2 + k / 8] = static_cast<uint8_t>(rep[2 + k / 8] | (1 << (k % 8)));
         rep[17 + k] = static_cast<uint8_t>(level);
@@ -597,10 +597,10 @@ int direct_frame(rockcat_device *dev, const rockcat_color *colors, int count)
     return ROCKCAT_ERR_BUSY;
 }
 
-// nobody has seen the MK take its leds back by itself
-int direct_active(rockcat_device *dev)
+// nobody has seen the MK or the membrane take their leds back by themselves
+int direct_active(rockcat_device *)
 {
-    return is_mk(dev) ? 1 : 0;
+    return 1;
 }
 
 // the event report is the Ryos one, number for number
@@ -680,21 +680,24 @@ constexpr uint32_t bit(int n)
     return 1u << n;
 }
 
-// one backlight for the whole board on the membrane. the MK lights every key on its own with a brightness per key and takes
+// one backlight for the whole board on the membrane: no leds in the caps (the gui shows the whole board lit), but it takes
+// frames from the pc like the MK, and the engine draws on it as one light with levels: the equalizer pulsing with the
+// music, a flame, a script. the MK lights every key on its own with a brightness per key and takes
 // frames from the pc (seen on the real one, docs/protocol/sova.md): one colour with levels, so no RGB but LED_BRIGHTNESS.
 // it gets what the engine draws, while it draws the keyboard has "fully lit" stored (the carrier). heatmap is among them:
 // the MKs own heatmap only shows the last frame from the pc and does nothing when typing
 constexpr uint32_t FIRMWARE_EFFECTS = bit(ROCKCAT_EFFECT_OFF) | bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BLINKING) |
                                       bit(ROCKCAT_EFFECT_BREATHING) | bit(ROCKCAT_EFFECT_HEARTBEAT) | bit(ROCKCAT_EFFECT_IMPULSE);
 constexpr uint32_t MK_ENGINE_EFFECTS = bit(ROCKCAT_EFFECT_WAVE) | bit(ROCKCAT_EFFECT_RIPPLE) | bit(ROCKCAT_EFFECT_HEATMAP) |
-                                       bit(ROCKCAT_EFFECT_EQUALIZER) | bit(ROCKCAT_EFFECT_FIRE) | bit(ROCKCAT_EFFECT_DRIP);
+                                       bit(ROCKCAT_EFFECT_EQUALIZER) | bit(ROCKCAT_EFFECT_FIRE) | bit(ROCKCAT_EFFECT_DRIP) | KB_MORE_EFFECTS;
 #define SOVA_CAPS(tested, firmware, features, leds, effects, software)                                                       \
     {ROCKCAT_KIND_KEYBOARD, "sova", tested, firmware, ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT | (features), PROFILES, INPUTS, \
      3, leds, 0, 0, 0, 0, {0}, (effects) | (software), software, 1, 3, (software) ? ROCKCAT_EFFECT_FULLY_LIT : -1}
 
 const device_desc DEVICES[] = {
     // read, written back and switched on a real one (firmware 1.27), with the 2 ms select wait (a backup takes 0.7 s, not 5)
-    {0x2f76, "ROCCAT Sova Membrane", &SOVA_FAMILY, nullptr, 0x06, SOVA_CAPS(ROCKCAT_TESTED_HARDWARE, "1.27", 0, 0, FIRMWARE_EFFECTS | bit(ROCKCAT_EFFECT_HEATMAP), 0),
+    {0x2f76, "ROCCAT Sova Membrane", &SOVA_FAMILY, nullptr, 0x06, SOVA_CAPS(ROCKCAT_TESTED_HARDWARE, "1.27", ROCKCAT_HAS_DIRECT_LIGHT, 0, FIRMWARE_EFFECTS | bit(ROCKCAT_EFFECT_HEATMAP),
+                                                                   MOUSE_MORE_EFFECTS),
      &SOVA_KEYBOARD, 2},
     // read on a real one (firmware 1.23), nothing written yet. its slots are in another order than the membranes, Swarms MK
     // table has them right (checked key by key against the usages in the slots)

@@ -11,8 +11,16 @@ gboolean auto_apply_fire(gpointer data)
 {
     auto *s = static_cast<app_state *>(data);
     s->auto_apply_source = 0;
-    if (s->dev && s->loaded)
-        on_apply(nullptr, s);
+    if (!s->dev || !s->loaded)
+        return G_SOURCE_REMOVE;
+    // nobody clicked or typed anything since the last few writes: then it is not a person changing things, some
+    // control keeps reporting a change after the page got filled in. writing again would only start the next round
+    // (and wear out the device), so it stops here until somebody touches the window
+    if (++s->auto_streak > 3) {
+        set_status(s, "Auto apply paused: the page kept changing by itself. Click anywhere to go on (and please report this)", nullptr);
+        return G_SOURCE_REMOVE;
+    }
+    on_apply(nullptr, s);
     return G_SOURCE_REMOVE;
 }
 
@@ -26,10 +34,10 @@ void schedule_auto_apply(app_state *s)
     if (s->updating || !s->loaded || !s->auto_apply ||
         !gtk_switch_get_active(GTK_SWITCH(s->auto_apply)))
         return;
+    // (only its own timer. the engine's one stays: it starts the engine of a Kone AIMO and keeps its status line going,
+    // taking it away here left the mouse without an engine after the first change, and a dead timer id behind)
     if (s->auto_apply_source)
         g_source_remove(s->auto_apply_source);
-    if (s->engine_source)
-        g_source_remove(s->engine_source);
     // debounce: one write after the user stops dragging / typing
     s->auto_apply_source = g_timeout_add(700, auto_apply_fire, s);
 }
@@ -120,7 +128,9 @@ void build_pages(app_state *s)
     s->led_color.clear();
     s->led_enable.clear();
     s->dpi_lock = s->dpi_panel = s->polling_panel = nullptr;
-    s->effect = s->speed = s->brightness = s->group_color = s->theme = s->render_engine = nullptr;
+    s->effect = s->speed = s->brightness = s->group_color = s->theme = nullptr;
+    s->fx_on = s->fx_effect = s->fx_effect_row = nullptr;
+    s->idle_fx_note = s->idle_hw_note = nullptr;
     s->shift_enable = s->shift_color = s->shift_style = s->shift_hint = s->engine_label = s->colors_panel = nullptr;
     s->all_color = s->color_flow = s->idle_minutes = s->idle_style = s->idle_brightness = s->macro_feedback = nullptr;
     s->side_view = s->button_stack = nullptr;
@@ -137,6 +147,7 @@ void build_pages(app_state *s)
     s->kb_hover = s->kb_drag = -1;
     s->idle_preview_t0 = -1;
     s->angle_snapping = s->debounce = s->left_handed = s->raw_view = s->tdcu_label = s->calib_button = s->calib_off = s->lift_off = nullptr;
+    s->sens_x = s->sens_y = s->sens_split = nullptr;
     for (auto &w : s->theme_swatches)
         w = nullptr;
     s->highlighted_button = -1;
@@ -217,6 +228,13 @@ GtkWidget *rockcat_window_new(GtkApplication *app, bool force_minimized)
     s->window = gtk_application_window_new(app);
     g_signal_connect(s->window, "delete-event", G_CALLBACK(on_delete), s);
     gtk_window_set_title(GTK_WINDOW(s->window), "Rockcat Swarm");
+    // somebody is at the window: whatever auto apply writes next is theirs again (see auto_apply_fire). "event" sees
+    // what goes to any control in the window before the control does
+    g_signal_connect(s->window, "event", G_CALLBACK(+[](GtkWidget *, GdkEvent *e, gpointer data) -> gboolean {
+        if (e->type == GDK_BUTTON_PRESS || e->type == GDK_BUTTON_RELEASE || e->type == GDK_KEY_PRESS || e->type == GDK_SCROLL || e->type == GDK_TOUCH_BEGIN)
+            static_cast<app_state *>(data)->auto_streak = 0;
+        return FALSE;
+    }), s);
     // the key assignment page listens for keys to record, before anything in the window gets them
     auto on_key = +[](GtkWidget *, GdkEventKey *e, gpointer data) -> gboolean { return keys_on_key(static_cast<app_state *>(data), e); };
     g_signal_connect(s->window, "key-press-event", G_CALLBACK(on_key), s);
@@ -263,13 +281,22 @@ GtkWidget *rockcat_window_new(GtkApplication *app, bool force_minimized)
     gtk_box_pack_start(GTK_BOX(dev), s->status_label, FALSE, FALSE, 0);
     gtk_widget_set_valign(dev, GTK_ALIGN_CENTER);
     gtk_box_pack_start(GTK_BOX(header), dev, TRUE, TRUE, 0);
-    // settings of the program itself (tray, about), nothing in there touches a device
-    GtkWidget *gear = gtk_button_new_from_icon_name("preferences-system-symbolic", GTK_ICON_SIZE_LARGE_TOOLBAR);
-    gtk_button_set_relief(GTK_BUTTON(gear), GTK_RELIEF_NONE);
-    gtk_widget_set_tooltip_text(gear, "Settings of rockcat-swarm itself (tray, about). Nothing in there changes a device");
-    gtk_widget_set_valign(gear, GTK_ALIGN_CENTER);
-    g_signal_connect(gear, "clicked", G_CALLBACK(on_app_settings), s);
-    gtk_box_pack_end(GTK_BOX(header), gear, FALSE, FALSE, 0);
+    // the three dots: what belongs to the program and to no device. its own settings (tray, about) and the macro manager
+    GtkWidget *more = gtk_menu_button_new();
+    gtk_button_set_image(GTK_BUTTON(more), gtk_image_new_from_icon_name("view-more-symbolic", GTK_ICON_SIZE_LARGE_TOOLBAR));
+    gtk_button_set_relief(GTK_BUTTON(more), GTK_RELIEF_NONE);
+    gtk_widget_set_tooltip_text(more, "Settings of rockcat-swarm itself and the macro manager");
+    gtk_widget_set_valign(more, GTK_ALIGN_CENTER);
+    GtkWidget *menu = gtk_menu_new();
+    GtkWidget *settings_item = gtk_menu_item_new_with_label("Settings"), *macros_item = gtk_menu_item_new_with_label("Macro Manager");
+    g_signal_connect(settings_item, "activate", G_CALLBACK(+[](GtkMenuItem *, gpointer data) { on_app_settings(nullptr, data); }), s);
+    g_signal_connect(macros_item, "activate", G_CALLBACK(+[](GtkMenuItem *, gpointer data) { open_macro_manager(static_cast<app_state *>(data)); }), s);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), settings_item);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), macros_item);
+    gtk_widget_show_all(menu);
+    gtk_widget_set_halign(menu, GTK_ALIGN_END);
+    gtk_menu_button_set_popup(GTK_MENU_BUTTON(more), menu);
+    gtk_box_pack_end(GTK_BOX(header), more, FALSE, FALSE, 0);
     s->header = header;
     gtk_box_pack_start(GTK_BOX(root), header, FALSE, FALSE, 0);
 
@@ -426,6 +453,17 @@ void rockcat_window_pick_key(GtkWidget *window, int input)
     auto *s = static_cast<app_state *>(g_object_get_data(G_OBJECT(window), "rockcat-state"));
     if (s)
         keys_pick(s, input);
+}
+
+void rockcat_window_open_macros(GtkWidget *window)
+{
+    if (auto *s = static_cast<app_state *>(g_object_get_data(G_OBJECT(window), "rockcat-state")))
+        open_macro_manager(s);
+}
+
+GtkWidget *rockcat_window_macros(void)
+{
+    return macro_manager_window();
 }
 
 void rockcat_window_pick_effect(GtkWidget *window, int effect)

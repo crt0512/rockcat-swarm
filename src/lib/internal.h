@@ -30,6 +30,17 @@ struct rockcat_device {
     // interface 3), and when the last frame went out there
     std::unique_ptr<transport> side;
     long long side_last_ms = 0;
+    // a calibration that takes several calls keeps its notes here (the Tyon sensor and paddle), what is what is the familys business
+    int cal[12] = {};
+    // what a family dims frames from the pc by on top of what the device does itself (Ryos MK FX: the part of the
+    // brightness that falls between its steps)
+    double frame_dim = 1.0;
+    // whatever a family keeps running next to an open device (the Lua: the thread that switches its light on and off for
+    // the levels it does not have). last on purpose: it goes first when the device closes, while io is still there
+    struct family_extra {
+        virtual ~family_extra() = default;
+    };
+    std::unique_ptr<family_extra> extra;
 };
 
 // two handles on the same device (the gui and a lighting engine in the same program) must not talk into each others

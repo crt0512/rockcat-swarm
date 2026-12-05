@@ -1,5 +1,8 @@
 // rockcat-swarm - GTK3 front end.
 
+#include <glib-unix.h>
+#include <csignal>
+#include <initializer_list>
 #include <cstdio>
 #include "window.h"
 
@@ -28,6 +31,7 @@ gchar *g_shot_file = nullptr;
 gint g_shot_delay = 1500;
 // and press buttons by what is written on them before that, "PREVIEW" or "APPLY,RELOAD". only looks at visible buttons
 gchar *g_press = nullptr;
+gboolean g_open_macros = FALSE;
 
 void press_in(GtkWidget *w, const char *text, bool *done)
 {
@@ -72,7 +76,8 @@ gboolean press_buttons(gpointer data)
 
 gboolean take_shot(gpointer data)
 {
-    GtkWidget *win = GTK_WIDGET(data);
+    // (with the macro manager open the picture is of that one, its the window in front)
+    GtkWidget *win = rockcat_window_macros() ? rockcat_window_macros() : GTK_WIDGET(data);
     int w = gtk_widget_get_allocated_width(win), h = gtk_widget_get_allocated_height(win);
     cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
     cairo_t *cr = cairo_create(surface);
@@ -140,6 +145,11 @@ void on_activate(GtkApplication *app, gpointer)
             rockcat_window_pick_key(GTK_WIDGET(w), g_pick_key);
             return G_SOURCE_REMOVE;
         }, win);
+    if (g_open_macros)
+        g_timeout_add(600, [](gpointer w) -> gboolean {
+            rockcat_window_open_macros(GTK_WIDGET(w));
+            return G_SOURCE_REMOVE;
+        }, win);
     if (g_press)
         g_timeout_add(700, press_buttons, win);
     if (g_shot_file)
@@ -177,6 +187,7 @@ int main(int argc, char **argv)
         {"pick-key", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_INT, &g_pick_key, "Pick this key on the key assignment page first", "N"},
         {"shot-size", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_STRING, &g_shot_size, "Window size for --shot", "WxH"},
         {"pick-effect", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_INT, &g_pick_effect, "Choose this effect on the illumination page first", "N"},
+        {"macros", 0, 0, G_OPTION_ARG_NONE, &g_open_macros, "Open the macro manager at the start", nullptr},
         {"press", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_STRING, &g_press, "Press the buttons with these labels first", "A,B"},
         {"shot-delay", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_INT, &g_shot_delay, "Milliseconds to wait before --shot", "MS"},
         {"minimized", 'm', 0, G_OPTION_ARG_NONE, &g_minimized,
@@ -187,6 +198,17 @@ int main(int argc, char **argv)
         g_start_page = page;
         return -1;
     }), nullptr);
+    // told to go from outside (logging out, kill, Ctrl+C in a terminal): the same way out as Quit, so the engines stop
+    // and hand the lights back. dying on the spot would leave a keyboard on the last frame the pc sent
+    for (int sig : {SIGTERM, SIGINT, SIGHUP})
+        g_unix_signal_add(sig, +[](gpointer a) -> gboolean {
+            GList *windows = g_list_copy(gtk_application_get_windows(GTK_APPLICATION(a)));
+            for (GList *w = windows; w; w = w->next)
+                gtk_widget_destroy(GTK_WIDGET(w->data));
+            g_list_free(windows);
+            g_application_quit(G_APPLICATION(a));
+            return G_SOURCE_REMOVE;
+        }, app);
     int status = g_application_run(G_APPLICATION(app), argc, argv);
     g_object_unref(app);
     rockcat_exit();

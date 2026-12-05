@@ -459,6 +459,31 @@ void on_reset_key(GtkButton *, gpointer data)
 }
 
 // the right side, for the key that is picked
+// FROM LIBRARY / TO LIBRARY in the macro editor: the macro manager keeps macros that belong to no device
+void on_macro_from_library(GtkButton *, gpointer data)
+{
+    auto *s = static_cast<app_state *>(data);
+    key_page *k = page_of(s);
+    rockcat_macro picked{};
+    if (k->selected < 0 || !macro_library_pick(s, &picked))
+        return;
+    stop_capture(s);
+    macro_of(s) = picked;
+    store_macro(s);
+    fill_macro(s);
+}
+
+void on_macro_to_library(GtkButton *, gpointer data)
+{
+    auto *s = static_cast<app_state *>(data);
+    key_page *k = page_of(s);
+    if (k->selected < 0)
+        return;
+    const rockcat_macro &m = macro_of(s);
+    macro_library_add(s->info.name[0] ? s->info.name : "Macros", m);
+    set_status(s, "Macro copied to the macro manager", "connected");
+}
+
 void show_key(app_state *s)
 {
     key_page *k = page_of(s);
@@ -704,6 +729,10 @@ gboolean keys_on_key(app_state *s, GdkEventKey *e)
 }
 
 // a profile got loaded (or written and read back): whatever was edited here is in it now or gone
+// (for the macro manager, which shows and records keys the same way)
+int key_usage_of_event(const GdkEventKey *e) { return usage_of(e); }
+std::string key_usage_text(int usage) { return key_text(usage); }
+
 void keys_refresh(app_state *s)
 {
     key_page *k = s->keys;
@@ -915,6 +944,15 @@ GtkWidget *build_keys_page(app_state *s)
         gtk_grid_attach(GTK_GRID(g), label("NAME"), 0, 2, 1, 1);
         gtk_grid_attach(GTK_GRID(g), k->macro_name, 1, 2, 1, 1);
         gtk_box_pack_start(GTK_BOX(b), g, FALSE, FALSE, 0);
+        GtkWidget *lib = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        GtkWidget *from = gtk_button_new_with_label("FROM LIBRARY…"), *to = gtk_button_new_with_label("TO LIBRARY");
+        gtk_widget_set_tooltip_text(from, "Put a macro from the macro manager on this key");
+        gtk_widget_set_tooltip_text(to, "Keep a copy of this macro in the macro manager");
+        g_signal_connect(from, "clicked", G_CALLBACK(on_macro_from_library), s);
+        g_signal_connect(to, "clicked", G_CALLBACK(on_macro_to_library), s);
+        gtk_box_pack_start(GTK_BOX(lib), from, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(lib), to, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(b), lib, FALSE, FALSE, 0);
         gtk_stack_add_named(GTK_STACK(k->stack), b, "3");
     }
     gtk_stack_add_named(GTK_STACK(k->stack), label("The key does nothing at all.", "rc-hint"), "4");
@@ -943,6 +981,8 @@ GtkWidget *build_keys_page(app_state *s)
     gtk_box_pack_start(GTK_BOX(all), scroll, FALSE, TRUE, 0);
 
     // none of these are profile settings the auto apply should look at, they all go through set() and store_macro()
+    // (anything that gets filled in when a key is shown HAS to be in this list: a key is shown after every write, a
+    // control that reports that as a change makes the next write, round and round)
     for (GtkWidget *w : {k->kind, k->key_combo, k->func_combo, k->combo_entry, k->macro_loop, k->macro_name, k->macro_fixed, k->macro_record})
         g_object_set_data(G_OBJECT(w), "rc-no-autoapply", GINT_TO_POINTER(1));
     return all;

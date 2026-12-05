@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -155,6 +156,53 @@ uint8_t hardware_to_colour(uint16_t hardware)
     return static_cast<uint8_t>(v);
 }
 
+// brightness between the steps of the keyboard (MK FX). the firmware knows 0 to 5 and nothing in between: it turns the
+// step into the current setting of the three led driver chips (register 3, a 4 bit field: 0 3 6 9 12 15, firmware 1.31
+// at 7f8c), 5 is as much as the chips give. the rest is done in the colours: the step at or above what was asked for,
+// and every colour dimmed by whats left (0.8 to 1 from step 1 on, as light and not as colour value). how bright was
+// asked for is kept on the pc, the keyboard only knows the step
+double dimmed_by(int brightness, int step)
+{
+    return step > 0 ? std::min(1.0, brightness / (step * 255.0 / BRIGHTNESS_STEPS)) : 1.0;
+}
+
+int step_for(int brightness)
+{
+    return (brightness * BRIGHTNESS_STEPS + 254) / 255;
+}
+
+// a colour value, dimmed, as the pair the leds take: the table entry that comes out nearest
+uint16_t colour_to_hardware(uint8_t v, double dim)
+{
+    if (dim >= 1.0 || v == 0)
+        return COLOUR_TO_HARDWARE[v];
+    const double want = level_of(COLOUR_TO_HARDWARE[v]) * dim;
+    int best = 1; // dimmed is not off
+    for (int i = 1; i <= v; ++i)
+        if (std::abs(level_of(COLOUR_TO_HARDWARE[i]) - want) < std::abs(level_of(COLOUR_TO_HARDWARE[best]) - want))
+            best = i;
+    return COLOUR_TO_HARDWARE[best];
+}
+
+// the way back from a dimmed pair: the colour value nearest to what it was before dimming, among those that dim to
+// exactly this pair if there are any. so a colour that is read and written again without a change stays what it is
+uint8_t hardware_to_colour(uint16_t hardware, double dim)
+{
+    if (dim >= 1.0 || level_of(hardware) == 0)
+        return hardware_to_colour(hardware);
+    const double was = level_of(hardware) / dim;
+    int best = -1, nearest = 1;
+    for (int i = 1; i < 256; ++i) {
+        const double off = std::abs(level_of(COLOUR_TO_HARDWARE[i]) - was);
+        if (off < std::abs(level_of(COLOUR_TO_HARDWARE[nearest]) - was))
+            nearest = i;
+        if (colour_to_hardware(static_cast<uint8_t>(i), dim) == hardware &&
+            (best < 0 || off < std::abs(level_of(COLOUR_TO_HARDWARE[best]) - was)))
+            best = i;
+    }
+    return static_cast<uint8_t>(best >= 0 ? best : nearest);
+}
+
 uint8_t nibble(const uint8_t *field, int i)
 {
     return i & 1 ? field[i >> 1] >> 4 : field[i >> 1] & 0x0f;
@@ -166,13 +214,13 @@ void set_nibble(uint8_t *field, int i, uint8_t v)
     b = static_cast<uint8_t>(i & 1 ? (b & 0x0f) | (v << 4) : (b & 0xf0) | (v & 0x0f));
 }
 
-void layer_decode(const uint8_t *layer, lit_key *keys)
+void layer_decode(const uint8_t *layer, lit_key *keys, double dim = 1.0)
 {
     for (int k = 0; k < LEDS; ++k) {
         uint8_t rgb[3];
         for (int ch = 0; ch < 3; ++ch) {
             int n = nibble(layer + Y_NUMBER + 60 * ch, k);
-            rgb[ch] = n < 1 || n > PALETTE ? 0 : hardware_to_colour(static_cast<uint16_t>(layer[Y_PWM + PALETTE * ch + n - 1] | (nibble(layer + Y_STEP + 4 * ch, n - 1) << 8)));
+            rgb[ch] = n < 1 || n > PALETTE ? 0 : hardware_to_colour(static_cast<uint16_t>(layer[Y_PWM + PALETTE * ch + n - 1] | (nibble(layer + Y_STEP + 4 * ch, n - 1) << 8)), dim);
         }
         keys[k] = lit_key{rgb[0], rgb[1], rgb[2], ((layer[Y_STATE + (k >> 3)] >> (k & 7)) & 1) != 0};
     }
@@ -225,6 +273,23 @@ void pick_palette(const uint8_t *value, const lit_key *keys, uint8_t *palette, u
             if (count[i])
                 mean[i] = static_cast<int>((sum[i] + count[i] / 2) / count[i]);
     }
+    // a group that is mostly one value keeps exactly that value. a soft spot of light on a plain background puts a few
+    // keys of its edge into the group of the background, and the average of the two moved the whole background a
+    // little, another way in every channel and every frame: 100 keys changing colour because of a spot somewhere else
+    int tally[PALETTE][256] = {}, size[PALETTE] = {};
+    for (int k = 0; k < LEDS; ++k)
+        if (keys[k].on && number[k] >= 1 && number[k] <= used) {
+            ++tally[number[k] - 1][value[k]];
+            ++size[number[k] - 1];
+        }
+    for (int i = pinned ? 1 : 0; i < used; ++i) {
+        int most = 0;
+        for (int v = 1; v < 256; ++v)
+            if (tally[i][v] > tally[i][most])
+                most = v;
+        if (size[i] && tally[i][most] * 2 >= size[i])
+            mean[i] = most;
+    }
     for (int i = 0; i < PALETTE; ++i)
         palette[i] = static_cast<uint8_t>(mean[i]);
 }
@@ -232,7 +297,7 @@ void pick_palette(const uint8_t *value, const lit_key *keys, uint8_t *palette, u
 // true for the slots of the light matrix that have a key on them (on the boards we have key tables for). 9 of the 120 dont
 bool has_key(int led);
 
-void layer_encode(const lit_key *given, uint8_t *layer)
+void layer_encode(const lit_key *given, uint8_t *layer, double dim = 1.0)
 {
     std::memset(layer, 0, LAYER_SIZE);
     // the slots without a key must stay dark, always: on a real keyboard lighting them made half a dozen OTHER keys
@@ -249,7 +314,7 @@ void layer_encode(const lit_key *given, uint8_t *layer)
         }
         pick_palette(value, keys, palette, number);
         for (int i = 0; i < PALETTE; ++i) {
-            uint16_t hw = COLOUR_TO_HARDWARE[palette[i]];
+            uint16_t hw = colour_to_hardware(palette[i], dim);
             layer[Y_PWM + PALETTE * ch + i] = hw & 0xff;
             set_nibble(layer + Y_STEP + 4 * ch, i, static_cast<uint8_t>(hw >> 8));
         }
@@ -329,7 +394,23 @@ struct ryos_profile final : rockcat_profile {
     // the colours as the api hands them out. filled from the reports after a read, written back into them before a write
     lit_key keys[LEDS] = {};
     bool keys_changed = false;
+    // MK FX: the brightness that was asked for, 0 to 255. the keyboard only keeps the step, the rest sits in the colours
+    // (dimmed_by). -1 = nothing read yet
+    int fine = -1;
     std::vector<rockcat_macro> macros; // parked until the next write
+
+    int step() const { return std::min<int>(raw[offset_of(m, P_LIGHT) + L_BRIGHTNESS], BRIGHTNESS_STEPS); }
+    double dim() const { return m.light == LIGHT_RGB && fine >= 0 ? dimmed_by(fine, step()) : 1.0; }
+    // what the pc remembers only counts while the keyboard is still on the step that goes with it. somebody pressed the
+    // brightness key or another program wrote the profile: then its the step and nothing in between
+    void fine_from_config()
+    {
+        const std::string kept = config_get(desc->pid, static_cast<uint8_t>(index), "brightness");
+        char *end = nullptr;
+        const long asked = std::strtol(kept.c_str(), &end, 10);
+        const bool usable = !kept.empty() && end && *end == 0 && asked >= 0 && asked <= 255 && step_for(static_cast<int>(asked)) == step();
+        fine = usable ? static_cast<int>(asked) : step() * 255 / BRIGHTNESS_STEPS;
+    }
 
     ryos_profile(const device_desc *d, int i) : rockcat_profile(d, i), m(model_of(d->pid)), raw(offset_of(m, m.count)) {}
 
@@ -404,10 +485,12 @@ struct ryos_profile final : rockcat_profile {
             return;
         }
         const uint8_t *l = at(P_LIGHT);
+        fine_from_config();
+        const double d = dim();
         if (l[L_MODE]) {
-            layer_decode(at(P_STORED) + 3, keys);
+            layer_decode(at(P_STORED) + 3, keys, d);
         } else {
-            lit_key one{hardware_to_colour(get16(l + L_RED)), hardware_to_colour(get16(l + L_RED + 2)), hardware_to_colour(get16(l + L_RED + 4)), true};
+            lit_key one{hardware_to_colour(get16(l + L_RED), d), hardware_to_colour(get16(l + L_RED + 2), d), hardware_to_colour(get16(l + L_RED + 4), d), true};
             std::fill(keys, keys + LEDS, one);
         }
         keys_changed = false;
@@ -440,12 +523,13 @@ struct ryos_profile final : rockcat_profile {
             plain = !has_key(k) || (keys[k].on && keys[0].on && keys[k].r == keys[0].r && keys[k].g == keys[0].g && keys[k].b == keys[0].b);
         uint8_t *l = at(P_LIGHT);
         l[L_MODE] = plain ? 0 : 1;
+        const double d = dim();
         if (plain) {
-            put16(l + L_RED, COLOUR_TO_HARDWARE[keys[0].r]);
-            put16(l + L_RED + 2, COLOUR_TO_HARDWARE[keys[0].g]);
-            put16(l + L_RED + 4, COLOUR_TO_HARDWARE[keys[0].b]);
+            put16(l + L_RED, colour_to_hardware(keys[0].r, d));
+            put16(l + L_RED + 2, colour_to_hardware(keys[0].g, d));
+            put16(l + L_RED + 4, colour_to_hardware(keys[0].b, d));
         }
-        layer_encode(keys, at(P_STORED) + 3);
+        layer_encode(keys, at(P_STORED) + 3, d);
         dirty[P_LIGHT] = dirty[P_STORED] = true;
         keys_changed = false;
     }
@@ -499,6 +583,12 @@ struct ryos_profile final : rockcat_profile {
             if (r != ROCKCAT_OK)
                 return r;
             dirty[p] = false;
+        }
+        // (asked on every write, so only touched when it says something new)
+        if (m.light == LIGHT_RGB && fine >= 0) {
+            const std::string asked = std::to_string(fine);
+            if (config_get(desc->pid, static_cast<uint8_t>(index), "brightness") != asked)
+                config_set(desc->pid, static_cast<uint8_t>(index), "brightness", asked);
         }
         return ROCKCAT_OK;
     }
@@ -577,7 +667,9 @@ struct ryos_profile final : rockcat_profile {
         }
         const uint8_t *l = at(P_LIGHT);
         switch (which) {
-        case ROCKCAT_SET_BRIGHTNESS:      *value = std::min<int>(l[L_BRIGHTNESS], BRIGHTNESS_STEPS) * 255 / BRIGHTNESS_STEPS; break;
+        case ROCKCAT_SET_BRIGHTNESS:
+            *value = m.light == LIGHT_RGB && fine >= 0 ? fine : std::min<int>(l[L_BRIGHTNESS], BRIGHTNESS_STEPS) * 255 / BRIGHTNESS_STEPS;
+            break;
         case ROCKCAT_SET_IDLE_BRIGHTNESS: *value = std::min<int>(l[L_IDLE_BRIGHTNESS], BRIGHTNESS_STEPS) * 255 / BRIGHTNESS_STEPS; break;
         case ROCKCAT_SET_IDLE_MINUTES:    *value = l[L_IDLE_MINUTES]; break;
         case ROCKCAT_SET_IDLE_STYLE:      *value = l[L_IDLE_STYLE]; break;
@@ -615,10 +707,19 @@ struct ryos_profile final : rockcat_profile {
             // the keyboard knows 6 steps, 0 to 5. whatever comes in goes to the nearest one
             if (value < 0 || value > 255)
                 return ROCKCAT_ERR_ARGUMENT;
+            if (which == ROCKCAT_SET_BRIGHTNESS && m.light == LIGHT_RGB) {
+                // the MK FX gets everything in between too: the step above and the colours dimmed down to it. the
+                // colours have to be worked out again for that
+                fine = value;
+                l[L_BRIGHTNESS] = static_cast<uint8_t>(step_for(value));
+                keys_changed = true;
+                break;
+            }
             l[which == ROCKCAT_SET_BRIGHTNESS ? L_BRIGHTNESS : L_IDLE_BRIGHTNESS] = static_cast<uint8_t>((value * BRIGHTNESS_STEPS + 127) / 255);
             break;
         case ROCKCAT_SET_IDLE_MINUTES:
-            if (value < 0 || value > 255)
+            // 0 should be "never" and leaves a real MK FX in a bad way, so it is not let through
+            if (value < 1 || value > 255)
                 return ROCKCAT_ERR_ARGUMENT;
             l[L_IDLE_MINUTES] = static_cast<uint8_t>(value);
             break;
@@ -912,9 +1013,25 @@ int light_control(rockcat_device *dev, bool host, bool wait)
     return set_raw(dev, rep, sizeof rep, wait);
 }
 
+// frames from the pc go through the same leds as stored colours, so the brightness step of the active profile dims them
+// too (the firmware only sets the current of the driver chips, 7f8c, whoever owns the leds). the engine used to dim them
+// once more by the same setting. now the keyboard does its step and a frame only gets what is left between the steps,
+// looked up here whenever the leds are taken (a profile write gives them back, so a new brightness comes by here)
 int direct_begin(rockcat_device *dev)
 {
-    return light_control(dev, true, true);
+    int r = light_control(dev, true, true);
+    dev->frame_dim = 1.0;
+    if (r != ROCKCAT_OK || !dev->desc || model_of(dev->desc->pid).light != LIGHT_RGB)
+        return r;
+    uint8_t active = 0;
+    if (get_active(dev, &active, nullptr) == ROCKCAT_OK) {
+        ryos_profile p(dev->desc, active);
+        if (p.fetch(dev, P_LIGHT) == ROCKCAT_OK) {
+            p.fine_from_config();
+            dev->frame_dim = p.dim();
+        }
+    }
+    return ROCKCAT_OK;
 }
 
 int direct_end(rockcat_device *dev)
@@ -960,7 +1077,7 @@ int direct_frame(rockcat_device *dev, const rockcat_color *colors, int count)
         // save a palette entry, and a frame with most keys off made a real keyboard show garbage on all of them
     }
     uint8_t rep[2 + LAYER_SIZE + 2] = {REPORT_CUSTOM_LIGHTS, sizeof rep};
-    layer_encode(keys, rep + 2);
+    layer_encode(keys, rep + 2, dev->frame_dim);
     put_checksum(rep, sizeof rep);
     int r = set_raw(dev, rep, sizeof rep, false);
     if (r != ROCKCAT_OK)
@@ -1112,7 +1229,7 @@ constexpr uint32_t LAYER_EFFECTS = bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_E
 // the boards with per key leds also get what the engine draws, squashed into on and off. while it draws the keyboard has
 // "fully lit" stored (the carrier), so with the pc off it just shows the keys that are lit in the profile
 constexpr uint32_t ENGINE_EFFECTS = bit(ROCKCAT_EFFECT_WAVE) | bit(ROCKCAT_EFFECT_HEATMAP) | bit(ROCKCAT_EFFECT_EQUALIZER) |
-                                    bit(ROCKCAT_EFFECT_FIRE) | bit(ROCKCAT_EFFECT_DRIP);
+                                    bit(ROCKCAT_EFFECT_FIRE) | bit(ROCKCAT_EFFECT_DRIP) | KB_MORE_EFFECTS;
 #define RYOS_OLD_CAPS(tested, firmware, features, leds, effects, software)                                                   \
     {ROCKCAT_KIND_KEYBOARD, "ryos", tested, firmware, features, PROFILES, INPUTS, 3, leds, 0, 0, 0, 0, {0}, effects | software, \
      software, 0, 0, software ? ROCKCAT_EFFECT_FULLY_LIT : -1}

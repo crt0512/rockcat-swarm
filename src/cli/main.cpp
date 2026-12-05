@@ -41,6 +41,7 @@ void usage(FILE *f)
         "        polling=125|250|500|1000\n"
         "        angle-snapping=on|off  debounce=MS\n"
         "        color-flow=on|off  left-handed=on|off   (Kova)\n"
+        "        sensitivity=N | sensitivity=XxY   -5 to 5 on top of the dpi (Tyon)\n"
         "        effect=NAME|NUM        off, fully-lit, blinking, breathing, heartbeat, color-cycle,\n"
         "                               snake, breathing-2, heartbeat-2, aimo, colorwave\n"
         "        render=engine|mouse    who draws the effect; heartbeat, *-2 and aimo are always\n"
@@ -52,7 +53,8 @@ void usage(FILE *f)
         "        led-enable=all|none|MASK\n"
         "     keyboards:\n"
         "        effect=off|fully-lit|blinking|breathing|heartbeat|fade   speed=1-3   brightness=0-255\n"
-        "        effect=wave|ripple|heatmap|equalizer|fire|drip   drawn by the pc: needs the gui open or\n"
+        "        effect=wave|ripple|heatmap|equalizer|fire|drip|laser|ferrofluid|water|rain|crt|gif|lua|spotlight\n"
+        "                                     drawn by the pc (the effects engine): needs the gui open or\n"
         "                                     'rockcat-cli --device 2fda engine'. their settings are in the gui\n"
         "     Kova: effect=smooth-flow        the colours wander without steps, drawn by the pc the same way\n"
         "        led=all|KEY[,KEY..]:#RRGGBB   colour per key, e.g. led=w,a,s,d:#ff0000 led=esc:#000000\n"
@@ -76,7 +78,14 @@ void usage(FILE *f)
         "  shift-light [-p N] [on|off] [#RRGGBB[@ALPHA]] [solid|pulse]\n"
         "                               lighting while Easy-Shift[+] is held (needs the engine)\n"
         "  calibrate                    TDCU sensor calibration for your mousepad\n"
+        "  calibrate off                forget it, back to the factory tracking (Nyth, Tyon)\n"
         "  tdcu                         show the stored sensor calibration\n"
+        "  lift-off [off|extra-low|low|normal]\n"
+        "                               show or set how high the mouse can be lifted before it stops tracking (Nyth, Tyon)\n"
+        "  paddle                       calibrate the analog thumb paddle (Tyon)\n"
+        "  fx [-p N] EFFECT             list the settings of an effect the pc draws (EFFECT by number, see 'show')\n"
+        "  fx [-p N] EFFECT KEY VALUE   change one, it counts at once. a file (gif, lua) goes in as its path\n"
+        "  fx [-p N] EFFECT reset       all settings of that effect back to how they come\n"
         "  engine [--mode auto|aimo|heartbeat]\n"
         "                               run the lighting engine (AIMO, Heartbeat, Breathing/Heartbeat 2.0)\n"
         "                               in the foreground until Ctrl+C\n"
@@ -283,6 +292,14 @@ void print_profile(rockcat_device *dev, const rockcat_profile *p)
         std::printf("  Colour flow:     %s\n", v ? "on" : "off");
     if (rockcat_profile_get_int(p, ROCKCAT_SET_LEFT_HANDED, &v) == ROCKCAT_OK)
         std::printf("  Left handed:     %s\n", v ? "yes" : "no");
+    int sy = 0;
+    if (rockcat_profile_get_int(p, ROCKCAT_SET_SENSITIVITY_X, &v) == ROCKCAT_OK &&
+        rockcat_profile_get_int(p, ROCKCAT_SET_SENSITIVITY_Y, &sy) == ROCKCAT_OK) {
+        if (v == sy)
+            std::printf("  Sensitivity:     %+d\n", v);
+        else
+            std::printf("  Sensitivity:     x %+d, y %+d\n", v, sy);
+    }
     if (rockcat_profile_get_int(p, ROCKCAT_SET_COLOR_THEME, &v) == ROCKCAT_OK)
         std::printf("  AIMO theme:      %d\n", v + 1);
     if (rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT_SPEED, &v) == ROCKCAT_OK)
@@ -432,6 +449,13 @@ int own_type_from(const rockcat_caps *caps, const std::string &name)
     for (int t = 0; t < 256; ++t)
         if (name == rockcat_assignment_name(caps, static_cast<uint8_t>(t)) && name != "?")
             return t;
+    // a list that is mostly the shared one (the Tyon): the short names of the shared list work where the two agree
+    int t = rockcat_button_type_from_string(name.c_str());
+    if (t >= 0) {
+        const char *shared = rockcat_button_type_name(static_cast<uint8_t>(t));
+        if (shared && std::strcmp(shared, rockcat_assignment_name(caps, static_cast<uint8_t>(t))) == 0)
+            return t;
+    }
     return -1;
 }
 
@@ -903,6 +927,15 @@ void apply_setting(rockcat_device *dev, rockcat_profile *p, const std::string &k
         set_int(ROCKCAT_SET_COLOR_FLOW, parse_bool(val) ? 1 : 0);
     } else if (key == "left-handed") {
         set_int(ROCKCAT_SET_LEFT_HANDED, parse_bool(val) ? 1 : 0);
+    } else if (key == "sensitivity") {
+        // one number for both axes, or XxY
+        const size_t x = val.find('x');
+        long sx = parse_long(val.substr(0, x), key.c_str());
+        long sy = x == std::string::npos ? sx : parse_long(val.substr(x + 1), key.c_str());
+        if (sx < -5 || sx > 5 || sy < -5 || sy > 5)
+            fail("sensitivity must be -5 to 5");
+        set_int(ROCKCAT_SET_SENSITIVITY_X, sx);
+        set_int(ROCKCAT_SET_SENSITIVITY_Y, sy);
     } else if (key == "debounce") {
         long ms = parse_long(val, key.c_str());
         if (ms < 0 || ms > 255)
@@ -920,7 +953,9 @@ void apply_setting(rockcat_device *dev, rockcat_profile *p, const std::string &k
             {"equalizer", ROCKCAT_EFFECT_EQUALIZER}, {"ripple", ROCKCAT_EFFECT_RIPPLE}, {"wave", ROCKCAT_EFFECT_WAVE},
             {"heatmap", ROCKCAT_EFFECT_HEATMAP}, {"game-preset", ROCKCAT_EFFECT_GAME_PRESET},
             {"fire", ROCKCAT_EFFECT_FIRE}, {"drip", ROCKCAT_EFFECT_DRIP}, {"smooth-flow", ROCKCAT_EFFECT_COLOR_FLOW},
-            {"impulse", ROCKCAT_EFFECT_IMPULSE}};
+            {"impulse", ROCKCAT_EFFECT_IMPULSE}, {"laser", ROCKCAT_EFFECT_LASER}, {"ferrofluid", ROCKCAT_EFFECT_FERROFLUID},
+            {"water", ROCKCAT_EFFECT_WATER}, {"rain", ROCKCAT_EFFECT_RAIN}, {"crt", ROCKCAT_EFFECT_CRT},
+            {"gif", ROCKCAT_EFFECT_GIF}, {"lua", ROCKCAT_EFFECT_LUA}, {"spotlight", ROCKCAT_EFFECT_SPOTLIGHT}};
         bool found = false;
         for (const auto &n : names)
             if (val == n.n) {
@@ -1397,17 +1432,36 @@ int cmd_tdcu(const options &o)
     return 0;
 }
 
+// the Tyon measures the surface from pictures its sensor takes, it has to lie still for that. the others want to be moved
+bool calibrates_still(const rockcat_caps *caps)
+{
+    return caps && std::strcmp(caps->family, "tyon") == 0;
+}
+
 int cmd_calibrate(const options &o)
 {
     rockcat_device *dev = open_device(o);
-    std::printf("TDCU calibration\n"
-                "Put the mouse on the surface you use. After pressing Enter, keep moving\n"
-                "it in large circles and figure-eights until calibration completes.\n"
-                "Press Enter to start...");
+    if (!o.args.empty()) {
+        if (o.args[0] != "off")
+            fail("calibrate takes nothing or 'off'");
+        check(rockcat_calibration_off(dev), "calibration off");
+        std::printf("The sensor tracks the way it came from the factory again.\n");
+        rockcat_close(dev);
+        return 0;
+    }
+    const bool still = calibrates_still(rockcat_get_caps(dev));
+    std::printf(still ? "Sensor calibration\n"
+                        "Put the mouse on the surface you use and take your hand off it.\n"
+                        "Dont move it until calibration completes (a few seconds).\n"
+                        "Press Enter to start..."
+                      : "TDCU calibration\n"
+                        "Put the mouse on the surface you use. After pressing Enter, keep moving\n"
+                        "it in large circles and figure-eights until calibration completes.\n"
+                        "Press Enter to start...");
     std::fflush(stdout);
     std::getchar();
     check(rockcat_calibration_start(dev), "start calibration");
-    std::printf("Calibrating - keep moving the mouse");
+    std::printf(still ? "Calibrating - dont move the mouse" : "Calibrating - keep moving the mouse");
     std::fflush(stdout);
     int finished = 0;
     for (int i = 0; i < 600 && !finished; ++i) {
@@ -1427,7 +1481,11 @@ int cmd_calibrate(const options &o)
     }
     rockcat_tdcu t;
     check(rockcat_read_tdcu(dev, &t), "read TDCU");
-    std::printf("Calibration finished (value 0x%04x). Save it? [Y/n] ", t.value);
+    // (the Tyon only has its number once the calibration is kept)
+    if (still)
+        std::printf("Calibration finished, the mouse is trying it out: move it around. Save it? [Y/n] ");
+    else
+        std::printf("Calibration finished (value 0x%04x). Save it? [Y/n] ", t.value);
     std::fflush(stdout);
     int c = std::getchar();
     if (c == '\n')
@@ -1435,6 +1493,134 @@ int cmd_calibrate(const options &o)
     bool save = !(c == 'n' || c == 'N');
     check(rockcat_calibration_finish(dev, save ? 1 : 0), "finish calibration");
     std::printf(save ? "Saved.\n" : "Discarded.\n");
+    rockcat_close(dev);
+    return 0;
+}
+
+// the settings of an effect the pc draws: kept on the pc per device and profile, the engine picks a change up by itself
+int cmd_fx(const options &o)
+{
+    const bool reset = o.args.size() == 2 && o.args[1] == "reset";
+    if (o.args.empty() || (o.args.size() == 2 && !reset) || o.args.size() > 3)
+        fail("fx takes EFFECT, EFFECT reset, or EFFECT KEY VALUE");
+    rockcat_device *dev = open_device(o);
+    rockcat_device_info info;
+    rockcat_get_info(dev, &info);
+    uint8_t active = 0;
+    if (o.profile < 0)
+        check(rockcat_get_active_profile(dev, &active, nullptr), "active profile");
+    const uint8_t profile = o.profile >= 0 ? static_cast<uint8_t>(o.profile) : active;
+    const int effect = static_cast<int>(parse_long(o.args[0], "effect"));
+    const rockcat_effect_option *list = nullptr;
+    const int n = rockcat_effect_options(effect, &list);
+    if (n <= 0)
+        fail("effect %s has no settings", o.args[0].c_str());
+    if (reset)
+        check(rockcat_effect_options_reset(info.product_id, profile, effect), "reset");
+    if (o.args.size() == 3) {
+        const rockcat_effect_option *which = nullptr;
+        for (int i = 0; i < n; ++i)
+            if (o.args[1] == list[i].key)
+                which = &list[i];
+        if (!which)
+            fail("this effect has no setting '%s'", o.args[1].c_str());
+        if (which->kind == ROCKCAT_OPTION_FILE)
+            check(rockcat_effect_text_set(info.product_id, profile, effect, which->key, o.args[2].c_str()), "set");
+        else
+            check(rockcat_effect_option_set(info.product_id, profile, effect, which->key, static_cast<int>(parse_long(o.args[2], which->key))), "set");
+    }
+    const char *name = rockcat_effect_name(static_cast<uint8_t>(effect));
+    std::printf("%s, profile %d\n", name ? name : "Idle animation", profile + 1);
+    for (int i = 0; i < n; ++i) {
+        const rockcat_effect_option &opt = list[i];
+        char text[1024] = "";
+        if (opt.kind == ROCKCAT_OPTION_FILE) {
+            rockcat_effect_text_get(info.product_id, profile, effect, opt.key, text, sizeof text);
+            std::printf("  %-14s %-34s %s\n", opt.key, opt.label, text[0] ? text : "(none)");
+            continue;
+        }
+        const int v = rockcat_effect_option_get(info.product_id, profile, effect, opt.key);
+        if (opt.kind == ROCKCAT_OPTION_COLOR)
+            std::printf("  %-14s %-34s #%06x\n", opt.key, opt.label, v);
+        else if (opt.kind == ROCKCAT_OPTION_CHOICE)
+            std::printf("  %-14s %-34s %d  (%s)\n", opt.key, opt.label, v, opt.choices);
+        else if (opt.kind == ROCKCAT_OPTION_TOGGLE)
+            std::printf("  %-14s %-34s %s\n", opt.key, opt.label, v ? "on" : "off");
+        else
+            std::printf("  %-14s %-34s %d  (%d to %d)\n", opt.key, opt.label, v, opt.min, opt.max);
+    }
+    char why[512] = "";
+    if (rockcat_effect_text_get(info.product_id, profile, effect, "error", why, sizeof why) > 0)
+        std::printf("  the engine says: %s\n", why);
+    rockcat_close(dev);
+    return 0;
+}
+
+int cmd_lift_off(const options &o)
+{
+    static const char *const names[] = {"off", "extra-low", "low", "normal"};
+    rockcat_device *dev = open_device(o);
+    if (!o.args.empty()) {
+        int level = -1;
+        for (int i = 0; i < 4; ++i)
+            if (o.args[0] == names[i])
+                level = i;
+        if (level < 0)
+            fail("lift-off takes off, extra-low, low or normal");
+        check(rockcat_set_lift_off(dev, level), "set lift-off distance");
+    }
+    int level = 0;
+    check(rockcat_get_lift_off(dev, &level), "read lift-off distance");
+    std::printf("Lift-off distance: %s\n", level >= 0 && level < 4 ? names[level] : "?");
+    rockcat_close(dev);
+    return 0;
+}
+
+int cmd_paddle(const options &o)
+{
+    rockcat_device *dev = open_device(o);
+    std::printf("Paddle calibration\n"
+                "The paddle does nothing else until this is over.\n"
+                "Press Enter to start...");
+    std::fflush(stdout);
+    std::getchar();
+    check(rockcat_paddle_calibration_start(dev), "start paddle calibration");
+    static const char *const what[] = {"Take your thumb off the paddle", "Push the paddle all the way up and hold it",
+                                       "Push the paddle all the way down and hold it"};
+    rockcat_paddle pad{};
+    int shown = -1, heard = 0;
+    // a minute for all three steps
+    for (int i = 0; i < 600 && pad.phase != ROCKCAT_PADDLE_DONE; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        int r = rockcat_paddle_calibration_poll(dev, &pad);
+        if (r != ROCKCAT_OK) {
+            rockcat_paddle_calibration_finish(dev, 0);
+            check(r, "paddle calibration");
+        }
+        heard += pad.position >= 0;
+        if (i == 30 && !heard) {
+            rockcat_paddle_calibration_finish(dev, 0);
+            fail("the mouse sends no paddle positions");
+        }
+        if (pad.phase != shown && pad.phase != ROCKCAT_PADDLE_DONE) {
+            std::printf("%s%s...", shown >= 0 ? "\n" : "", what[pad.phase]);
+            shown = pad.phase;
+        }
+        if (i % 5 == 0)
+            std::printf(pad.progress ? "#" : ".");
+        std::fflush(stdout);
+    }
+    std::printf("\n");
+    if (pad.phase != ROCKCAT_PADDLE_DONE) {
+        rockcat_paddle_calibration_finish(dev, 0);
+        fail("paddle calibration did not finish within a minute, nothing changed");
+    }
+    std::printf("Rest %d, up %d, down %d. Save it? [Y/n] ", pad.rest, pad.up, pad.down);
+    std::fflush(stdout);
+    int c = std::getchar();
+    bool save = !(c == 'n' || c == 'N');
+    check(rockcat_paddle_calibration_finish(dev, save ? 1 : 0), "finish paddle calibration");
+    std::printf(save ? "Saved.\n" : "Nothing changed.\n");
     rockcat_close(dev);
     return 0;
 }
@@ -1587,6 +1773,9 @@ int main(int argc, char **argv)
     else if (cmd == "calibrate") rc = cmd_calibrate(o);
     else if (cmd == "tdcu") rc = cmd_tdcu(o);
     else if (cmd == "shift-light") rc = cmd_shift_light(o);
+    else if (cmd == "lift-off") rc = cmd_lift_off(o);
+    else if (cmd == "fx") rc = cmd_fx(o);
+    else if (cmd == "paddle") rc = cmd_paddle(o);
     else if (cmd == "engine") rc = cmd_engine(o);
     else if (cmd == "restore") rc = cmd_restore(o);
     else if (cmd == "raw") rc = cmd_raw(o);

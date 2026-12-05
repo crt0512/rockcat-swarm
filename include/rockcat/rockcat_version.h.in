@@ -1,0 +1,11 @@
+/* made by cmake from the version in CMakeLists.txt, which is the only place it is written down */
+#ifndef ROCKCAT_VERSION_H
+#define ROCKCAT_VERSION_H
+
+#define ROCKCAT_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
+#define ROCKCAT_VERSION_MINOR @PROJECT_VERSION_MINOR@
+#define ROCKCAT_VERSION_PATCH @PROJECT_VERSION_PATCH@
+/* what rockcat_version() says. a package built off a release tag has the commit glued on: "2.5.0+r12.gabc1234" */
+#define ROCKCAT_VERSION_STRING "@ROCKCAT_PACKAGE_VERSION@"
+
+#endif

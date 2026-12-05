@@ -31,9 +31,9 @@ extern "C" {
 #  define ROCKCAT_API
 #endif
 
-#define ROCKCAT_VERSION_MAJOR 2
-#define ROCKCAT_VERSION_MINOR 0
-#define ROCKCAT_VERSION_PATCH 0
+/* ROCKCAT_VERSION_MAJOR / _MINOR / _PATCH and ROCKCAT_VERSION_STRING. the file is made when rockcat gets built, from
+ * the version in CMakeLists.txt, and installed next to this one */
+#include "rockcat_version.h"
 
 #define ROCKCAT_VID                     0x1e7d
 #define ROCKCAT_PID_KONE_AIMO_REMASTERED 0x2e2c
@@ -150,13 +150,28 @@ typedef enum rockcat_effect {
     ROCKCAT_EFFECT_DRIP         = 18, /* every key press lets a drop fall, they collect at the bottom */
     ROCKCAT_EFFECT_COLOR_FLOW   = 19, /* the whole device wanders smoothly through the colours */
     /* more firmware ones of the older keyboards */
-    ROCKCAT_EFFECT_IMPULSE      = 20  /* firmware (Sova): the light flares up and dies down again, over and over */
+    ROCKCAT_EFFECT_IMPULSE      = 20, /* firmware (Sova): the light flares up and dies down again, over and over */
+    /* more that only the pc draws */
+    ROCKCAT_EFFECT_LASER        = 21, /* a key press shoots a beam along its row, both ways */
+    ROCKCAT_EFFECT_FERROFLUID   = 22, /* a heavy fluid that held keys pull at like magnets: it overshoots, wobbles, bristles */
+    ROCKCAT_EFFECT_WATER        = 23, /* the board half full of water and rocked from side to side, typing shakes it harder */
+    ROCKCAT_EFFECT_RAIN         = 24, /* rain or snow falls down the board */
+    ROCKCAT_EFFECT_CRT          = 25, /* a beam scans the board row by row, keys glow where it passed */
+    ROCKCAT_EFFECT_GIF          = 26, /* plays a gif file on the keys */
+    ROCKCAT_EFFECT_LUA          = 27, /* a lua script draws every frame, see docs/lua-effects.md */
+    ROCKCAT_EFFECT_SPOTLIGHT    = 28  /* spots of light that glide to the keys being held and split up between them */
 } rockcat_effect;
 
 /* Effects the pc draws have settings of their own (how fast, which colours, ...). They live on the pc, per device
  * and profile, next to the other host side settings, and take effect at once: no profile write needed.
  * A colour is 0xRRGGBB, a toggle 0 / 1, a choice the index into its list. */
-typedef enum rockcat_option_kind { ROCKCAT_OPTION_RANGE, ROCKCAT_OPTION_COLOR, ROCKCAT_OPTION_TOGGLE, ROCKCAT_OPTION_CHOICE } rockcat_option_kind;
+typedef enum rockcat_option_kind {
+    ROCKCAT_OPTION_RANGE,
+    ROCKCAT_OPTION_COLOR,
+    ROCKCAT_OPTION_TOGGLE,
+    ROCKCAT_OPTION_CHOICE,
+    ROCKCAT_OPTION_FILE /* a path, read and written with rockcat_effect_text_get / _set. choices = the pattern, "*.gif" */
+} rockcat_option_kind;
 
 typedef struct rockcat_effect_option {
     const char *key;     /* name in the config file and for get / set */
@@ -173,8 +188,32 @@ typedef struct rockcat_effect_option {
 
 /* points *out at the options of that effect and returns how many there are, 0 for an effect without any */
 ROCKCAT_API int rockcat_effect_options(int effect, const rockcat_effect_option **out);
+/* the same, fitted to a device: a mouse gets other settings for some effects (the equalizer shows how loud it is instead
+ * of bars). they are stored like the others, get and set work with either list */
+ROCKCAT_API int rockcat_effect_options_for(const struct rockcat_caps *caps, int effect, const rockcat_effect_option **out);
+/* 1 if that setting does anything with the other settings of the effect as they are stored now (the colour of "one
+ * colour" while key colours are picked does not), 0 if not. for showing only what counts */
+/* 1 if the index-th choice of a ROCKCAT_OPTION_CHOICE means something on that device (a rainbow does not on a board with
+ * one colour), 0 if not. the others are best left out of the list */
+ROCKCAT_API int rockcat_effect_choice_applies(const struct rockcat_caps *caps, int effect, const char *key, int index);
+ROCKCAT_API int rockcat_effect_option_applies(const struct rockcat_caps *caps, uint16_t pid, uint8_t profile, int effect, const char *key);
 ROCKCAT_API int rockcat_effect_option_get(uint16_t pid, uint8_t profile, int effect, const char *key);
 ROCKCAT_API int rockcat_effect_option_set(uint16_t pid, uint8_t profile, int effect, const char *key, int value);
+/* every option of that effect back to what it is until somebody sets it (files too: none picked).
+ * ROCKCAT_EFFECT_OPTIONS_ALL in place of an effect does it for all effects and the idle animation of that profile */
+#define ROCKCAT_EFFECT_OPTIONS_ALL (-2)
+ROCKCAT_API int rockcat_effect_options_reset(uint16_t pid, uint8_t profile, int effect);
+/* the same for an option that is text (ROCKCAT_OPTION_FILE). get returns how long the text is (it gets cut to fit buf)
+ * or a rockcat_error. "error" is a key every effect with a file has, read only: what went wrong with the file the
+ * last time the engine tried it, empty if nothing did */
+ROCKCAT_API int rockcat_effect_text_get(uint16_t pid, uint8_t profile, int effect, const char *key, char *buf, size_t len);
+ROCKCAT_API int rockcat_effect_text_set(uint16_t pid, uint8_t profile, int effect, const char *key, const char *value);
+
+/* Effects that follow what is playing (the equalizer, lua scripts that listen) hear it through one recording of the
+ * default output per program. Anything quieter than this (dBFS, -100 to -10, -60 out of the box) counts as silence, so
+ * the hiss of an idle sound card does not move anything. One setting for all devices, every engine picks it up */
+ROCKCAT_API int rockcat_audio_min_db(void);
+ROCKCAT_API int rockcat_audio_set_min_db(int db);
 
 /* lets a running engine play the idle animation once and wake up again, to see what it looks like */
 ROCKCAT_API int rockcat_effect_idle_preview(uint16_t pid, uint8_t profile);
@@ -372,6 +411,26 @@ typedef enum rockcat_lift_off {
 ROCKCAT_API int rockcat_get_lift_off(rockcat_device *dev, int *level);
 ROCKCAT_API int rockcat_set_lift_off(rockcat_device *dev, int level);
 
+/* The analog thumb paddle of the Tyon (X-Celerator, ROCKCAT_HAS_PADDLE): the mouse wants to be told where the paddle
+ * rests and how far it goes each way. start, then poll a few times a second and tell the user what the phase says,
+ * until it is ROCKCAT_PADDLE_DONE. finish(dev, 1) stores the three positions in the mouse, finish(dev, 0) leaves what
+ * it had. finish has to be called either way, the paddle does nothing else while the mouse is being calibrated */
+typedef enum rockcat_paddle_phase {
+    ROCKCAT_PADDLE_REST = 0, /* hands off the paddle */
+    ROCKCAT_PADDLE_UP   = 1, /* push it all the way up and hold it there */
+    ROCKCAT_PADDLE_DOWN = 2, /* push it all the way down and hold it there */
+    ROCKCAT_PADDLE_DONE = 3
+} rockcat_paddle_phase;
+typedef struct rockcat_paddle {
+    int phase;    /* rockcat_paddle_phase */
+    int position; /* where the paddle is right now, 0 to 255, -1 before the mouse said anything */
+    int progress; /* 0 to 100 within the phase, stays 0 until the paddle is where the phase wants it */
+    int rest, up, down; /* what came out so far, 0 to 255 each */
+} rockcat_paddle;
+ROCKCAT_API int rockcat_paddle_calibration_start(rockcat_device *dev);
+ROCKCAT_API int rockcat_paddle_calibration_poll(rockcat_device *dev, rockcat_paddle *out);
+ROCKCAT_API int rockcat_paddle_calibration_finish(rockcat_device *dev, int save);
+
 /* ------------------------------------------------------------------------ */
 /* Lighting engine: AIMO and other software effects                          */
 /* ------------------------------------------------------------------------ */
@@ -463,7 +522,9 @@ enum { /* rockcat_caps.features */
     ROCKCAT_HAS_DEBOUNCE       = 1 << 8,
     ROCKCAT_HAS_ANGLE_SNAP     = 1 << 9,
     ROCKCAT_HAS_LIFT_OFF       = 1 << 10, /* rockcat_get_lift_off / rockcat_set_lift_off */
-    ROCKCAT_HAS_CALIBRATION_OFF = 1 << 11 /* rockcat_calibration_off: back to the factory tracking */
+    ROCKCAT_HAS_CALIBRATION_OFF = 1 << 11, /* rockcat_calibration_off: back to the factory tracking */
+    ROCKCAT_HAS_SENSITIVITY    = 1 << 12, /* ROCKCAT_SET_SENSITIVITY_X / _Y */
+    ROCKCAT_HAS_PADDLE         = 1 << 13  /* an analog paddle that can be calibrated: rockcat_paddle_calibration_* */
 };
 
 typedef struct rockcat_caps {
@@ -485,6 +546,11 @@ typedef struct rockcat_caps {
     int carrier_effect;             /* what the device itself has stored while the pc draws an effect it has no number
                                      * for, -1 if there is no such thing. rockcat_profile_get_effect() hides this */
 } rockcat_caps;
+
+/* every effect the engine can draw on that device, one bit each: the ones only the pc draws (software_effects) and, where
+ * the device takes frames from the pc, most of its own too. those look like the device's own and get the engine's idle
+ * animation, which the device's own idle does not do while the pc draws */
+ROCKCAT_API uint32_t rockcat_engine_effects(const rockcat_caps *caps);
 
 /* NULL for a device that was opened raw and isnt in the table */
 ROCKCAT_API const rockcat_caps *rockcat_get_caps(rockcat_device *dev);
@@ -538,10 +604,14 @@ typedef enum rockcat_setting {
     ROCKCAT_SET_COLOR_FLOW,     /* 0 / 1, the lights wander through the colours by themselves */
     ROCKCAT_SET_LEFT_HANDED,    /* 0 / 1, swaps what the device thinks is the left side */
     /* keyboards: what the lights do when nobody has touched a key for a while */
-    ROCKCAT_SET_IDLE_MINUTES,   /* after how many minutes, 0 = never */
+    ROCKCAT_SET_IDLE_MINUTES,   /* after how many minutes, 1 to 255 (0 upsets a Ryos MK FX, so it is refused) */
     ROCKCAT_SET_IDLE_BRIGHTNESS, /* 0-255, how bright they stay */
     ROCKCAT_SET_IDLE_STYLE,     /* rockcat_idle_style */
-    ROCKCAT_SET_MACRO_FEEDBACK  /* 0 / 1, the lights show a macro running */
+    ROCKCAT_SET_MACRO_FEEDBACK, /* 0 / 1, the lights show a macro running */
+    /* how far the pointer goes for the same hand movement, on top of the dpi: -5 (slow) to 5 (fast), 0 = as the sensor
+     * says. the two can differ, the mouse then counts each axis its own way (ROCKCAT_HAS_SENSITIVITY) */
+    ROCKCAT_SET_SENSITIVITY_X,
+    ROCKCAT_SET_SENSITIVITY_Y
 } rockcat_setting;
 
 typedef enum rockcat_idle_style {
@@ -630,6 +700,22 @@ ROCKCAT_API int rockcat_profile_set_macro(rockcat_profile *p, int layer, int inp
  * as AIMO on the device and remembered on the pc (the engine draws them). by_engine says who renders it. */
 ROCKCAT_API int rockcat_profile_get_effect(const rockcat_profile *p, int *effect, int *by_engine);
 ROCKCAT_API int rockcat_profile_select_effect(rockcat_profile *p, int effect, int by_engine);
+
+/* The same thing as two choices, for devices whose effects the pc draws go through rockcats effects engine (every
+ * device with caps->software_effects but the Kone AIMO family, which has its own switch: ROCKCAT_ERR_UNSUPPORTED there
+ * and on devices without such effects).
+ *   the hardware effect: one the device does by itself. It is what shows when the engine is off or not running.
+ *   the engine: on or off, and which of the effects the pc draws it shows while it is on.
+ * Whether the engine is on and with what is kept on the pc. On a device that takes frames whatever it has stored (Ryos
+ * MK FX) the hardware effect stays in the device while the engine draws, so it really is what you get without the pc.
+ * Elsewhere the device keeps what it always kept for an effect the pc draws (its number or "fully lit") and the hardware
+ * effect goes into it when the engine gets switched off.
+ * effect < 0 in set_engine leaves the engine effect what it was. Like every profile change the device part needs a
+ * rockcat_profile_write(), the engine part counts at once. */
+ROCKCAT_API int rockcat_profile_get_engine(const rockcat_profile *p, int *enabled, int *effect);
+ROCKCAT_API int rockcat_profile_set_engine(rockcat_profile *p, int enabled, int effect);
+ROCKCAT_API int rockcat_profile_get_hardware_effect(const rockcat_profile *p, int *effect);
+ROCKCAT_API int rockcat_profile_set_hardware_effect(rockcat_profile *p, int effect);
 
 /* a profile as bytes, for backups. returns the size needed, writes only if len is big enough */
 ROCKCAT_API int rockcat_profile_export(const rockcat_profile *p, uint8_t *buf, size_t len);

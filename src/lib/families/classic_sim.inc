@@ -16,6 +16,13 @@ struct classic_sim final : transport {
     uint8_t dcu = 3, tcu = 0;
     bool calibrating = false, told = false; // told = the done report went out already
     std::chrono::steady_clock::time_point calib_since;
+    // the Tyon: the median it was calibrated with, a verdict on a try-out waiting to go out, the paddle in calibration
+    // (it then sends positions: at rest, then up, then down), what it was told the paddle does, and the last talk report
+    uint8_t median = 0;
+    bool verdict = false, paddle = false;
+    int paddle_sent = 0;
+    uint8_t paddle_data[3] = {0, 0, 0};
+    std::vector<uint8_t> talk;
 
     static void seal(std::vector<uint8_t> &b, int at)
     {
@@ -87,7 +94,7 @@ struct classic_sim final : transport {
         case REPORT_MACRO: {
             if (L.macros == MACRO_NONE)
                 return ROCKCAT_ERR_IO;
-            const bool halves = L.macros == MACRO_HALVES;
+            const bool halves = L.macros == MACRO_HALVES || L.macros == MACRO_TYON;
             const int profile = halves ? select_a & 0x0f : select_a;
             auto it = macros.find(profile * 256 + select_b);
             if (halves) {
@@ -112,9 +119,18 @@ struct classic_sim final : transport {
             out[2] = 0x6e; // 1.10
             break;
         case REPORT_CONTROL_UNIT:
-            if (&L != &NYTH)
+            if (&L != &NYTH && &L != &TYON)
                 return ROCKCAT_ERR_IO;
-            out = {REPORT_CONTROL_UNIT, 6, dcu, tcu, 0, 0};
+            out = {REPORT_CONTROL_UNIT, 6, dcu, tcu, median, 0};
+            break;
+        case REPORT_SENSOR:
+            if (&L != &TYON)
+                return ROCKCAT_ERR_IO;
+            // what the sensor sees: an even gray
+            out.assign(SENSOR_IMAGE_REPORT, 0);
+            out[0] = REPORT_SENSOR;
+            out[1] = SENSOR_CAPTURE;
+            std::fill(out.begin() + SENSOR_IMAGE_AT, out.begin() + SENSOR_IMAGE_AT + SENSOR_PIXELS, 0x21);
             break;
         default:
             if (L.extra.size && buf[0] == L.extra.id && selected(L.extra.request)) {
@@ -161,7 +177,7 @@ struct classic_sim final : transport {
                 return ROCKCAT_ERR_IO;
             return take(buttons, buf, len, L.buttons_size, L.buttons_sum_at);
         case REPORT_MACRO:
-            if (L.macros == MACRO_HALVES) {
+            if (L.macros == MACRO_HALVES || L.macros == MACRO_TYON) {
                 if (len != 0x402)
                     return ROCKCAT_ERR_IO;
                 if (buf[1] == 1)
@@ -176,7 +192,49 @@ struct classic_sim final : transport {
                 return ROCKCAT_OK;
             }
             return ROCKCAT_ERR_IO;
+        case REPORT_SENSOR:
+            if (&L != &TYON || len != 4 || buf[1] != SENSOR_CAPTURE)
+                return ROCKCAT_ERR_IO;
+            status_queue = {3};
+            return ROCKCAT_OK;
+        case REPORT_INFO:
+            if (&L != &TYON || len != 8 || buf[1] != 8)
+                return ROCKCAT_ERR_IO;
+            if (buf[2] == INFO_PADDLE_START) {
+                paddle = true;
+                paddle_sent = 0;
+            } else if (buf[2] == INFO_PADDLE_END) {
+                paddle = false;
+            } else if (buf[2] == INFO_PADDLE_DATA && paddle) {
+                std::memcpy(paddle_data, buf + 3, 3);
+            } else {
+                return ROCKCAT_ERR_IO; // 01 would be "reset everything", nothing here may send that
+            }
+            status_queue = {3};
+            return ROCKCAT_OK;
+        case REPORT_TALK:
+            if ((&L != &TYON && &L != &NYTH && &L != &KOVA_AIMO) || len != 16 || buf[1] != 16)
+                return ROCKCAT_ERR_IO;
+            talk.assign(buf, buf + len);
+            return ROCKCAT_OK;
         case REPORT_CONTROL_UNIT:
+            if (&L == &TYON) {
+                if (len != 6)
+                    return ROCKCAT_ERR_IO;
+                if (buf[2] != 0xff)
+                    dcu = buf[2] <= 3 ? buf[2] : dcu;
+                if (buf[3] == 1 && buf[5] == TYON_CU_TEST) {
+                    verdict = true;
+                } else if (buf[3] == 1 && buf[5] == TYON_CU_ACCEPT) {
+                    tcu = 1;
+                    median = buf[4];
+                } else if (buf[3] == 0) {
+                    tcu = 0;
+                    median = 0;
+                }
+                status_queue = {3};
+                return ROCKCAT_OK;
+            }
             if (&L != &NYTH || len != 6)
                 return ROCKCAT_ERR_IO;
             if (buf[2] != 0xff)
@@ -211,6 +269,23 @@ struct classic_sim final : transport {
             told = true;
             return 5;
         }
+        if (verdict && len >= 5) {
+            const uint8_t fine[5] = {SPECIAL_REPORT, 0, SPECIAL_TCU, 1, 0};
+            std::memcpy(buf, fine, sizeof fine);
+            verdict = false;
+            return 5;
+        }
+        // 400 positions at rest, 500 up, then down for as long as anybody listens. a few at a time, like a real one
+        // that sends 90 a second
+        if (paddle && len >= 5 && paddle_sent % 16 != 15) {
+            const uint8_t where = paddle_sent < 400 ? 123 : paddle_sent < 900 ? 31 : 222;
+            const uint8_t at[5] = {SPECIAL_REPORT, 0, SPECIAL_PADDLE, 6, where};
+            std::memcpy(buf, at, sizeof at);
+            ++paddle_sent;
+            return 5;
+        }
+        if (paddle)
+            ++paddle_sent;
         std::this_thread::sleep_for(std::chrono::milliseconds(timeout_ms));
         return 0;
     }

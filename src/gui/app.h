@@ -96,7 +96,13 @@ struct app_state {
     GtkWidget *idle_minutes = nullptr, *idle_style = nullptr, *idle_brightness = nullptr, *macro_feedback = nullptr;
     GtkWidget *group_color = nullptr;
     GtkWidget *theme = nullptr;
-    GtkWidget *render_engine = nullptr;
+    // how many times auto apply wrote in a row without anybody touching the window in between. a page that changes
+    // by itself after being filled in would write for ever, a few of these in a row and auto apply stops instead
+    int auto_streak = 0;
+    // "Enable Effects Engine" and the effect it draws, on devices where thats a choice next to the effect of the device
+    GtkWidget *fx_on = nullptr, *fx_effect = nullptr, *fx_effect_row = nullptr;
+    // the same switch for the idle animation, the note under it and everything that only counts while it is on
+    GtkWidget *idle_fx_note = nullptr, *idle_hw_note = nullptr;
     GtkWidget *shift_enable = nullptr;
     GtkWidget *shift_color = nullptr;
     GtkWidget *shift_style = nullptr;
@@ -130,6 +136,7 @@ struct app_state {
     GtkWidget *calib_button = nullptr;
     GtkWidget *calib_off = nullptr;  // back to the factory tracking, only shown while calibrated (Nyth)
     GtkWidget *lift_off = nullptr;   // the lift-off distance chooser (Nyth)
+    GtkWidget *sens_x = nullptr, *sens_y = nullptr, *sens_split = nullptr; // sensitivity sliders and "y on its own" (Tyon)
 
     // application preferences (~/.config/rockcat/gui.ini)
     GtkWidget *pref_tray_icon = nullptr;
@@ -209,7 +216,16 @@ struct app_state {
 // how many buttons (or keys) there are per layer, and how many of everything else. 0 while nothing is connected
 inline int n_inputs(const app_state *s) { return s->caps ? s->caps->input_count : 0; }
 inline int n_layers(const app_state *s) { return s->caps ? s->caps->layer_count : 0; }
-inline bool is_kone(const app_state *s) { return s->caps && s->caps == kone_caps(); }
+// both Kone AIMOs: the mice with AIMO as the carrier, drawn by the window's own engine
+inline bool is_kone(const app_state *s)
+{
+    return s->caps && (s->caps == kone_caps() || (s->caps->kind == ROCKCAT_KIND_MOUSE && s->caps->carrier_effect == ROCKCAT_EFFECT_AIMO));
+}
+// the devices with a hardware effect and, next to it, the effects engine
+inline bool two_effect_choices(const app_state *s)
+{
+    return s->caps && s->caps->software_effects && (s->caps->effects & ~s->caps->software_effects);
+}
 inline bool is_keyboard(const app_state *s) { return s->caps && s->caps->kind == ROCKCAT_KIND_KEYBOARD; }
 // leds that are on or off and have the one colour they were born with (Ryos MK Pro, TKL Pro). no colour pickers for those
 inline bool one_colour(const app_state *s) { return s->caps && s->caps->led_count > 0 && !(s->caps->features & ROCKCAT_HAS_RGB); }
@@ -308,7 +324,6 @@ gboolean on_draw_swatch(GtkWidget *w, cairo_t *cr, gpointer data);
 void set_engine_label(app_state *s);
 void start_engine(app_state *s);
 gboolean engine_tick(gpointer data);
-void on_render_toggled(GtkToggleButton *, gpointer data);
 void on_shift_toggled(GObject *, GParamSpec *, gpointer data);
 GtkWidget *build_illumination_page(app_state *s);
 void update_tdcu_label(app_state *s);
@@ -327,6 +342,17 @@ void tray_sync(app_state *s);
 gboolean on_delete(GtkWidget *, GdkEvent *, gpointer data);
 void store_prefs(app_state *s);
 void on_app_settings(GtkButton *, gpointer data);
+
+// macros.cpp: the macro manager, a library of macros kept on the pc (~/.config/rockcat/macros.ini) that belongs to no
+// device. the window, picking one out of it for a key, and putting one into it
+void open_macro_manager(app_state *s);
+// nullptr while it is not open
+GtkWidget *macro_manager_window();
+bool macro_library_pick(app_state *s, rockcat_macro *out);
+void macro_library_add(const std::string &group, const rockcat_macro &m);
+// keys.cpp: the HID usage of a key press in a window, and what to call a key
+int key_usage_of_event(const GdkEventKey *e);
+std::string key_usage_text(int usage);
 void on_export_profile(GtkButton *, gpointer data);
 void on_import_profile(GtkButton *, gpointer data);
 void on_backup(GtkButton *, gpointer data);
@@ -400,6 +426,8 @@ void close_device(app_state *s);
 void on_device_tab(GtkToggleButton *tab, gpointer data);
 void redraw_light(app_state *s);
 bool pc_only(app_state *s, int effect);
+// the effect showing on the page is one the engine draws: picked under the Effects Engine, or one only the pc can draw
+bool engine_draws(app_state *s);
 void draw_view_lights(app_state *s, cairo_t *cr, bool animate);
 void refresh_device_list(app_state *s);
 void show_unsupported(app_state *s, const char *path);

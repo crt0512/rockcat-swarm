@@ -740,7 +740,7 @@ constexpr uint32_t bit(int n) { return 1u << n; }
 // the 100 / 120 AIMO take frames from the pc, so they get what the engine draws, with fully lit stored meanwhile. key presses
 // come in on 03 (decode_event), so ripple and heatmap work too
 constexpr uint32_t VULCAN_ENGINE_EFFECTS = bit(ROCKCAT_EFFECT_WAVE) | bit(ROCKCAT_EFFECT_RIPPLE) | bit(ROCKCAT_EFFECT_HEATMAP) |
-                                           bit(ROCKCAT_EFFECT_EQUALIZER) | bit(ROCKCAT_EFFECT_FIRE) | bit(ROCKCAT_EFFECT_DRIP);
+                                           bit(ROCKCAT_EFFECT_EQUALIZER) | bit(ROCKCAT_EFFECT_FIRE) | bit(ROCKCAT_EFFECT_DRIP) | KB_MORE_EFFECTS;
 #define VULCAN_CAPS(tested, firmware)                                                                                                \
     {ROCKCAT_KIND_KEYBOARD, "vulcan", tested, firmware, ROCKCAT_HAS_EASYSHIFT | ROCKCAT_HAS_RGB | ROCKCAT_HAS_DIRECT_LIGHT, 1, INPUTS, \
      3, LEDS, 0, 0, 0, 0, {0},                                                                                                       \

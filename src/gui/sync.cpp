@@ -38,8 +38,13 @@ void collect(app_state *s)
     if (s->effect) {
         int eff = combo_type(s->effect);
         // an effect the list doesnt offer (a keyboard profile set to one of the pc drawn ones) stays what it is
-        if (eff >= 0 && s->caps && ((s->caps->effects >> eff) & 1))
-            rockcat_profile_select_effect(p, eff, s->render_engine && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(s->render_engine)));
+        if (s->fx_on && s->fx_effect) {
+            // two choices: what the device does by itself, and whether the engine draws over it and what
+            if (eff >= 0)
+                rockcat_profile_set_hardware_effect(p, eff);
+            rockcat_profile_set_engine(p, gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(s->fx_on)), combo_type(s->fx_effect));
+        } else if (eff >= 0 && s->caps && ((s->caps->effects >> eff) & 1))
+            rockcat_profile_select_effect(p, eff, 0);
     }
     if (s->shift_enable) {
         rockcat_shift_lighting sl;
@@ -84,6 +89,12 @@ void collect(app_state *s)
         rockcat_profile_set_int(p, ROCKCAT_SET_DEBOUNCE_MS, gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(s->debounce)));
     if (s->left_handed)
         rockcat_profile_set_int(p, ROCKCAT_SET_LEFT_HANDED, gtk_switch_get_active(GTK_SWITCH(s->left_handed)) ? 1 : 0);
+    if (s->sens_x && s->sens_y && s->sens_split) {
+        const int x = static_cast<int>(gtk_range_get_value(GTK_RANGE(s->sens_x)));
+        const bool split = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(s->sens_split));
+        rockcat_profile_set_int(p, ROCKCAT_SET_SENSITIVITY_X, x);
+        rockcat_profile_set_int(p, ROCKCAT_SET_SENSITIVITY_Y, split ? static_cast<int>(gtk_range_get_value(GTK_RANGE(s->sens_y))) : x);
+    }
 
     const int inputs = n_inputs(s);
     for (int i = 0; i < static_cast<int>(s->buttons.size()); ++i) {
@@ -179,6 +190,18 @@ void fill(app_state *s)
     if (s->effect) {
         int eff = 0, by_engine = 0;
         rockcat_profile_get_effect(p, &eff, &by_engine);
+        if (s->fx_on && s->fx_effect) {
+            int on = 0, drawn = -1;
+            rockcat_profile_get_hardware_effect(p, &eff);
+            rockcat_profile_get_engine(p, &on, &drawn);
+            char which[8];
+            std::snprintf(which, sizeof which, "%d", drawn);
+            if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->fx_effect), which))
+                gtk_combo_box_set_active(GTK_COMBO_BOX(s->fx_effect), 0);
+            gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(s->fx_on), on != 0);
+            if (s->fx_effect_row)
+                gtk_widget_set_visible(s->fx_effect_row, on != 0);
+        }
         char id[8];
         std::snprintf(id, sizeof id, "%d", eff);
         if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->effect), id)) {
@@ -192,8 +215,6 @@ void fill(app_state *s)
             gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->effect), id, text);
             gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->effect), id);
         }
-        if (s->render_engine)
-            gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(s->render_engine), by_engine);
     }
     if (s->shift_enable) {
         rockcat_shift_lighting sl;
@@ -245,6 +266,13 @@ void fill(app_state *s)
         gtk_spin_button_set_value(GTK_SPIN_BUTTON(s->debounce), get(ROCKCAT_SET_DEBOUNCE_MS));
     if (s->left_handed)
         gtk_switch_set_active(GTK_SWITCH(s->left_handed), get(ROCKCAT_SET_LEFT_HANDED) != 0);
+    if (s->sens_x && s->sens_y && s->sens_split) {
+        const int x = get(ROCKCAT_SET_SENSITIVITY_X), y = get(ROCKCAT_SET_SENSITIVITY_Y);
+        gtk_range_set_value(GTK_RANGE(s->sens_x), x);
+        gtk_range_set_value(GTK_RANGE(s->sens_y), y);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(s->sens_split), x != y);
+        gtk_widget_set_sensitive(s->sens_y, x != y);
+    }
 
     const int inputs = n_inputs(s);
     for (int i = 0; i < static_cast<int>(s->buttons.size()); ++i) {

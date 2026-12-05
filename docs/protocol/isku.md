@@ -37,4 +37,6 @@ The light on the Isku came as `[10 0a profile 03 00 brightness dim 0f sum]`.
 
 Light, Isku: `[10 0a profile ? ? brightness dim minutes sum]`, brightness and dim 0 to 5. Isku FX: `[10 10 profile on breathing colourtype index r g b brightness dim minutes talkfx sum]`, colour type 0 palette, 1 own colour, 3 colour flow.
 
+Timing, measured on the real Isku (firmware 1.25): writing the light report back unchanged takes 93 ms until `04` says ready, every time, the length of a flash erase and write. A profile switch (`[05 03 profile]`) takes 5 ms. There is no report that sets the light without keeping it (roccat-tools has a talk report `16`, it only knows Easy-Shift), so anything that follows music would be 10 flash writes a second and is not done.
+
 Not done: events on `03`, talk fx (`17` on the FX), the light from the pc.

@@ -24,3 +24,11 @@ Button types: `01` click, `02` menu, `04` universal scroll, `08` forward, `10` b
 The dpi steps are fixed, a step can only be switched on or off (at least one stays on).
 
 On the real one: all eight commands went through (factory settings, 2026-11-23). Whether the mouse did what it was told needs somebody holding it: switch the light to breathing, take a dpi step out, swap the hands.
+
+## Light from the pc
+
+`d0` works on its own, without the rest and without the closing `ee`: the light switches at once, each command took 2 ms on the real one, nothing came back refused. ROCCATs own driver (Lua driver 1.14, `lua_config.exe`) offers the same three settings as roccat-tools (always on, breathing, off). Light bytes `12` to `1f` were tried on the real one and all look like `11`, so the light has no levels of its own.
+
+The levels come from switching: rockcat puts the light on and off 100 times a second, on for the share of the level (a thread next to the open device, `dimmer` in `lua.cpp`). On the real one that dims up and down, in visible steps and a bit rough, but it dims. Switching it about 200 times a second like that went through without a single refused command. Whether `d0` on its own ends up in the mouse's memory is not known (the switching never sends `ee`, and 2 ms per command does not look like a flash write).
+
+So the effects engine can draw on it: the equalizer (the light pulsing with the music) and scripts. Meanwhile the settings say "on" (fully lit, the carrier), and when the engine stops the light goes back to what the settings say.

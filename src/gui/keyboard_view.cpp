@@ -337,7 +337,7 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
     }
     // an effect the engine draws: when the profile showing is the one thats active, the picture simply shows what the
     // engine is sending to the keyboard right now. for another profile (or before APPLY) it stays the plain colours
-    if (!whole && pc_only(s, effect)) {
+    if (!whole && engine_draws(s)) {
         rockcat_engine_status st{};
         rockcat_engine *engine = keyboard_engine(s);
         if (engine)
@@ -533,7 +533,7 @@ void update_keyboard_preview(app_state *s)
     int effect = s->effect ? static_cast<int>(current_effect(s)) : static_cast<int>(ROCKCAT_EFFECT_FULLY_LIT);
     bool moving = effect == ROCKCAT_EFFECT_BLINKING || effect == ROCKCAT_EFFECT_BREATHING || effect == ROCKCAT_EFFECT_HEARTBEAT ||
                   effect == ROCKCAT_EFFECT_IMPULSE;
-    moving = moving || s->idle_preview_t0 >= 0 || pc_only(s, effect);
+    moving = moving || s->idle_preview_t0 >= 0 || engine_draws(s);
     if (moving && !s->preview_source)
         s->preview_source = g_timeout_add(40, preview_tick, s);
     else if (!moving && s->preview_source) {
@@ -680,10 +680,13 @@ void on_keyboard_colour(GtkColorButton *button, gpointer data)
     paint_picked(static_cast<app_state *>(data), c);
 }
 
-// the LIGHT ON button of a one colour board. its blue, the only thing it can do
-static void on_keyboard_light_on(GtkButton *, gpointer data)
+// the LIGHT ON button of a one colour board. its blue, the only thing it can do. a board that dims every key on its
+// own (Sova MK) takes how bright from the slider next to it: thats the alpha, the family makes its level of it
+static void on_keyboard_light_on(GtkButton *button, gpointer data)
 {
-    paint_picked(static_cast<app_state *>(data), rockcat_color{255, 0x20, 0x60, 0xff});
+    GtkWidget *level = button ? static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(button), "rc-level")) : nullptr;
+    const int a = level ? static_cast<int>(gtk_range_get_value(GTK_RANGE(level)) * 255 / 100 + 0.5) : 255;
+    paint_picked(static_cast<app_state *>(data), rockcat_color{static_cast<uint8_t>(std::max(1, a)), 0x20, 0x60, 0xff});
 }
 
 void on_keyboard_dark(GtkButton *, gpointer data)
@@ -888,6 +891,24 @@ GtkWidget *build_keyboard_view(app_state *s)
             gtk_widget_set_tooltip_text(on, "Switch the light of the picked keys on (all keys if none is picked). This board only does blue");
             g_signal_connect(on, "clicked", G_CALLBACK(on_keyboard_light_on), s);
             gtk_box_pack_start(GTK_BOX(paint), on, FALSE, FALSE, 0);
+            // every key its own brightness (Sova MK): how bright LIGHT ON makes them, moving it sets the picked keys
+            if (s->caps->features & ROCKCAT_HAS_LED_BRIGHTNESS) {
+                GtkWidget *level = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 1, 100, 1);
+                gtk_range_set_value(GTK_RANGE(level), 100);
+                gtk_scale_set_value_pos(GTK_SCALE(level), GTK_POS_RIGHT);
+                gtk_widget_set_size_request(level, 140, -1);
+                gtk_widget_set_tooltip_text(level, "How bright the picked keys are (all keys if none is picked). This board has no colours, "
+                                                   "only a brightness for every key");
+                g_object_set_data(G_OBJECT(on), "rc-level", level);
+                // (paint_picked asks for the write itself)
+                g_object_set_data(G_OBJECT(level), "rc-no-autoapply", GINT_TO_POINTER(1));
+                g_signal_connect(level, "value-changed", G_CALLBACK(+[](GtkRange *, gpointer b) {
+                                     on_keyboard_light_on(GTK_BUTTON(b), g_object_get_data(G_OBJECT(b), "rc-app"));
+                                 }), on);
+                g_object_set_data(G_OBJECT(on), "rc-app", s);
+                gtk_box_pack_start(GTK_BOX(paint), label("BRIGHTNESS"), FALSE, FALSE, 0);
+                gtk_box_pack_start(GTK_BOX(paint), level, FALSE, FALSE, 0);
+            }
         } else {
             s->all_color = gtk_color_button_new();
             add_class(s->all_color, "rc-swatch");
@@ -914,7 +935,8 @@ GtkWidget *build_keyboard_view(app_state *s)
     gtk_box_pack_end(GTK_BOX(bar), keyboard_region_box(s), FALSE, FALSE, 0);
     // which colours are being painted: the profile ones, or the ones that show while Easy-Shift is held
     GtkWidget *layers = nullptr;
-    if (s->caps->features & ROCKCAT_HAS_DIRECT_LIGHT) {
+    // (a board with one backlight, the Sova membrane, takes frames too but has no keys to paint for Easy-Shift)
+    if ((s->caps->features & ROCKCAT_HAS_DIRECT_LIGHT) && s->caps->led_count > 0) {
         layers = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
         add_class(layers, "linked");
         GtkWidget *a = gtk_toggle_button_new_with_label("NORMAL"), *b = gtk_toggle_button_new_with_label("WITH EASY-SHIFT HELD");

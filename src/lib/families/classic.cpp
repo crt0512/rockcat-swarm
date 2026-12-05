@@ -23,7 +23,16 @@ namespace {
 
 constexpr uint8_t REPORT_PROFILE = 0x05, REPORT_SETTINGS = 0x06, REPORT_BUTTONS = 0x07, REPORT_MACRO = 0x08, REPORT_INFO = 0x09;
 
-enum macro_kind : uint8_t { MACRO_NONE, MACRO_HALVES, MACRO_SINGLE };
+// MACRO_TYON: halves with the short names, pauses behind each half and no macros on the first two buttons
+enum macro_kind : uint8_t { MACRO_NONE, MACRO_HALVES, MACRO_SINGLE, MACRO_TYON };
+// firmware 1.33 (TyonMouse_Ver133.bin, the set report handler at 358a and the flash jobs at 8db2): a macro lives in
+// external flash at a000 + (profile * 30 + button - 2) * 800, button being its number in the button report (0 to 31).
+// two of them share a 4 KiB sector, so writing one reads its neighbour into ram, erases, writes and puts the neighbour
+// back. the status report says ready about 60 ms after a half while all that still runs for a few 100 ms more, and the
+// next report then lands in the buffer the mouse is flashing from: zeros or the wrong macro in the slot. on a real one
+// 300 ms after the first half and 2 s after the second always worked and no pause never did, 500 and 1000 it is
+constexpr macro_form TYON_MACRO = {true, 500, 1000};
+constexpr int TYON_FIRST_MACRO_BUTTON = 2;
 // how the active profile report looks: [05 03 index], [05 04 index count], or there is only the one profile
 enum profile_kind : uint8_t { PROFILE_3, PROFILE_4, PROFILE_ONE };
 // how the light gets told what it shows. EFFECT_BYTE: a byte with our own effect numbers (0 off, 1 fully lit, 2 blinking,
@@ -69,6 +78,8 @@ struct layout {
     // and the light index that means "take the rgb" (custom_index)
     int dpi_y_at = -1, dpi_offset = 0;
     uint8_t custom_value = 0x10;
+    // sensitivity: a switch "x and y differ" at sens_at, then x and y, 1 to 11 with 6 in the middle. -1 = nobody checked
+    int sens_at = -1;
 };
 
 constexpr int SAVU_DPI[4] = {400, 800, 1600, 4000};
@@ -110,14 +121,12 @@ const layout NYTH = {0x2e7c, "nyth", 0x80, 0x90, 33, 31, 2, 123, -1, 3, 20, 2, {
                      // leds, at, stride, on, custom bit, all, index, effects, effect, speed, flow, flow bit
                      2, 23, 4, 19, 4, -1, false, EFFECT_BYTE, 21, 22, 20, -1, FACTORY_NYTH_SETTINGS, FACTORY_NYTH_BUTTONS, nullptr,
                      NYTH_INPUTS, TWO_LIGHTS};
-// macros are off: a real one (black, firmware 1.33) takes report 08 as two halves of 1026 (not one 2002 byte report as
-// roccat-tools has it), wants the Kova layout plus a byte sum at 1997, and cant read one back. which button then plays
-// which stored macro made no sense yet, see docs/protocol/classic.md
-const layout TYON = {0x2e4a, "tyon", 0x80, 0x90, 30, 28, 2, 99, -1, 3, 16, 2, {0, 0, 0}, MACRO_NONE, PROFILE_3, 8,
+// macros: report 08 in two halves of 1026 like the Kova, the names shorter (roccat-tools tyon_macro.h), see TYON_MACRO
+const layout TYON = {0x2e4a, "tyon", 0x80, 0x90, 30, 28, 2, 99, -1, 3, 16, 2, {0, 0, 0}, MACRO_TYON, PROFILE_3, 8,
                      5, 7, 1, 50, 200, 8200, 200, 6, 12, nullptr,
                      13, 0x0f, -1, -1,
                      2, 18, 5, 14, -1, 4, false, EFFECT_BYTE, 16, 17, 15, -1, TYON_SETTINGS, nullptr, TYON_TYPES,
-                     TYON_INPUTS, TYON_LIGHTS};
+                     TYON_INPUTS, TYON_LIGHTS, -1, 0, 0x10, 3};
 // one report for everything, no select, no profile byte, the checksum after the buttons and 13 bytes of nothing after that
 const layout KIRO = {0x2c38, "kiro", 0, 0, 65, 50, -1, 0, -1, 20, 10, 1, {0, 0, 0}, MACRO_NONE, PROFILE_ONE, 7,
                      5, 4, 1, 50, 250, 4000, 50, 3, 9, nullptr,
@@ -296,8 +305,9 @@ struct classic_profile final : rockcat_profile {
             settings_dirty = false;
         }
         while (!macros.empty()) {
-            int r = L.macros == MACRO_HALVES ? macro_halves_write(dev, REPORT_MACRO, macros.front())
-                                              : macro_single_write(dev, REPORT_MACRO, macros.front());
+            int r = L.macros == MACRO_TYON     ? macro_halves_write(dev, REPORT_MACRO, macros.front(), &TYON_MACRO)
+                    : L.macros == MACRO_HALVES ? macro_halves_write(dev, REPORT_MACRO, macros.front())
+                                               : macro_single_write(dev, REPORT_MACRO, macros.front());
             if (r != ROCKCAT_OK)
                 return r;
             macros.erase(macros.begin());
@@ -437,6 +447,13 @@ struct classic_profile final : rockcat_profile {
                 return ROCKCAT_ERR_UNSUPPORTED;
             *value = (settings[L.handed_at] >> L.handed_bit) & 1;
             break;
+        case ROCKCAT_SET_SENSITIVITY_X:
+        case ROCKCAT_SET_SENSITIVITY_Y:
+            if (L.sens_at < 0)
+                return ROCKCAT_ERR_UNSUPPORTED;
+            // with the switch off the mouse goes by x for both
+            *value = std::clamp<int>(settings[L.sens_at + (which == ROCKCAT_SET_SENSITIVITY_Y && settings[L.sens_at] ? 2 : 1)], 1, 11) - 6;
+            break;
         default:
             return ROCKCAT_ERR_UNSUPPORTED;
         }
@@ -470,6 +487,9 @@ struct classic_profile final : rockcat_profile {
         case ROCKCAT_SET_EFFECT:
             if (value < 0 || value > 31 || !(desc->caps.effects & (1u << value)))
                 return ROCKCAT_ERR_ARGUMENT;
+            // one the pc draws: no number for it in the mouse, whoever asked stores the carrier instead (profile.cpp)
+            if (desc->caps.software_effects & (1u << value))
+                return ROCKCAT_ERR_UNSUPPORTED;
             if (L.effects == SAVU_MASK) {
                 set_bit(L.lights_on_at, 0, value != ROCKCAT_EFFECT_OFF);
                 set_bit(L.lights_on_at, 1, value == ROCKCAT_EFFECT_BREATHING);
@@ -495,6 +515,20 @@ struct classic_profile final : rockcat_profile {
                 return ROCKCAT_ERR_UNSUPPORTED;
             set_bit(L.handed_at, L.handed_bit, value != 0);
             break;
+        case ROCKCAT_SET_SENSITIVITY_X:
+        case ROCKCAT_SET_SENSITIVITY_Y: {
+            if (L.sens_at < 0)
+                return ROCKCAT_ERR_UNSUPPORTED;
+            if (value < -5 || value > 5)
+                return ROCKCAT_ERR_ARGUMENT;
+            // the mouse had one value in both while the switch was off, so the other axis keeps what it showed
+            uint8_t *sens = settings.data() + L.sens_at;
+            if (!sens[0])
+                sens[2] = sens[1];
+            sens[which == ROCKCAT_SET_SENSITIVITY_X ? 1 : 2] = static_cast<uint8_t>(value + 6);
+            sens[0] = sens[1] != sens[2];
+            break;
+        }
         default:
             return ROCKCAT_ERR_UNSUPPORTED;
         }
@@ -612,6 +646,12 @@ struct classic_profile final : rockcat_profile {
             return ROCKCAT_ERR_ARGUMENT;
         if (L.macros == MACRO_NONE)
             return ROCKCAT_ERR_UNSUPPORTED;
+        if (L.macros == MACRO_TYON) {
+            // the firmware has no slot for the first two buttons and takes no select for them
+            if (i < TYON_FIRST_MACRO_BUTTON)
+                return ROCKCAT_ERR_UNSUPPORTED;
+            return macro_halves_read(dev, REPORT_MACRO, index, i, m, &TYON_MACRO);
+        }
         return L.macros == MACRO_HALVES ? macro_halves_read(dev, REPORT_MACRO, index, i, m) : macro_single_read(dev, REPORT_MACRO, index, i, m);
     }
 
@@ -620,7 +660,7 @@ struct classic_profile final : rockcat_profile {
         int i = slot(layer, input);
         if (i < 0 || !m || m->count > ROCKCAT_MACRO_KEYSTROKES)
             return ROCKCAT_ERR_ARGUMENT;
-        if (L.macros == MACRO_NONE)
+        if (L.macros == MACRO_NONE || (L.macros == MACRO_TYON && i < TYON_FIRST_MACRO_BUTTON))
             return ROCKCAT_ERR_UNSUPPORTED;
         rockcat_macro copy = *m;
         copy.profile = static_cast<uint8_t>(index);
@@ -738,9 +778,88 @@ const char *layer_label(int layer)
     return layer == 0 ? "Normal" : layer == 1 ? "Easy-Shift[+]" : "?";
 }
 
+// the Tyon counts its button functions its own way from 60 on (roccat-tools tyon_profile_buttons.h): gamepad buttons and
+// axes for the paddle, then home / end / page up / page down / ctrl / alt at 86 to 8b, where the Kova has them at 62 to 68.
+// below 60 its the shared list plus the sensitivity ones. a real one (black, firmware 1.33) has 82 83 on the paddle,
+// 8a 8b right of the right button and 80 81 86 87 88 89 on the Easy-Shift layer from the factory
+const char *tyon_type_label(uint8_t t)
+{
+    static const char *const HIGH[0x8c - 0x60] = {
+        "XInput button 1", "XInput button 2", "XInput button 3", "XInput button 4",  "XInput button 5",  "XInput button 6",
+        "XInput button 7", "XInput button 8", "XInput button 9", "XInput button 10", "XInput Rx up",     "XInput Rx down",
+        "XInput Ry up",    "XInput Ry down",  "XInput X up",     "XInput X down",    "XInput Y up",      "XInput Y down",
+        "XInput Z up",     "XInput Z down",   "DInput button 1", "DInput button 2",  "DInput button 3",  "DInput button 4",
+        "DInput button 5", "DInput button 6", "DInput button 7", "DInput button 8",  "DInput button 9",  "DInput button 10",
+        "DInput button 11", "DInput button 12", "DInput X up",   "DInput X down",    "DInput Y up",      "DInput Y down",
+        "DInput Z up",     "DInput Z down",   "Home",            "End",              "Page up",          "Page down",
+        "Left Ctrl",       "Left Alt"};
+    if (t >= 0x60)
+        return t < 0x8c ? HIGH[t - 0x60] : "?";
+    switch (t) {
+    case 0x17: return "Sensitivity cycle";
+    case 0x18: return "Sensitivity up";
+    case 0x19: return "Sensitivity down";
+    case 0x42: return "EasyWheel: sensitivity";
+    case 0x47: return "EasyWheel: Aero Flip 3D";
+    case ROCKCAT_BT_EASYSHIFT_LOCK_ALL: return "?";
+    default: break;
+    }
+    const char *name = rockcat_button_type_name(t);
+    return name ? name : "?";
+}
+
+// lights from the pc are the talk fx report: [10 10 ff ff ff on zone 00 effect speed r g b r g b]. the three ff leave
+// Easy-Shift and Easy-Aim alone. zone 3 shows the second colour and zone 4 the first, on both lights at once, so both get
+// the same here. effect 1 is fully lit. on = 0 gives the lights back to the profile. roccat-tools has it for the Tyon and
+// the Nyth (nyth_talk.h, same 16 bytes), the Kova AIMO took it the same way on a real one
+constexpr uint8_t REPORT_TALK = 0x10;
+
+int talk_lights(rockcat_device *dev, bool on, rockcat_color c)
+{
+    const uint8_t rep[16] = {REPORT_TALK, 0x10, 0xff, 0xff, 0xff, static_cast<uint8_t>(on ? 1 : 0), static_cast<uint8_t>(on ? 3 : 0),
+                             0,           static_cast<uint8_t>(on ? 1 : 0), static_cast<uint8_t>(on ? 1 : 0),
+                             c.r,         c.g,  c.b,  c.r,  c.g,  c.b};
+    int r = set_raw(dev, rep, sizeof rep, false);
+    return r == ROCKCAT_OK ? wait_ready_after(dev, 0) : r;
+}
+
+int talk_begin(rockcat_device *)
+{
+    return ROCKCAT_OK;
+}
+
+// one colour for both lights is all this report can do, the first speaks for both. no brightness either, alpha goes in
+template <const layout &L> int talk_frame(rockcat_device *dev, const rockcat_color *colors, int count)
+{
+    if (!colors || count != L.leds)
+        return ROCKCAT_ERR_ARGUMENT;
+    const rockcat_color &c = colors[0];
+    return talk_lights(dev, true, rockcat_color{255, static_cast<uint8_t>((c.r * c.a + 127) / 255), static_cast<uint8_t>((c.g * c.a + 127) / 255),
+                                                static_cast<uint8_t>((c.b * c.a + 127) / 255)});
+}
+
+int talk_end(rockcat_device *dev)
+{
+    return talk_lights(dev, false, rockcat_color{0, 0, 0, 0});
+}
+
+int talk_switch(rockcat_device *dev, bool host)
+{
+    return host ? ROCKCAT_OK : talk_end(dev);
+}
+
+int talk_active(rockcat_device *)
+{
+    return 1;
+}
+
 template <const layout &L>
 constexpr family_ops ops = {firmware,  get_active,    set_active,   new_profile,     no_direct,      no_frame,  no_direct,
                             no_switch, direct_active, decode_event, input_label<L>, led_label<L>, layer_label};
+// the same with lights from the pc through the talk report
+template <const layout &L>
+constexpr family_ops talk_ops = {firmware,    get_active,  set_active,   new_profile,    talk_begin,     talk_frame<L>, talk_end,
+                                 talk_switch, talk_active, decode_event, input_label<L>, led_label<L>, layer_label};
 
 // the Nyth sensor: tracking control unit (TCU, calibrated to the surface or not) and distance control unit (DCU, the
 // lift-off distance) in one report, out of roccat-tools nyth_control_unit.c and nyth_tcu_calibration_assistant.c:
@@ -826,9 +945,274 @@ int nyth_set_lift_off(rockcat_device *dev, int level)
 
 constexpr calibration_ops NYTH_CALIBRATION = {nyth_tdcu_read, nyth_tdcu_start, nyth_tdcu_poll, nyth_tdcu_finish,
                                               nyth_tdcu_off,  nyth_get_lift_off, nyth_set_lift_off};
-constexpr family_ops nyth_ops = {firmware,  get_active,    set_active,   new_profile,         no_direct,          no_frame,
-                                 no_direct, no_switch,     direct_active, decode_event,       input_label<NYTH>, led_label<NYTH>,
-                                 layer_label, nullptr,     nullptr,      &NYTH_CALIBRATION};
+// ---- the Tyon: sensor, paddle and lights from the pc. out of roccat-tools (tyon_control_unit.c, tyon_sensor.c,
+// tyon_xcelerator.c, tyon_talk.c and the two assistants) and the firmware 1.33 (set report handler 358a, sensor state
+// machine 7e3c, control unit 7922, talk 9cd6), see docs/protocol/classic.md
+
+// the special report 03 of a Tyon comes out of interface 3, another hidraw node than the one that takes the feature
+// reports. a pretend one (no /dev path) has one door for everything
+constexpr int TYON_EVENT_INTERFACE = 3;
+transport *tyon_events(rockcat_device *dev)
+{
+    if (std::strncmp(dev->info.path, "/dev/", 5) != 0)
+        return dev->io.get();
+    if (!dev->side) {
+        const std::string path = hid_sibling(dev->info.path, TYON_EVENT_INTERFACE);
+        if (!path.empty())
+            dev->side = transport_open_hid(path);
+    }
+    return dev->side.get();
+}
+
+// what is waiting there is from before
+void tyon_drain(transport *ev)
+{
+    uint8_t junk[16];
+    for (int i = 0; ev && i < 512 && ev->read(junk, sizeof junk, 0) > 0; ++i) {
+    }
+}
+
+// the control unit: [0f 06 dcu tcu median action]. tcu 1 with a median (the average brightness of what the sensor
+// sees, 30 x 30 pixels) and action 0 tries it out, the mouse answers [03 xx 30 01] (fine) or [03 xx 30 ff] (no good).
+// action 1 keeps it. tcu 0 action 2 is back to the factory tracking. dcu and ff ff 01 sets the lift-off distance
+constexpr uint8_t TYON_CU_TEST = 0, TYON_CU_ACCEPT = 1, TYON_CU_OFF = 2;
+constexpr uint8_t REPORT_SENSOR = 0x0c, SENSOR_CAPTURE = 3;
+constexpr size_t SENSOR_IMAGE_REPORT = 1029, SENSOR_IMAGE_AT = 3, SENSOR_PIXELS = 30 * 30;
+constexpr int TYON_CAPTURES = 5, TYON_CAPTURE_TRIES = 15, TYON_VERDICT_POLLS = 30;
+// dev->cal while the sensor is calibrated: how many pictures are in, the last average, pictures that came back black,
+// polls since the try-out went to the mouse, and what the mouse had before (for "discard")
+enum { TC_STEP, TC_VALUE, TC_TRIES, TC_WAITED, TC_DCU, TC_WAS_ON, TC_WAS_VALUE };
+
+int tyon_cu_read(rockcat_device *dev, uint8_t out[6])
+{
+    std::memset(out, 0, 6);
+    out[0] = REPORT_CONTROL_UNIT;
+    return get_raw(dev, out, 6);
+}
+
+int tyon_cu_write(rockcat_device *dev, int dcu, int tcu, int median, int action)
+{
+    const uint8_t cu[6] = {REPORT_CONTROL_UNIT, 6, static_cast<uint8_t>(dcu), static_cast<uint8_t>(tcu), static_cast<uint8_t>(median),
+                           static_cast<uint8_t>(action)};
+    return set_raw(dev, cu, sizeof cu, true);
+}
+
+int tyon_tdcu_read(rockcat_device *dev, rockcat_tdcu *out)
+{
+    uint8_t cu[6];
+    int r = tyon_cu_read(dev, cu);
+    if (r != ROCKCAT_OK)
+        return r;
+    *out = rockcat_tdcu{static_cast<uint8_t>(cu[3] == 1 ? 2 : 0), 0, cu[4]};
+    return ROCKCAT_OK;
+}
+
+int tyon_tdcu_start(rockcat_device *dev)
+{
+    uint8_t cu[6];
+    int r = tyon_cu_read(dev, cu);
+    if (r != ROCKCAT_OK)
+        return r;
+    std::memset(dev->cal, 0, sizeof dev->cal);
+    dev->cal[TC_DCU] = cu[2];
+    dev->cal[TC_WAS_ON] = cu[3] == 1;
+    dev->cal[TC_WAS_VALUE] = cu[4];
+    return ROCKCAT_OK;
+}
+
+// (firmware 1.33 hands out no real pixels: 7d0e overwrites every one with a nibble of the sensor blob at a828, the average
+// is about 7 on any surface. the mouse judges the surface itself when the try-out goes in. the steps stay as roccat-tools
+// has them, an older firmware may well send the real thing)
+// one picture per call, the mouse has to lie still for them. the last of five counts (roccat-tools does it that way),
+// one that comes back all black was read too early and is taken again
+int tyon_tdcu_poll(rockcat_device *dev, int *finished)
+{
+    *finished = 0;
+    int *c = dev->cal;
+    if (c[TC_STEP] < TYON_CAPTURES) {
+        const uint8_t capture[4] = {REPORT_SENSOR, SENSOR_CAPTURE, 1, 0};
+        int r = set_raw(dev, capture, sizeof capture, true);
+        if (r != ROCKCAT_OK)
+            return r;
+        dev->io->sleep_ms(200);
+        std::vector<uint8_t> image(SENSOR_IMAGE_REPORT, 0);
+        image[0] = REPORT_SENSOR;
+        r = get_raw(dev, image.data(), image.size());
+        if (r != ROCKCAT_OK)
+            return r;
+        unsigned sum = 0;
+        for (size_t i = 0; i < SENSOR_PIXELS; ++i)
+            sum += image[SENSOR_IMAGE_AT + i];
+        if (sum == 0)
+            return ++c[TC_TRIES] > TYON_CAPTURE_TRIES ? ROCKCAT_ERR_REJECTED : ROCKCAT_OK;
+        c[TC_VALUE] = static_cast<int>(sum / SENSOR_PIXELS);
+        if (++c[TC_STEP] < TYON_CAPTURES)
+            return ROCKCAT_OK;
+        tyon_drain(tyon_events(dev));
+        return tyon_cu_write(dev, c[TC_DCU], 1, c[TC_VALUE], TYON_CU_TEST);
+    }
+    // the mouse says what it thinks of the surface. no word from it after a while is taken as a yes, roccat-tools
+    // never waits for it at all
+    uint8_t in[16];
+    transport *ev = tyon_events(dev);
+    for (int i = 0; ev && i < 256; ++i) {
+        int n = ev->read(in, sizeof in, 0);
+        if (n <= 0)
+            break;
+        if (n >= 4 && in[0] == SPECIAL_REPORT && in[2] == SPECIAL_TCU) {
+            if (in[3] == 0xff)
+                return ROCKCAT_ERR_REJECTED;
+            *finished = 1;
+        }
+    }
+    if (++c[TC_WAITED] > TYON_VERDICT_POLLS)
+        *finished = 1;
+    return ROCKCAT_OK;
+}
+
+// discard: what it had before goes back in. it was only being tried out, so thats the old median as a try-out again
+// (the stored one is still in the flash), or the factory tracking
+int tyon_tdcu_finish(rockcat_device *dev, int save)
+{
+    const int *c = dev->cal;
+    if (save)
+        return c[TC_STEP] < TYON_CAPTURES ? ROCKCAT_ERR_ARGUMENT : tyon_cu_write(dev, c[TC_DCU], 1, c[TC_VALUE], TYON_CU_ACCEPT);
+    if (c[TC_STEP] < TYON_CAPTURES)
+        return ROCKCAT_OK; // nothing went to the sensor yet
+    return c[TC_WAS_ON] ? tyon_cu_write(dev, c[TC_DCU], 1, c[TC_WAS_VALUE], TYON_CU_TEST) : tyon_cu_write(dev, c[TC_DCU], 0, 0, TYON_CU_OFF);
+}
+
+int tyon_tdcu_off(rockcat_device *dev)
+{
+    uint8_t cu[6];
+    int r = tyon_cu_read(dev, cu);
+    return r != ROCKCAT_OK ? r : tyon_cu_write(dev, cu[2], 0, 0, TYON_CU_OFF);
+}
+
+int tyon_get_lift_off(rockcat_device *dev, int *level)
+{
+    uint8_t cu[6];
+    int r = tyon_cu_read(dev, cu);
+    if (r == ROCKCAT_OK)
+        *level = cu[2];
+    return r;
+}
+
+int tyon_set_lift_off(rockcat_device *dev, int level)
+{
+    return tyon_cu_write(dev, level, 0xff, 0xff, TYON_CU_ACCEPT);
+}
+
+// the paddle (X-Celerator): [09 08 08 ..] puts the mouse into calibration, it then sends where the paddle is about 90
+// times a second as [03 00 e0 06 position] on the event interface (123 at rest on the one here). [09 08 0b min mid max]
+// stores three positions, [09 08 0a ..] ends it. function 01 of that report is "reset everything", never sent from here.
+// the steps are the ones of the roccat-tools assistant: 128 positions that agree within 10 are averaged for the rest
+// position, then the paddle has to move 20 away upwards (smaller numbers), a second to settle, 128 for that end, and
+// the same downwards. what roccat-tools calls max is the upper end, min the lower one
+constexpr uint8_t INFO_PADDLE_START = 0x08, INFO_PADDLE_END = 0x0a, INFO_PADDLE_DATA = 0x0b, SPECIAL_PADDLE = 0xe0;
+constexpr int PADDLE_SAMPLES = 128, PADDLE_STEADY = 10, PADDLE_MOVED = 20, PADDLE_SETTLE = 90;
+enum { PC_STEP, PC_COUNT, PC_SUM, PC_LAST, PC_REST, PC_UP, PC_DOWN, PC_POSITION };
+enum { PS_REST, PS_LEAVE_UP, PS_SETTLE_UP, PS_UP, PS_LEAVE_DOWN, PS_SETTLE_DOWN, PS_DOWN, PS_DONE };
+
+int tyon_info_write(rockcat_device *dev, uint8_t function, int a, int b, int c)
+{
+    const uint8_t info[8] = {REPORT_INFO, 8, function, static_cast<uint8_t>(a), static_cast<uint8_t>(b), static_cast<uint8_t>(c), 0, 0};
+    return set_raw(dev, info, sizeof info, true);
+}
+
+int tyon_paddle_start(rockcat_device *dev)
+{
+    std::memset(dev->cal, 0, sizeof dev->cal);
+    dev->cal[PC_POSITION] = dev->cal[PC_LAST] = -1;
+    tyon_drain(tyon_events(dev));
+    return tyon_info_write(dev, INFO_PADDLE_START, 0, 0, 0);
+}
+
+void tyon_paddle_feed(int *c, int value)
+{
+    c[PC_POSITION] = value;
+    auto collect = [&](int into) {
+        if (c[PC_LAST] >= 0 && std::abs(value - c[PC_LAST]) <= PADDLE_STEADY) {
+            c[PC_SUM] += value;
+            if (++c[PC_COUNT] == PADDLE_SAMPLES) {
+                c[into] = c[PC_SUM] / PADDLE_SAMPLES;
+                c[PC_SUM] = c[PC_COUNT] = 0;
+                ++c[PC_STEP];
+            }
+        } else {
+            c[PC_SUM] = c[PC_COUNT] = 0;
+        }
+    };
+    auto next_when = [&](bool there) {
+        if (there) {
+            c[PC_COUNT] = 0;
+            ++c[PC_STEP];
+        }
+    };
+    switch (c[PC_STEP]) {
+    case PS_REST:        collect(PC_REST); break;
+    case PS_LEAVE_UP:    next_when(value + PADDLE_MOVED < c[PC_REST]); break;
+    case PS_SETTLE_UP:
+    case PS_SETTLE_DOWN: next_when(++c[PC_COUNT] >= PADDLE_SETTLE); break;
+    case PS_UP:          collect(PC_UP); break;
+    case PS_LEAVE_DOWN:  next_when(value > c[PC_REST] + PADDLE_MOVED); break;
+    case PS_DOWN:        collect(PC_DOWN); break;
+    default: break;
+    }
+    c[PC_LAST] = value;
+}
+
+int tyon_paddle_poll(rockcat_device *dev, rockcat_paddle *out)
+{
+    int *c = dev->cal;
+    uint8_t in[16];
+    transport *ev = tyon_events(dev);
+    if (!ev)
+        return ROCKCAT_ERR_IO;
+    for (int i = 0; i < 512; ++i) {
+        int n = ev->read(in, sizeof in, 0);
+        if (n < 0)
+            return n;
+        if (n == 0)
+            break;
+        if (n >= 5 && in[0] == SPECIAL_REPORT && in[2] == SPECIAL_PADDLE)
+            tyon_paddle_feed(c, in[4]);
+    }
+    const int step = c[PC_STEP];
+    out->phase = step == PS_REST ? ROCKCAT_PADDLE_REST : step <= PS_UP ? ROCKCAT_PADDLE_UP : step <= PS_DOWN ? ROCKCAT_PADDLE_DOWN : ROCKCAT_PADDLE_DONE;
+    out->position = c[PC_POSITION];
+    const bool collecting = step == PS_REST || step == PS_UP || step == PS_DOWN;
+    out->progress = step == PS_DONE ? 100 : collecting ? c[PC_COUNT] * 100 / PADDLE_SAMPLES : 0;
+    out->rest = c[PC_REST];
+    out->up = c[PC_UP];
+    out->down = c[PC_DOWN];
+    return ROCKCAT_OK;
+}
+
+int tyon_paddle_finish(rockcat_device *dev, int save)
+{
+    const int *c = dev->cal;
+    int r = ROCKCAT_OK;
+    if (save) {
+        if (c[PC_STEP] != PS_DONE)
+            r = ROCKCAT_ERR_ARGUMENT;
+        else
+            r = tyon_info_write(dev, INFO_PADDLE_DATA, c[PC_DOWN], c[PC_REST], c[PC_UP]);
+    }
+    // out of calibration whatever happened, the paddle is dead until then
+    int end = tyon_info_write(dev, INFO_PADDLE_END, 0, 0, 0);
+    return r != ROCKCAT_OK ? r : end;
+}
+
+constexpr calibration_ops TYON_CALIBRATION = {tyon_tdcu_read,  tyon_tdcu_start,   tyon_tdcu_poll,    tyon_tdcu_finish,
+                                              tyon_tdcu_off,   tyon_get_lift_off, tyon_set_lift_off, tyon_paddle_start,
+                                              tyon_paddle_poll, tyon_paddle_finish};
+constexpr family_ops tyon_ops = {firmware,   get_active,  set_active,   new_profile,       talk_begin,       talk_frame<TYON>,
+                                 talk_end,   talk_switch, talk_active,  decode_event,      input_label<TYON>, led_label<TYON>,
+                                 layer_label, tyon_type_label, nullptr, &TYON_CALIBRATION};
+constexpr family_ops nyth_ops = {firmware,   get_active,  set_active,   new_profile,       talk_begin,       talk_frame<NYTH>,
+                                 talk_end,   talk_switch, talk_active,  decode_event,      input_label<NYTH>, led_label<NYTH>,
+                                 layer_label, nullptr,    nullptr,      &NYTH_CALIBRATION};
 
 constexpr uint32_t bit(int n)
 {
@@ -845,20 +1229,36 @@ constexpr uint32_t SAVU_FX = bit(ROCKCAT_EFFECT_OFF) | bit(ROCKCAT_EFFECT_FULLY_
     {ROCKCAT_KIND_MOUSE, L.family, tested, firmware, features, profiles, L.inputs, L.layers, L.leds, L.dpi_levels, L.dpi_min,       \
      L.dpi_max, L.dpi_step ? L.dpi_step : 1, {125, 250, 500, 1000, 0}, effects, 0, speed_max ? 1 : 0, speed_max, -1}
 #define CLASSIC_CAPS(L, features, profiles, effects, speed_max) CLASSIC_CAPS_TESTED(L, ROCKCAT_TESTED_NO, "", features, profiles, effects, speed_max)
+// a mouse whose lights the pc can set through the talk report (Nyth, Kova AIMO): what the engine draws on top of its own
+// effects, the smooth colour flow among them like on the Kova. the mouse has "fully lit" stored while the engine draws
+constexpr uint32_t TALK_FX = bit(ROCKCAT_EFFECT_COLOR_FLOW) | MOUSE_MORE_EFFECTS;
+#define TALK_CAPS(L, tested, firmware, features, profiles, effects, speed_max)                                                    \
+    {ROCKCAT_KIND_MOUSE, L.family, tested, firmware, (features) | ROCKCAT_HAS_DIRECT_LIGHT, profiles, L.inputs, L.layers, L.leds,  \
+     L.dpi_levels, L.dpi_min, L.dpi_max, L.dpi_step ? L.dpi_step : 1, {125, 250, 500, 1000, 0}, (effects) | TALK_FX, TALK_FX, 1,  \
+     speed_max, ROCKCAT_EFFECT_FULLY_LIT}
 
 constexpr uint32_t MOUSE = ROCKCAT_HAS_DPI | ROCKCAT_HAS_RGB;
 constexpr uint32_t NYTH_SENSOR = ROCKCAT_HAS_CALIBRATION | ROCKCAT_HAS_CALIBRATION_OFF | ROCKCAT_HAS_LIFT_OFF;
+// the Tyon: everything the Nyth sensor has, sensitivity, the paddle, and the pc can set its lights. the smooth colour flow
+// is drawn by the engine like on the Kova, the mouse has "fully lit" stored meanwhile
+constexpr uint32_t TYON_FEATURES = MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT | NYTH_SENSOR | ROCKCAT_HAS_SENSITIVITY |
+                                   ROCKCAT_HAS_PADDLE | ROCKCAT_HAS_DIRECT_LIGHT;
+#define TYON_CAPS(tested, firmware)                                                                                               \
+    {ROCKCAT_KIND_MOUSE, TYON.family, tested, firmware, TYON_FEATURES, 5, TYON.inputs, TYON.layers, TYON.leds, TYON.dpi_levels,     \
+     TYON.dpi_min, TYON.dpi_max, TYON.dpi_step, {125, 250, 500, 1000, 0},                                                \
+     FIVE | bit(ROCKCAT_EFFECT_COLOR_FLOW) | MOUSE_MORE_EFFECTS, bit(ROCKCAT_EFFECT_COLOR_FLOW) | MOUSE_MORE_EFFECTS, 1, 3,         \
+     ROCKCAT_EFFECT_FULLY_LIT}
 
 const device_desc DEVICES[] = {
     // the black one is on the desk here and does what it should. the white one is the same mouse in another shell
     {0x2e7c, "ROCCAT Nyth Black", &nyth_ops, nullptr, 0x06,
-     CLASSIC_CAPS_TESTED(NYTH, ROCKCAT_TESTED_HARDWARE, "1.38", MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT | NYTH_SENSOR, 5, FIVE, 3)},
-    {0x2e7d, "ROCCAT Nyth White", &nyth_ops, nullptr, 0x06, CLASSIC_CAPS(NYTH, MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT | NYTH_SENSOR, 5, FIVE, 3)},
+     TALK_CAPS(NYTH, ROCKCAT_TESTED_HARDWARE, "1.38", MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT | NYTH_SENSOR, 5, FIVE, 3)},
+    {0x2e7d, "ROCCAT Nyth White", &nyth_ops, nullptr, 0x06, TALK_CAPS(NYTH, ROCKCAT_TESTED_NO, "", MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT | NYTH_SENSOR, 5, FIVE, 3)},
     // a black one (firmware 1.33) was here: settings, both button layers, lights and profiles read back and seen on the mouse,
     // every button pressed. the white one is the same mouse in another shell
-    {0x2e4a, "ROCCAT Tyon Black", &ops<TYON>, nullptr, 0x06,
-     CLASSIC_CAPS_TESTED(TYON, ROCKCAT_TESTED_HARDWARE, "1.33", MOUSE | ROCKCAT_HAS_EASYSHIFT, 5, FIVE, 3)},
-    {0x2e4b, "ROCCAT Tyon White", &ops<TYON>, nullptr, 0x06, CLASSIC_CAPS(TYON, MOUSE | ROCKCAT_HAS_EASYSHIFT, 5, FIVE, 3)},
+    {0x2e4a, "ROCCAT Tyon Black", &tyon_ops, nullptr, 0x06,
+     TYON_CAPS(ROCKCAT_TESTED_HARDWARE, "1.33")},
+    {0x2e4b, "ROCCAT Tyon White", &tyon_ops, nullptr, 0x06, TYON_CAPS(ROCKCAT_TESTED_NO, "")},
     {0x2c38, "ROCCAT Kiro", &ops<KIRO>, nullptr, 0x06, CLASSIC_CAPS(KIRO, MOUSE, 1, THREE, 3)},
     {0x2e24, "ROCCAT Kone EMP", &ops<EMP>, nullptr, 0x06, CLASSIC_CAPS(EMP, MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, FIVE, 3)},
     {0x2dcd, "ROCCAT Kone Pure Owl-Eye", &ops<OWL>, nullptr, 0x06, CLASSIC_CAPS(OWL, MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, FIVE, 3)},
@@ -868,10 +1268,10 @@ const device_desc DEVICES[] = {
     // three colours in Swarms list (its module comes as KOVA_AIMO_BLACK and _WHITE, the monitor has a gray class too). the black
     // one (2cf1) was read here, firmware 1.03: AIMO (9) runs in the mouse itself, all five profiles had speed 6. speed 1 to 10 is
     // the slider Swarm shows for mice (utility.dll, the effect panel of CMouse_Effect_Setting, FUN_65e5dd20(.., 10, 1))
-    {0x2cf1, "ROCCAT Kova AIMO", &ops<KOVA_AIMO>, nullptr, 0x06,
-     CLASSIC_CAPS_TESTED(KOVA_AIMO, ROCKCAT_TESTED_HARDWARE, "1.03", MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, KOVA_AIMO_FX, 10)},
-    {0x2cf2, "ROCCAT Kova AIMO", &ops<KOVA_AIMO>, nullptr, 0x06, CLASSIC_CAPS(KOVA_AIMO, MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, KOVA_AIMO_FX, 10)},
-    {0x2cf3, "ROCCAT Kova AIMO", &ops<KOVA_AIMO>, nullptr, 0x06, CLASSIC_CAPS(KOVA_AIMO, MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, KOVA_AIMO_FX, 10)},
+    {0x2cf1, "ROCCAT Kova AIMO", &talk_ops<KOVA_AIMO>, nullptr, 0x06,
+     TALK_CAPS(KOVA_AIMO, ROCKCAT_TESTED_HARDWARE, "1.03", MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, KOVA_AIMO_FX, 10)},
+    {0x2cf2, "ROCCAT Kova AIMO", &talk_ops<KOVA_AIMO>, nullptr, 0x06, TALK_CAPS(KOVA_AIMO, ROCKCAT_TESTED_NO, "", MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, KOVA_AIMO_FX, 10)},
+    {0x2cf3, "ROCCAT Kova AIMO", &talk_ops<KOVA_AIMO>, nullptr, 0x06, TALK_CAPS(KOVA_AIMO, ROCKCAT_TESTED_NO, "", MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, KOVA_AIMO_FX, 10)},
     {0x2d5a, "ROCCAT Savu", &ops<SAVU>, nullptr, 0x06, CLASSIC_CAPS(SAVU, MOUSE | ROCKCAT_HAS_EASYSHIFT, 5, SAVU_FX, 0)},
 };
 const device_registration reg(DEVICES, static_cast<int>(sizeof DEVICES / sizeof DEVICES[0]));

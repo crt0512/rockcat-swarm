@@ -7,6 +7,7 @@
 //     then fetching the data report with GetFeature.
 
 #include "internal.h"
+#include "kb_effects.h"
 
 #include <dirent.h>
 #include <map>
@@ -236,9 +237,7 @@ extern "C" {
 
 const char *rockcat_version(void)
 {
-#define ROCKCAT_STR2(x) #x
-#define ROCKCAT_STR(x) ROCKCAT_STR2(x)
-    return ROCKCAT_STR(ROCKCAT_VERSION_MAJOR) "." ROCKCAT_STR(ROCKCAT_VERSION_MINOR) "." ROCKCAT_STR(ROCKCAT_VERSION_PATCH);
+    return ROCKCAT_VERSION_STRING;
 }
 
 const char *rockcat_strerror(int error)
@@ -440,6 +439,14 @@ const char *rockcat_effect_name(uint8_t effect)
     case ROCKCAT_EFFECT_DRIP:        return "Drip";
     case ROCKCAT_EFFECT_COLOR_FLOW:  return "Colour flow, smooth";
     case ROCKCAT_EFFECT_IMPULSE:     return "Impulse";
+    case ROCKCAT_EFFECT_LASER:       return "Laser";
+    case ROCKCAT_EFFECT_FERROFLUID:  return "Ferrofluid";
+    case ROCKCAT_EFFECT_WATER:       return "Water waves";
+    case ROCKCAT_EFFECT_RAIN:        return "Rain and snow";
+    case ROCKCAT_EFFECT_CRT:         return "CRT";
+    case ROCKCAT_EFFECT_GIF:         return "GIF";
+    case ROCKCAT_EFFECT_LUA:         return "Lua script";
+    case ROCKCAT_EFFECT_SPOTLIGHT:   return "Spotlight";
     default:                        return nullptr;
     }
 }
@@ -448,6 +455,19 @@ int rockcat_effect_is_software(uint8_t effect)
 {
     return effect == ROCKCAT_EFFECT_HEARTBEAT || effect == ROCKCAT_EFFECT_BREATHING_2 ||
            effect == ROCKCAT_EFFECT_HEARTBEAT_2 || effect == ROCKCAT_EFFECT_AIMO;
+}
+
+uint32_t rockcat_engine_effects(const rockcat_caps *caps)
+{
+    if (!caps)
+        return 0;
+    if (!caps->software_effects || !(caps->features & ROCKCAT_HAS_DIRECT_LIGHT))
+        return caps->software_effects;
+    // the Kone AIMO has a worker of its own that draws every effect the mouse has, AIMO stored meanwhile
+    // (the Vulcan TKL has AIMO as its carrier too, but it is a keyboard and drawn like the others)
+    if (caps->carrier_effect == ROCKCAT_EFFECT_AIMO && caps->kind == ROCKCAT_KIND_MOUSE)
+        return caps->effects & ~(1u << ROCKCAT_EFFECT_OFF);
+    return caps->software_effects | (caps->effects & KB_FX_LOOKALIKES);
 }
 
 } // extern "C"

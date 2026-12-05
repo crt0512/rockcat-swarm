@@ -237,9 +237,10 @@ void draw_view_lights(app_state *s, cairo_t *cr, bool animate)
         rockcat_profile_free(p);
     }
     // an effect the engine draws: when the profile showing is the active one, the picture shows what goes to the device
-    if (animate && pc_only(s, effect)) {
+    if (animate && engine_draws(s)) {
         rockcat_engine_status st{};
-        rockcat_engine *engine = keyboard_engine(s);
+        // (a Kone AIMO has the window's own engine, every other device one per device)
+        rockcat_engine *engine = is_kone(s) ? s->engine : keyboard_engine(s);
         if (engine)
             rockcat_engine_get_status(engine, &st);
         std::vector<rockcat_color> live(static_cast<size_t>(std::max(1, s->caps->led_count)));

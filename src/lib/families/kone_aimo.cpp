@@ -174,6 +174,9 @@ struct kone_profile final : rockcat_profile {
         case ROCKCAT_SET_EFFECT:
             if (value < 0 || value > 31 || !(c.effects & (1u << value)))
                 return ROCKCAT_ERR_ARGUMENT;
+            // the firmware numbers end with colour wave, the rest only the pc draws and goes in as AIMO (the carrier)
+            if (value > ROCKCAT_EFFECT_COLORWAVE)
+                return ROCKCAT_ERR_UNSUPPORTED;
             s.effect = static_cast<uint8_t>(value);
             break;
         case ROCKCAT_SET_COLOR_THEME:

@@ -18,8 +18,9 @@ constexpr uint32_t bit(int n) { return 1u << n; }
     {ROCKCAT_KIND_MOUSE, "kova", tested, firmware,                                                                    \
      ROCKCAT_HAS_DPI | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT | ROCKCAT_HAS_RGB | ROCKCAT_HAS_DIRECT_LIGHT,        \
      5, 12, 2, 2, 5, 250, 7000, 50, {125, 250, 500, 1000, 0},                                                          \
-     bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BLINKING) | bit(ROCKCAT_EFFECT_BREATHING) | bit(ROCKCAT_EFFECT_COLOR_FLOW), \
-     bit(ROCKCAT_EFFECT_COLOR_FLOW), 0, 3, ROCKCAT_EFFECT_FULLY_LIT}
+     bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BLINKING) | bit(ROCKCAT_EFFECT_BREATHING) | bit(ROCKCAT_EFFECT_COLOR_FLOW) | \
+         MOUSE_MORE_EFFECTS,                                                                                           \
+     bit(ROCKCAT_EFFECT_COLOR_FLOW) | MOUSE_MORE_EFFECTS, 0, 3, ROCKCAT_EFFECT_FULLY_LIT}
 
 const device_desc DEVICES[] = {
     {ROCKCAT_PID_KONE_AIMO_REMASTERED, "ROCCAT Kone AIMO Remastered", &KONE_AIMO_FAMILY, KONE_AIMO_LEDS, 0x06,
@@ -34,9 +35,10 @@ const device_desc DEVICES[] = {
       {125, 250, 500, 1000, 0},
       bit(ROCKCAT_EFFECT_OFF) | bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BLINKING) | bit(ROCKCAT_EFFECT_BREATHING) |
           bit(ROCKCAT_EFFECT_HEARTBEAT) | bit(ROCKCAT_EFFECT_COLOR_CYCLE) | bit(ROCKCAT_EFFECT_SNAKE) | bit(ROCKCAT_EFFECT_BREATHING_2) |
-          bit(ROCKCAT_EFFECT_HEARTBEAT_2) | bit(ROCKCAT_EFFECT_AIMO) | bit(ROCKCAT_EFFECT_COLORWAVE),
-      // these four the firmware cant draw (or draws wrong), the engine does them
-      bit(ROCKCAT_EFFECT_HEARTBEAT) | bit(ROCKCAT_EFFECT_BREATHING_2) | bit(ROCKCAT_EFFECT_HEARTBEAT_2) | bit(ROCKCAT_EFFECT_AIMO),
+          bit(ROCKCAT_EFFECT_HEARTBEAT_2) | bit(ROCKCAT_EFFECT_AIMO) | bit(ROCKCAT_EFFECT_COLORWAVE) | KONE_MORE_EFFECTS,
+      // these four the firmware cant draw (or draws wrong), the engine does them. and the ones of kb_effects.cpp on top
+      bit(ROCKCAT_EFFECT_HEARTBEAT) | bit(ROCKCAT_EFFECT_BREATHING_2) | bit(ROCKCAT_EFFECT_HEARTBEAT_2) | bit(ROCKCAT_EFFECT_AIMO) |
+          KONE_MORE_EFFECTS,
       1, 11, ROCKCAT_EFFECT_AIMO}},
     // tested = the gray one on the desk here. white and black are the same mouse in another shell as far as roccat-tools is concerned,
     // but nobody here has held one
@@ -54,16 +56,19 @@ const device_desc DEVICES[] = {
       {0},
       bit(ROCKCAT_EFFECT_OFF) | bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BLINKING) | bit(ROCKCAT_EFFECT_BREATHING) |
           bit(ROCKCAT_EFFECT_HEARTBEAT) | bit(ROCKCAT_EFFECT_FADE) | bit(ROCKCAT_EFFECT_WAVE) | bit(ROCKCAT_EFFECT_RIPPLE) |
-          bit(ROCKCAT_EFFECT_HEATMAP) | bit(ROCKCAT_EFFECT_EQUALIZER) | bit(ROCKCAT_EFFECT_FIRE) | bit(ROCKCAT_EFFECT_DRIP),
+          bit(ROCKCAT_EFFECT_HEATMAP) | bit(ROCKCAT_EFFECT_EQUALIZER) | bit(ROCKCAT_EFFECT_FIRE) | bit(ROCKCAT_EFFECT_DRIP) |
+          KB_MORE_EFFECTS,
       bit(ROCKCAT_EFFECT_WAVE) | bit(ROCKCAT_EFFECT_RIPPLE) | bit(ROCKCAT_EFFECT_HEATMAP) | bit(ROCKCAT_EFFECT_EQUALIZER) |
-          bit(ROCKCAT_EFFECT_FIRE) | bit(ROCKCAT_EFFECT_DRIP),
+          bit(ROCKCAT_EFFECT_FIRE) | bit(ROCKCAT_EFFECT_DRIP) | KB_MORE_EFFECTS,
       1, 3,
       // fire and drip are ours, the keyboard has no number for them. it gets told "game preset" (one of the five that
       // make it report key presses and show nothing itself) and which effect it really is stays on the pc
       ROCKCAT_EFFECT_GAME_PRESET},
      // measured on a real one: it answers a select right away, with the right data, on every profile. reading a profile takes
      // 0.2 s that way instead of 1.5
-     &RYOS_MK_FX_KEYBOARD, 2},
+     // (last: the keyboard dims frames from the pc by its brightness step, and the family does what falls between the
+     // steps, so the engine keeps its hands off the brightness)
+     &RYOS_MK_FX_KEYBOARD, 2, -1, true, true},
 };
 
 } // namespace

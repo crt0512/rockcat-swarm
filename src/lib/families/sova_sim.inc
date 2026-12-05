@@ -5,6 +5,8 @@
 struct sova_sim final : transport {
     uint8_t active = 0;
     uint8_t select_a = 0, select_b = 0;
+    uint8_t host = 0;              // 1 while the pc has the leds (13)
+    std::vector<uint8_t> frame;    // the last frame from the pc (18)
     std::vector<int> status_queue;
     std::vector<uint8_t> data[PROFILES][PARTS];
     std::map<int, std::vector<uint8_t>> macros; // profile * 256 + slot -> whole report
@@ -75,6 +77,9 @@ struct sova_sim final : transport {
             case 0x0f:
                 out = {0x0f, 0x08, 0x7f, 0x6b, 0x00, 0x01, 0x01, 0x00};
                 break;
+            case 0x13: // light control: who has the leds, byte 6 1 = the last frame was taken
+                out = {0x13, 0x08, host, 0, 0, 0, 1, 0};
+                break;
             default:
                 return ROCKCAT_ERR_IO;
             }
@@ -116,6 +121,18 @@ struct sova_sim final : transport {
             }
             macros[buf[3] * 256 + buf[4]].assign(buf, buf + len);
             status_queue = {3};
+            break;
+        }
+        case 0x13:
+            if (len != 8 || buf[1] != 0x08 || buf[2] > 1)
+                return ROCKCAT_ERR_IO;
+            host = buf[2];
+            break;
+        case 0x18: { // a frame, only while the pc has the leds
+            uint16_t stored = static_cast<uint16_t>(buf[len - 2] | (buf[len - 1] << 8));
+            if (len != 161 || buf[1] != 161 || !host || stored != rockcat_checksum(buf, len - 2))
+                return ROCKCAT_ERR_IO;
+            frame.assign(buf, buf + len);
             break;
         }
         default:

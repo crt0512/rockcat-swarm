@@ -5,6 +5,7 @@
 #include "../internal.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -191,6 +192,9 @@ struct lua_profile final : rockcat_profile {
             s[S_LEFT_HANDED] = value ? 1 : 0;
             return ROCKCAT_OK;
         case ROCKCAT_SET_EFFECT:
+            // one the pc draws: no number for it in the mouse, profile.cpp stores the carrier ("on") instead
+            if (value >= 0 && value < 32 && ((caps().software_effects >> value) & 1))
+                return ROCKCAT_ERR_UNSUPPORTED;
             if (value != ROCKCAT_EFFECT_OFF && value != ROCKCAT_EFFECT_FULLY_LIT && value != ROCKCAT_EFFECT_BREATHING)
                 return ROCKCAT_ERR_ARGUMENT;
             s[S_LIGHT] = value == ROCKCAT_EFFECT_OFF ? LIGHT_OFF : value == ROCKCAT_EFFECT_BREATHING ? LIGHT_BREATHING : LIGHT_ON;
@@ -300,22 +304,6 @@ int set_active(rockcat_device *, uint8_t profile)
     return profile == 0 ? ROCKCAT_OK : ROCKCAT_ERR_ARGUMENT;
 }
 
-int no_direct(rockcat_device *)
-{
-    return ROCKCAT_ERR_UNSUPPORTED;
-}
-int no_frame(rockcat_device *, const rockcat_color *, int)
-{
-    return ROCKCAT_ERR_UNSUPPORTED;
-}
-int no_switch(rockcat_device *, bool)
-{
-    return ROCKCAT_ERR_UNSUPPORTED;
-}
-int direct_active(rockcat_device *)
-{
-    return 0;
-}
 bool decode_event(const uint8_t *, int, rockcat_event *)
 {
     return false;
@@ -356,19 +344,127 @@ bool type_is_function(uint8_t)
     return true;
 }
 
-const family_ops LUA_FAMILY = {firmware,  get_active,    set_active,   new_profile, no_direct, no_frame,  no_direct,
-                               no_switch, direct_active, decode_event, input_label, led_label, layer_label, type_label,
-                               type_is_function};
+// light from the pc: just the light command on its own, on or off, without the rest of the settings and without the
+// closing ee. on the real one the logo went on and off 4 times a second like that, each command took 2 ms. the light
+// byte has no levels: 12 to 1f all look like 11 (on) on the real one. so the levels are made by switching: a thread
+// puts it on and off 100 times a second, on for the share the frame asks for. on the real one that dimmed, in visible
+// steps and a bit rough, but it dims
+int light_now(rockcat_device *dev, uint8_t value)
+{
+    uint8_t rep[8] = {REPORT_CONTROL, CMD_LIGHT, value};
+    for (int k = 1; k < 7; ++k)
+        rep[7] = static_cast<uint8_t>(rep[7] + rep[k]);
+    return set_raw(dev, rep, sizeof rep, false);
+}
+
+struct dimmer final : rockcat_device::family_extra {
+    rockcat_device *dev;
+    std::atomic<int> level{0};
+    std::atomic<bool> stop{false};
+    std::thread worker;
+
+    explicit dimmer(rockcat_device *d) : dev(d), worker([this] { run(); }) {}
+    ~dimmer() override
+    {
+        stop = true;
+        worker.join();
+    }
+
+    void run()
+    {
+        using clock = std::chrono::steady_clock;
+        constexpr auto PERIOD = std::chrono::milliseconds(10);
+        int lit = -1; // what the mouse shows, -1 = nobody knows
+        // only when nobody else is talking to the mouse: whoever is (the engine giving the light back, a profile
+        // write) may be waiting for this thread to end, so it never waits itself. a switch left out comes next round
+        auto put = [&](bool on) {
+            if (lit == (on ? 1 : 0))
+                return;
+            std::unique_lock<std::mutex> g(device_mutex(dev), std::try_to_lock);
+            if (g.owns_lock() && light_now(dev, on ? LIGHT_ON : LIGHT_OFF) == ROCKCAT_OK)
+                lit = on ? 1 : 0;
+        };
+        while (!stop) {
+            const auto start = clock::now();
+            const int l = level;
+            if (l <= 6 || l >= 249) {
+                put(l >= 249);
+            } else {
+                put(true);
+                std::this_thread::sleep_until(start + PERIOD * l / 255);
+                put(false);
+            }
+            std::this_thread::sleep_until(start + PERIOD);
+        }
+    }
+};
+
+dimmer *dimmer_of(rockcat_device *dev)
+{
+    if (!dev->extra)
+        dev->extra.reset(new dimmer(dev));
+    return static_cast<dimmer *>(dev->extra.get());
+}
+
+int lua_direct_begin(rockcat_device *dev)
+{
+    dimmer_of(dev);
+    return ROCKCAT_OK;
+}
+
+// one light, how bright is its brightest channel times its alpha
+int lua_direct_frame(rockcat_device *dev, const rockcat_color *colors, int count)
+{
+    if (!colors || count != 1)
+        return ROCKCAT_ERR_ARGUMENT;
+    const rockcat_color &c = colors[0];
+    dimmer_of(dev)->level = std::max({c.r, c.g, c.b}) * c.a / 255;
+    return ROCKCAT_OK;
+}
+
+// the switching stops, and the light is back to what the settings say (the light byte of what was sent last, kept in the
+// config dir)
+int lua_direct_end(rockcat_device *dev)
+{
+    dev->extra.reset();
+    const std::string hex = config_get(PID, 0, "lua_settings");
+    uint8_t light = LIGHT_ON;
+    if (hex.size() == 2 * S_SIZE) {
+        const int v = std::stoi(hex.substr(2 * S_LIGHT, 2), nullptr, 16);
+        if (v == LIGHT_ON || v == LIGHT_BREATHING || v == LIGHT_OFF)
+            light = static_cast<uint8_t>(v);
+    }
+    return light_now(dev, light);
+}
+
+int lua_direct_switch(rockcat_device *dev, bool host)
+{
+    return host ? ROCKCAT_OK : lua_direct_end(dev);
+}
+
+// the mouse says nothing, so as far as anybody knows the light is still ours
+int lua_direct_active(rockcat_device *)
+{
+    return 1;
+}
+
+const family_ops LUA_FAMILY = {firmware,          get_active,        set_active,   new_profile, lua_direct_begin, lua_direct_frame,
+                               lua_direct_end,    lua_direct_switch, lua_direct_active, decode_event, input_label, led_label,
+                               layer_label,       type_label,        type_is_function};
 
 constexpr uint32_t bit(int n)
 {
     return 1u << n;
 }
+constexpr uint32_t LUA_ENGINE = bit(ROCKCAT_EFFECT_EQUALIZER) | bit(ROCKCAT_EFFECT_LUA);
 
 const device_desc DEVICES[] = {
     {PID, "ROCCAT Lua", &LUA_FAMILY, nullptr, 0x03,
-     {ROCKCAT_KIND_MOUSE, "lua", ROCKCAT_TESTED_NO, "", ROCKCAT_HAS_DPI, 1, INPUTS, 1, 1, CPIS, 250, 2000, 250, {125, 250, 500, 1000, 0},
-      bit(ROCKCAT_EFFECT_OFF) | bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BREATHING), 0, 0, 0, -1}},
+     // the engine: the equalizer flashing the logo to the music, and scripts. the mouse has "on" stored meanwhile
+     {ROCKCAT_KIND_MOUSE, "lua", ROCKCAT_TESTED_NO, "", ROCKCAT_HAS_DPI | ROCKCAT_HAS_DIRECT_LIGHT, 1, INPUTS, 1, 1, CPIS, 250, 2000, 250,
+      {125, 250, 500, 1000, 0},
+      bit(ROCKCAT_EFFECT_OFF) | bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BREATHING) | LUA_ENGINE, LUA_ENGINE, 0, 0,
+      ROCKCAT_EFFECT_FULLY_LIT}},
 };
 const device_registration reg(DEVICES, 1);
 

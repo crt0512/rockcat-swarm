@@ -37,8 +37,8 @@ Tested on a real hardware:
 - **ROCCAT Lua** (`1e7d:2c2e`)
 - **ROCCAT Nyth** black (`1e7d:2e7c`)
 - **ROCCAT Isku** (`1e7d:319c`)
-- **ROCCAT Kone AIMO Remastered** (`1e7d:2e2c`) -> Makros were slightly Broken in Upstream 
-- **ROCCAT Tyon** black (`1e7d:2e4a`) -> No Makros yet
+- **ROCCAT Kone AIMO Remastered** (`1e7d:2e2c`) -> Makros were slightly Broken in Upstream (fixed here)
+- **ROCCAT Tyon** black (`1e7d:2e4a`)
 
 Soon to be tested/supported hardware (I made bad financial decissions) :
 - Mice
@@ -176,7 +176,9 @@ systemctl --user enable --now rockcat-engine.service
 
 - most devices are untested (see [MODULES.md](MODULES.md)). They are written from roccat-tools or from the Swarm modules and run fine against their pretend selves, which only proves I understood the documents the way I think. Own one of them? Back it up first (`rockcat-cli --device PID backup my.rswb`, that only reads), then try. A recording of it (`rockcat-cli capture mine.cap backup x.rswb`, read only too) is the best thing you can send in, see [docs/CAPTURES.md](docs/CAPTURES.md)
 - nobody working on this fork owns a Kone AIMO Remastered, the one device upstream supported. Changes to its code are guarded by the offline tests and a recording made against a simulated mouse, not a real one. If you own one: a real recording would be very prem
-- light from the pc (the engine effects) is only done for the Kone AIMO and AIMO Remastered, the Kone[+] / XTD / Pure family, the Kova 2016, the Ryos MK FX, MK Pro and TKL Pro, the Sova MK and the Vulcan 100 / 120 AIMO. the others only show what they store themselves
+- light from the pc (the engine effects) is only done for the Kone AIMO and AIMO Remastered, the Kone[+] / XTD / Pure family, the Kova 2016, the Kova AIMO, the Nyth, the Tyon, the Lua, the Ryos MK FX, MK Pro and TKL Pro, the Sova membrane and MK and the Vulcan 100 / 120 AIMO. the others only show what they store themselves
+- the lighting engine on the Sova MK is a bit finicky. it works, but not always as smoothly as on the other keyboards. if the keys get stuck showing something old, switching the profile away and back usually sorts it out
+- the Lua has no brightness levels of its own, only on and off. the engine fakes them by switching the light very fast, which works but looks a bit rough
 - the Nyth picture probably has its button markers on the wrong buttons, Swarm counts them differently than roccat-tools and I follow roccat-tools
 - firmware updates are not implemented.
 - the AIMO animation is my own take on Swarms (same themes, led groups and activity reaction), not a byte exact copy of `aimo.dll`.

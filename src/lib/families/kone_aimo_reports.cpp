@@ -435,6 +435,26 @@ int rockcat_set_lift_off(rockcat_device *dev, int level)
     return own && own->set_lift_off ? own->set_lift_off(dev, level) : ROCKCAT_ERR_UNSUPPORTED;
 }
 
+int rockcat_paddle_calibration_start(rockcat_device *dev)
+{
+    const calibration_ops *own = dev && dev->desc ? dev->desc->family->calibration : nullptr;
+    return own && own->paddle_start && (dev->desc->caps.features & ROCKCAT_HAS_PADDLE) ? own->paddle_start(dev) : ROCKCAT_ERR_UNSUPPORTED;
+}
+
+int rockcat_paddle_calibration_poll(rockcat_device *dev, rockcat_paddle *out)
+{
+    if (!out)
+        return ROCKCAT_ERR_ARGUMENT;
+    const calibration_ops *own = dev && dev->desc ? dev->desc->family->calibration : nullptr;
+    return own && own->paddle_poll && (dev->desc->caps.features & ROCKCAT_HAS_PADDLE) ? own->paddle_poll(dev, out) : ROCKCAT_ERR_UNSUPPORTED;
+}
+
+int rockcat_paddle_calibration_finish(rockcat_device *dev, int save)
+{
+    const calibration_ops *own = dev && dev->desc ? dev->desc->family->calibration : nullptr;
+    return own && own->paddle_finish && (dev->desc->caps.features & ROCKCAT_HAS_PADDLE) ? own->paddle_finish(dev, save) : ROCKCAT_ERR_UNSUPPORTED;
+}
+
 /* ---- direct lighting ----------------------------------------------------- */
 
 int rockcat_set_direct_lighting(rockcat_device *dev, int enable)

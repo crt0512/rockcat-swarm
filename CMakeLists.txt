@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(rockcat-swarm VERSION 2.2.1 LANGUAGES C CXX)
+project(rockcat-swarm VERSION 2.5.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,6 +13,16 @@ option(ROCKCAT_BUILD_CLI "Build the command line tool" ON)
 option(ROCKCAT_BUILD_TESTS "Build offline unit tests" ON)
 # the device pictures are ROCCATs and not ours to license, see assets/roccat/ATTRIBUTION.md. OFF swaps in our own placeholder drawings
 option(ROCKCAT_ROCCAT_ASSETS "Ship the original ROCCAT device artwork" ON)
+
+# the version is the one in project() above and nowhere else. the header with it gets made here, for the library
+# (rockcat_version(), which is what the gui and the cli show) and for whoever builds against it.
+# ROCKCAT_PACKAGE_VERSION lets the Makefile glue the git revision on for dev builds
+if(NOT ROCKCAT_PACKAGE_VERSION)
+  set(ROCKCAT_PACKAGE_VERSION ${PROJECT_VERSION})
+endif()
+configure_file(include/rockcat/rockcat_version.h.in ${CMAKE_CURRENT_BINARY_DIR}/generated/rockcat/rockcat_version.h @ONLY)
+# (rockcat.h asks for it by its bare name: installed it sits right next to it, in a build it sits here)
+include_directories(${CMAKE_CURRENT_BINARY_DIR}/generated/rockcat)
 
 include(GNUInstallDirs)
 # otherwise the folders in a package inherit whatever umask the person building it happens to have
@@ -41,6 +51,8 @@ add_library(rockcat-objs OBJECT
   src/lib/backup.cpp
   src/lib/keyboards.cpp
   src/lib/kb_effects.cpp
+  src/lib/kb_gif.cpp
+  src/lib/kb_lua.cpp
   ${ROCKCAT_FAMILY_SOURCES})
 target_include_directories(rockcat-objs PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
@@ -63,7 +75,8 @@ target_link_libraries(rockcat PRIVATE PkgConfig::HIDAPI Threads::Threads)
 
 install(TARGETS rockcat EXPORT rockcatTargets
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
-install(DIRECTORY include/rockcat DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(DIRECTORY include/rockcat DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} PATTERN "*.in" EXCLUDE)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/generated/rockcat/rockcat_version.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/rockcat)
 install(EXPORT rockcatTargets NAMESPACE rockcat:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/rockcat)
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/rockcatConfig.cmake
   "include(\"\${CMAKE_CURRENT_LIST_DIR}/rockcatTargets.cmake\")\n")
@@ -131,6 +144,7 @@ if(ROCKCAT_BUILD_GUI)
     src/gui/prefs.cpp
     src/gui/files.cpp
     src/gui/tray.cpp
+    src/gui/macros.cpp
     src/gui/util.cpp
     src/gui/assets.cpp
     src/gui/device_view.cpp
@@ -189,6 +203,7 @@ if(ROCKCAT_BUILD_TESTS)
   add_test(NAME ryos-mk-fx COMMAND rockcat-test-replay ryos ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/ryos-mk-fx-readonly.cap)
   add_test(NAME ryos-mk COMMAND rockcat-test-replay ryos-mk)
   add_test(NAME lua COMMAND rockcat-test-replay lua)
+  add_test(NAME effects COMMAND rockcat-test-replay effects)
   add_test(NAME classic-mice COMMAND rockcat-test-replay classic)
   add_test(NAME real-mice COMMAND rockcat-test-replay real-mice ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/kone-aimo-remastered-readonly.cap
            ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/tyon-black-readonly.cap)
@@ -214,10 +229,6 @@ if(ROCKCAT_BUILD_TESTS)
 endif()
 
 # ---- packaging (`make deb`) -------------------------------------------------
-# ROCKCAT_PACKAGE_VERSION lets the Makefile glue the git revision on for dev builds
-if(NOT ROCKCAT_PACKAGE_VERSION)
-  set(ROCKCAT_PACKAGE_VERSION ${PROJECT_VERSION})
-endif()
 if(ROCKCAT_PACKAGE STREQUAL "deb")
   install(FILES packaging/deb/copyright DESTINATION ${CMAKE_INSTALL_DOCDIR})
 endif()

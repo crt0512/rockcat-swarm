@@ -65,6 +65,10 @@ struct calibration_ops {
     int (*off)(rockcat_device *dev);
     int (*get_lift_off)(rockcat_device *dev, int *level);
     int (*set_lift_off)(rockcat_device *dev, int level);
+    // the analog paddle (ROCKCAT_HAS_PADDLE)
+    int (*paddle_start)(rockcat_device *dev) = nullptr;
+    int (*paddle_poll)(rockcat_device *dev, rockcat_paddle *out) = nullptr;
+    int (*paddle_finish)(rockcat_device *dev, int save) = nullptr;
 };
 
 struct family_ops {
@@ -113,6 +117,11 @@ struct device_desc {
     // the device dims frames from the pc by its own brightness setting (Vulcan AIMO: its wheel in FX mode dims what the
     // engine sends). then the engine leaves the brightness to it, or it would count twice
     bool dims_frames = false;
+    // the device takes frames from the pc (and reports key presses) whatever effect it has stored, so the effect of its
+    // own that a profile has can stay in it while the engine draws, and shows when the engine is not there. seen on a
+    // real Ryos MK FX. false = while the engine draws the device has the effects own number or the carrier stored, as
+    // it always had
+    bool engine_over_any = false;
 };
 
 // a family in a file of its own adds its devices from there, at file scope:
@@ -131,6 +140,16 @@ const device_desc *device_of(const rockcat_caps *caps);
 // what a lit led of a device without HAS_RGB reports (Ryos MK Pro, TKL Pro, Sova MK: blue and nothing else). the engine
 // sends this or black to those (the Sova MK: this, dimmed), so whoever shows its frames shows what the device does
 constexpr rockcat_color ONE_COLOUR_ON = {255, 0x20, 0x60, 0xff};
+// the effects every keyboard gets that the engine can draw on, on top of the six the first ones had. and the two that
+// make sense on a mouse with a couple of lights in one colour: the pulse to the music and a flickering flame
+constexpr uint32_t KB_MORE_EFFECTS = (1u << ROCKCAT_EFFECT_LASER) | (1u << ROCKCAT_EFFECT_FERROFLUID) | (1u << ROCKCAT_EFFECT_WATER) |
+                                     (1u << ROCKCAT_EFFECT_RAIN) | (1u << ROCKCAT_EFFECT_CRT) | (1u << ROCKCAT_EFFECT_GIF) |
+                                     (1u << ROCKCAT_EFFECT_LUA) | (1u << ROCKCAT_EFFECT_SPOTLIGHT);
+// the Kone AIMO: what kb_effects.cpp draws, on its 11 lights. the mouse is told AIMO (the carrier) meanwhile
+constexpr uint32_t KONE_MORE_EFFECTS = (1u << ROCKCAT_EFFECT_WAVE) | (1u << ROCKCAT_EFFECT_COLOR_FLOW) | (1u << ROCKCAT_EFFECT_EQUALIZER) |
+                                       (1u << ROCKCAT_EFFECT_FIRE) | (1u << ROCKCAT_EFFECT_LUA);
+constexpr uint32_t MOUSE_MORE_EFFECTS = (1u << ROCKCAT_EFFECT_EQUALIZER) | (1u << ROCKCAT_EFFECT_FIRE) | (1u << ROCKCAT_EFFECT_LUA);
+
 inline bool one_colour(const rockcat_caps &c)
 {
     return c.led_count > 0 && !(c.features & ROCKCAT_HAS_RGB);

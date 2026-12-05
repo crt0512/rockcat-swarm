@@ -12,16 +12,23 @@
 //   rockcat-test-replay regen FILE    rewrites the recording. only do that when the traffic was MEANT to change
 
 #include "internal.h"
+#include "kb_effects.h"
+#include "kb_gif.h"
+#include "kb_lua.h"
 #include "keyboards.h"
 #include "sim_kone.h"
 #include "sim_ryos.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include <thread>
+#include <map>
+#include <vector>
 
 #include <sys/stat.h>
 #include <unistd.h>
@@ -514,8 +521,10 @@ static int keyboard_engine_checks()
     CHECK(until(engine, true, ROCKCAT_EFFECT_HEATMAP));
     {
         std::lock_guard<std::mutex> g(sim.lock);
-        for (int i = 0; i < 6; ++i)
+        for (int i = 0; i < 6; ++i) {
             sim.inputs.push_back({0x03, 0x00, 0xfb, 61 + 16, 0x01});
+            sim.inputs.push_back({0x03, 0x00, 0xfb, 61 + 16, 0x00});
+        }
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(150));
     CHECK(rockcat_engine_get_frame(engine, frame, 120) == 120);
@@ -699,13 +708,46 @@ static int ryos_checks(const char *file)
     int by_engine = 0;
     CHECK(rockcat_profile_get_effect(p[1], &v, &by_engine) == ROCKCAT_OK && v == ROCKCAT_EFFECT_RIPPLE && by_engine == 1);
     CHECK(rockcat_profile_get_int(p[1], ROCKCAT_SET_BRIGHTNESS, &v) == ROCKCAT_OK && v == 51);
+    // (thats the old way of saying it, still understood: the keyboard has the number of an effect the pc draws)
+    int on = 0, hw = -1;
+    CHECK(rockcat_profile_get_engine(p[1], &on, &v) == ROCKCAT_OK && on == 1 && v == ROCKCAT_EFFECT_RIPPLE);
+    // picking another one of those switches the engine on with it. this keyboard takes frames whatever it has stored,
+    // so what goes into it is an effect of its own to fall back on: fully lit, nothing else was ever picked
     CHECK(rockcat_profile_select_effect(p[1], ROCKCAT_EFFECT_WAVE, 0) == ROCKCAT_OK);
-    CHECK(rockcat_profile_get_int(p[1], ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_WAVE);
-    // fire is ours and the keyboard has no number for it: it gets "game preset" (the carrier) and the pc remembers the rest
+    CHECK(rockcat_profile_get_int(p[1], ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_FULLY_LIT);
+    CHECK(rockcat_profile_get_effect(p[1], &v, &by_engine) == ROCKCAT_OK && v == ROCKCAT_EFFECT_WAVE && by_engine == 1);
+    // fire is ours and the keyboard has no number for it at all
     CHECK(rockcat_profile_set_int(p[1], ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_FIRE) == ROCKCAT_ERR_UNSUPPORTED);
     CHECK(rockcat_profile_select_effect(p[1], ROCKCAT_EFFECT_FIRE, 0) == ROCKCAT_OK);
-    CHECK(rockcat_profile_get_int(p[1], ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_GAME_PRESET);
     CHECK(rockcat_profile_get_effect(p[1], &v, &by_engine) == ROCKCAT_OK && v == ROCKCAT_EFFECT_FIRE && by_engine == 1);
+    // the two choices by themselves: the fallback changes under a running engine, the engine goes off and on again
+    // with what it had, and none of that touches the other one
+    CHECK(rockcat_profile_set_hardware_effect(p[1], ROCKCAT_EFFECT_BREATHING) == ROCKCAT_OK);
+    CHECK(rockcat_profile_get_int(p[1], ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_BREATHING);
+    CHECK(rockcat_profile_get_effect(p[1], &v, &by_engine) == ROCKCAT_OK && v == ROCKCAT_EFFECT_FIRE && by_engine == 1);
+    CHECK(rockcat_profile_set_hardware_effect(p[1], ROCKCAT_EFFECT_FIRE) == ROCKCAT_ERR_ARGUMENT);
+    CHECK(rockcat_profile_set_engine(p[1], 0, -1) == ROCKCAT_OK);
+    CHECK(rockcat_profile_get_effect(p[1], &v, &by_engine) == ROCKCAT_OK && v == ROCKCAT_EFFECT_BREATHING && by_engine == 0);
+    CHECK(rockcat_profile_get_engine(p[1], &on, &v) == ROCKCAT_OK && on == 0 && v == ROCKCAT_EFFECT_FIRE);
+    CHECK(rockcat_profile_set_engine(p[1], 1, ROCKCAT_EFFECT_LASER) == ROCKCAT_OK);
+    CHECK(rockcat_profile_get_hardware_effect(p[1], &hw) == ROCKCAT_OK && hw == ROCKCAT_EFFECT_BREATHING);
+    CHECK(rockcat_profile_get_effect(p[1], &v, &by_engine) == ROCKCAT_OK && v == ROCKCAT_EFFECT_LASER && by_engine == 1);
+    // one of the keyboards own effects drawn by the engine (so the engines idle animation goes over it): the keyboard
+    // keeps its hardware effect stored, something it does not have stays refused
+    CHECK(rockcat_profile_set_engine(p[1], 1, ROCKCAT_EFFECT_BREATHING) == ROCKCAT_OK);
+    CHECK(rockcat_profile_get_effect(p[1], &v, &by_engine) == ROCKCAT_OK && v == ROCKCAT_EFFECT_BREATHING && by_engine == 1);
+    CHECK(rockcat_profile_get_int(p[1], ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_BREATHING);
+    CHECK(rockcat_profile_set_engine(p[1], 1, ROCKCAT_EFFECT_SNAKE) == ROCKCAT_ERR_ARGUMENT);
+    CHECK((rockcat_engine_effects(rockcat_get_caps(dev)) & (1u << ROCKCAT_EFFECT_HEARTBEAT)) != 0);
+    CHECK((rockcat_engine_effects(rockcat_get_caps(dev)) & (1u << ROCKCAT_EFFECT_OFF)) == 0);
+    // 0 minutes until idle upsets the real one
+    CHECK(rockcat_profile_set_int(p[1], ROCKCAT_SET_IDLE_MINUTES, 0) == ROCKCAT_ERR_ARGUMENT);
+    CHECK(rockcat_profile_set_int(p[1], ROCKCAT_SET_IDLE_MINUTES, 1) == ROCKCAT_OK);
+    // an effect of the keyboard picked the old way switches the engine off
+    CHECK(rockcat_profile_select_effect(p[1], ROCKCAT_EFFECT_HEARTBEAT, 0) == ROCKCAT_OK);
+    CHECK(rockcat_profile_get_engine(p[1], &on, nullptr) == ROCKCAT_OK && on == 0);
+    CHECK(rockcat_profile_get_int(p[1], ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_HEARTBEAT);
+    CHECK(rockcat_profile_select_effect(p[1], ROCKCAT_EFFECT_FIRE, 0) == ROCKCAT_OK);
     CHECK(rockcat_profile_select_effect(p[1], ROCKCAT_EFFECT_SNAKE, 0) == ROCKCAT_ERR_ARGUMENT);
 
     // keys of profile 1, which is the factory layout: every kind of key sits in another report
@@ -763,7 +805,26 @@ static int ryos_checks(const char *file)
     by_engine = 1;
     CHECK(rockcat_profile_select_effect(p[4], ROCKCAT_EFFECT_HEARTBEAT, 0) == ROCKCAT_OK);
     CHECK(rockcat_profile_get_effect(p[4], &v, &by_engine) == ROCKCAT_OK && v == ROCKCAT_EFFECT_HEARTBEAT && by_engine == 0);
+    // brightness: the keyboard has 5 steps, what falls between them goes into the colours. 100 is step 2 (102) with
+    // every colour a little darker, and a colour comes back as nearly what it was
     CHECK(rockcat_profile_set_int(p[4], ROCKCAT_SET_BRIGHTNESS, 100) == ROCKCAT_OK);
+    CHECK(rockcat_profile_get_int(p[4], ROCKCAT_SET_BRIGHTNESS, &v) == ROCKCAT_OK && v == 100);
+    {
+        static uint8_t dimmed[2048];
+        CHECK(rockcat_profile_set_led(p[4], 1, rockcat_color{255, 200, 90, 255}, 1) == ROCKCAT_OK);
+        int size = rockcat_profile_export(p[4], dimmed, sizeof dimmed);
+        rockcat_profile *again = nullptr;
+        CHECK(size > 0 && rockcat_profile_import(dev, dimmed, static_cast<size_t>(size), &again) == ROCKCAT_OK && again);
+        rockcat_color c{};
+        int on = 0;
+        if (again) {
+            CHECK(rockcat_profile_get_led(again, 1, &c, &on) == ROCKCAT_OK);
+            CHECK(std::abs(c.r - 200) <= 3 && std::abs(c.g - 90) <= 3 && std::abs(c.b - 255) <= 3);
+            rockcat_profile_free(again);
+        }
+    }
+    // on a step nothing is dimmed and colours are exact
+    CHECK(rockcat_profile_set_int(p[4], ROCKCAT_SET_BRIGHTNESS, 102) == ROCKCAT_OK);
     CHECK(rockcat_profile_get_int(p[4], ROCKCAT_SET_BRIGHTNESS, &v) == ROCKCAT_OK && v == 102); // 2 of 5 steps
     CHECK(rockcat_profile_set_int(p[4], ROCKCAT_SET_EFFECT_SPEED, 0) == ROCKCAT_ERR_ARGUMENT);
 
@@ -786,6 +847,23 @@ static int ryos_checks(const char *file)
             CHECK(c.r == seven[led % 7] && c.g == seven[(led / 7) % 7] && c.b == seven[(led / 49) % 7]);
     }
     rockcat_profile_free(back);
+    // a plain background with a soft spot of light on it (more values than fit): the background stays exactly what it is
+    {
+        for (int led = 0; led < 120; ++led)
+            CHECK(rockcat_profile_set_led(p[4], led, rockcat_color{255, 30, 12, 50}, 1) == ROCKCAT_OK);
+        for (int i = 0; i < 12; ++i)
+            CHECK(rockcat_profile_set_led(p[4], 40 + i, rockcat_color{255, static_cast<uint8_t>(40 + i * 18), static_cast<uint8_t>(20 + i * 9),
+                                                                       static_cast<uint8_t>(60 + i * 15)}, 1) == ROCKCAT_OK);
+        int size = rockcat_profile_export(p[4], blob, sizeof blob);
+        rockcat_profile *spot = nullptr;
+        CHECK(size > 0 && rockcat_profile_import(dev, blob, static_cast<size_t>(size), &spot) == ROCKCAT_OK && spot);
+        for (int led = 0; spot && led < 40; ++led) {
+            rockcat_color c{};
+            if (real(led))
+                CHECK(rockcat_profile_get_led(spot, led, &c, nullptr) == ROCKCAT_OK && c.r == 30 && c.g == 12 && c.b == 50);
+        }
+        rockcat_profile_free(spot);
+    }
     // more values than the keyboard has room for: every key ends up near what was asked, none way off
     for (int led = 0; led < 120; ++led)
         rockcat_profile_set_led(p[4], led, rockcat_color{255, static_cast<uint8_t>(led * 2), static_cast<uint8_t>(255 - led * 2), 7}, 1);
@@ -1122,6 +1200,35 @@ static int sova_checks(const char *file)
         CHECK(rockcat_profile_get_input(q, 1, 127, &a) == ROCKCAT_OK && a.type == 0x04 && a.param1 == 0);
         rockcat_profile_free(q);
     }
+    // one backlight, but it takes frames like the MK: one light for the engine, the mouse settings for the equalizer
+    {
+        const rockcat_caps *caps = rockcat_get_caps(dev);
+        CHECK(caps && caps->led_count == 0 && (caps->features & ROCKCAT_HAS_DIRECT_LIGHT));
+        CHECK(((rockcat_engine_effects(caps) >> ROCKCAT_EFFECT_EQUALIZER) & 1) == 1);
+        const rockcat_effect_option *o = nullptr;
+        const int n = rockcat_effect_options_for(caps, ROCKCAT_EFFECT_EQUALIZER, &o);
+        bool m_style = false;
+        for (int i = 0; i < n; ++i)
+            m_style = m_style || std::strcmp(o[i].key, "m_style") == 0;
+        CHECK(m_style);
+        // no colours on it and one light: nothing about colours, rainbows or single keys is offered
+        CHECK(rockcat_effect_option_applies(caps, 0x2f76, 0, ROCKCAT_EFFECT_EQUALIZER, "m_quiet") == 0);
+        CHECK(rockcat_effect_option_applies(caps, 0x2f76, 0, ROCKCAT_EFFECT_EQUALIZER, "m_rainbow") == 0);
+        CHECK(rockcat_effect_option_applies(caps, 0x2f76, 0, ROCKCAT_EFFECT_EQUALIZER, "m_floor") == 1);
+        CHECK(rockcat_effect_choice_applies(caps, ROCKCAT_EFFECT_EQUALIZER, "m_style", 0) == 1);
+        CHECK(rockcat_effect_choice_applies(caps, ROCKCAT_EFFECT_EQUALIZER, "m_style", 1) == 0); // colour fade
+        CHECK(rockcat_effect_option_applies(caps, 0x2f76, 0, ROCKCAT_EFFECT_FIRE, "sparks") == 0);
+        CHECK(rockcat_effect_option_applies(caps, 0x2f76, 0, ROCKCAT_EFFECT_FIRE, "colours") == 0);
+        CHECK(rockcat_effect_choice_applies(caps, ROCKCAT_EFFECT_OPTIONS_IDLE, "idle_style", 1) == 1); // fade out
+        CHECK(rockcat_effect_choice_applies(caps, ROCKCAT_EFFECT_OPTIONS_IDLE, "idle_style", 3) == 0); // starlit sky
+        CHECK(rockcat_effect_choice_applies(caps, ROCKCAT_EFFECT_OPTIONS_IDLE, "wake_style", 2) == 0); // old tv
+        const rockcat_color dim{255, 0x20, 0x20, 0x40};
+        rockcat_color many[96] = {};
+        CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK);
+        CHECK(rockcat_direct_frame(dev, &dim, 1) == ROCKCAT_OK);
+        CHECK(rockcat_direct_frame(dev, many, 96) == ROCKCAT_ERR_ARGUMENT);
+        CHECK(rockcat_direct_end(dev) == ROCKCAT_OK);
+    }
     uint8_t active = 9, count = 0;
     CHECK(rockcat_set_active_profile(dev, 3) == ROCKCAT_OK);
     CHECK(rockcat_get_active_profile(dev, &active, &count) == ROCKCAT_OK && active == 3 && count == 5);
@@ -1130,6 +1237,376 @@ static int sova_checks(const char *file)
 }
 
 // the Lua cant be read, its settings come back from the config dir. what was written has to be what gets read
+// the effects the pc draws that came later (laser to lua): each one drawn for a few seconds on a board of 22 x 6 keys
+// with a key going down in the middle of it. they have to show something, and the two with a file have to cope with
+// a good one, a broken one and none at all
+static void put_bits(std::vector<uint8_t> &out, unsigned &hold, int &held, unsigned code, int bits)
+{
+    hold |= code << held;
+    held += bits;
+    while (held >= 8) {
+        out.push_back(static_cast<uint8_t>(hold & 0xff));
+        hold >>= 8;
+        held -= 8;
+    }
+}
+
+// a gif of 4 x 2 pixels with two pictures: all red for 0.2 s, then all blue for 0.3 s. packed the lazy way, a clear
+// code in front of every pixel, which every decoder has to take
+static std::string tiny_gif(const std::string &dir)
+{
+    std::vector<uint8_t> g = {'G', 'I', 'F', '8', '9', 'a', 4, 0, 2, 0, 0x81, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 255, 0};
+    const int delays[2] = {20, 30};
+    for (int f = 0; f < 2; ++f) {
+        const uint8_t control[] = {0x21, 0xf9, 4, 0, static_cast<uint8_t>(delays[f]), 0, 0, 0};
+        g.insert(g.end(), control, control + sizeof control);
+        const uint8_t image[] = {0x2c, 0, 0, 0, 0, 4, 0, 2, 0, 0, 2};
+        g.insert(g.end(), image, image + sizeof image);
+        std::vector<uint8_t> data;
+        unsigned hold = 0;
+        int held = 0;
+        for (int i = 0; i < 8; ++i) {
+            put_bits(data, hold, held, 4, 3);
+            put_bits(data, hold, held, static_cast<unsigned>(f + 1), 3);
+        }
+        put_bits(data, hold, held, 5, 3);
+        if (held)
+            data.push_back(static_cast<uint8_t>(hold & 0xff));
+        g.push_back(static_cast<uint8_t>(data.size()));
+        g.insert(g.end(), data.begin(), data.end());
+        g.push_back(0);
+    }
+    g.push_back(0x3b);
+    const std::string path = dir + "/tiny.gif";
+    FILE *out = std::fopen(path.c_str(), "wb");
+    if (out) {
+        std::fwrite(g.data(), 1, g.size(), out);
+        std::fclose(out);
+    }
+    return path;
+}
+
+static int effects_checks(const std::string &dir)
+{
+    int failures = 0;
+    {
+        // the Kone AIMO: hardware effect and engine as two choices like everywhere else. the engine's goes in as AIMO
+        setenv("ROCKCAT_SIM", "kone-aimo-remastered", 1);
+        rockcat_device *dev = nullptr;
+        rockcat_profile *p = nullptr;
+        CHECK(rockcat_open(nullptr, &dev) == ROCKCAT_OK && dev && rockcat_profile_read(dev, 0, &p) == ROCKCAT_OK && p);
+        if (p) {
+            int e = -1, by = 0, hw = -1;
+            CHECK(rockcat_profile_set_hardware_effect(p, ROCKCAT_EFFECT_BREATHING) == ROCKCAT_OK);
+            CHECK(rockcat_profile_set_engine(p, 1, ROCKCAT_EFFECT_FIRE) == ROCKCAT_OK);
+            CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT, &e) == ROCKCAT_OK && e == ROCKCAT_EFFECT_AIMO);
+            CHECK(rockcat_profile_get_effect(p, &e, &by) == ROCKCAT_OK && e == ROCKCAT_EFFECT_FIRE && by == 1);
+            CHECK(rockcat_profile_get_hardware_effect(p, &hw) == ROCKCAT_OK && hw == ROCKCAT_EFFECT_BREATHING);
+            CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_FIRE) == ROCKCAT_ERR_UNSUPPORTED);
+            CHECK(rockcat_profile_set_engine(p, 0, -1) == ROCKCAT_OK);
+            CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT, &e) == ROCKCAT_OK && e == ROCKCAT_EFFECT_BREATHING);
+            // the equalizer of a mouse: no bars, and the meter only with enough lights
+            const rockcat_effect_option *o = nullptr;
+            const int n = rockcat_effect_options_for(rockcat_get_caps(dev), ROCKCAT_EFFECT_EQUALIZER, &o);
+            CHECK(n > 0 && o && std::strcmp(o[0].key, "m_style") == 0 && std::strstr(o[0].choices, "Two bars"));
+            CHECK(rockcat_effect_option_set(ROCKCAT_PID_KONE_AIMO_REMASTERED, 0, ROCKCAT_EFFECT_EQUALIZER, "m_style", 1) == ROCKCAT_OK);
+            CHECK(rockcat_effect_option_get(ROCKCAT_PID_KONE_AIMO_REMASTERED, 0, ROCKCAT_EFFECT_EQUALIZER, "m_style") == 1);
+            // only what counts with the others as they are: colour fade has no "brightness when silent", the rainbow
+            // takes the place of the two colours. a keyboard has the volume ones only on "Volume only"
+            const rockcat_caps *kc = rockcat_get_caps(dev);
+            const uint16_t kp = ROCKCAT_PID_KONE_AIMO_REMASTERED;
+            CHECK(rockcat_effect_option_applies(kc, kp, 0, ROCKCAT_EFFECT_EQUALIZER, "m_floor") == 0);
+            CHECK(rockcat_effect_option_applies(kc, kp, 0, ROCKCAT_EFFECT_EQUALIZER, "m_quiet") == 1);
+            CHECK(rockcat_effect_option_applies(kc, kp, 0, ROCKCAT_EFFECT_EQUALIZER, "m_hue") == 0);
+            CHECK(rockcat_effect_option_set(kp, 0, ROCKCAT_EFFECT_EQUALIZER, "m_rainbow", 1) == ROCKCAT_OK);
+            CHECK(rockcat_effect_option_applies(kc, kp, 0, ROCKCAT_EFFECT_EQUALIZER, "m_quiet") == 0);
+            CHECK(rockcat_effect_option_applies(kc, kp, 0, ROCKCAT_EFFECT_EQUALIZER, "m_hue") == 1);
+            CHECK(rockcat_effect_option_applies(nullptr, 0x2fda, 3, ROCKCAT_EFFECT_EQUALIZER, "v_style") == 0);
+            CHECK(rockcat_effect_option_applies(nullptr, 0x2fda, 3, ROCKCAT_EFFECT_EQUALIZER, "bar_colour") == 1);
+            CHECK(rockcat_effect_option_set(0x2fda, 3, ROCKCAT_EFFECT_EQUALIZER, "style", 2) == ROCKCAT_OK);
+            CHECK(rockcat_effect_option_applies(nullptr, 0x2fda, 3, ROCKCAT_EFFECT_EQUALIZER, "v_style") == 1);
+            CHECK(rockcat_effect_option_applies(nullptr, 0x2fda, 3, ROCKCAT_EFFECT_EQUALIZER, "bar_colour") == 0);
+            // a board without colours (Sova MK) gets no choice that is about colours, the key colours stay
+            rockcat_caps grey{};
+            grey.kind = ROCKCAT_KIND_KEYBOARD;
+            grey.features = ROCKCAT_HAS_LED_BRIGHTNESS;
+            CHECK(rockcat_effect_choice_applies(&grey, ROCKCAT_EFFECT_EQUALIZER, "style", 1) == 0);
+            CHECK(rockcat_effect_choice_applies(&grey, ROCKCAT_EFFECT_EQUALIZER, "style", 2) == 1);
+            CHECK(rockcat_effect_choice_applies(&grey, ROCKCAT_EFFECT_EQUALIZER, "v_style", 2) == 0);
+            CHECK(rockcat_effect_choice_applies(&grey, ROCKCAT_EFFECT_RIPPLE, "ring", 1) == 1);
+            CHECK(rockcat_effect_choice_applies(&grey, ROCKCAT_EFFECT_RIPPLE, "ring", 2) == 0);
+            CHECK(rockcat_effect_choice_applies(kc, ROCKCAT_EFFECT_RIPPLE, "ring", 2) == 1);
+            rockcat_profile_free(p);
+        }
+        if (dev)
+            rockcat_close(dev);
+        unsetenv("ROCKCAT_SIM");
+    }
+    kb_board board;
+    const int cols = 22, rows = 6;
+    board.leds = cols * rows;
+    board.aspect = 0.3;
+    for (int r = 0; r < rows; ++r)
+        for (int c = 0; c < cols; ++c) {
+            board.x.push_back(c / (cols - 1.0));
+            board.y.push_back(r / (rows - 1.0));
+            board.base.push_back(rockcat_color{255, 0, 40, 200});
+        }
+    const int middle = 2 * cols + 10;
+    auto options = [](int effect) {
+        std::map<std::string, int> o;
+        const rockcat_effect_option *list = nullptr;
+        for (int i = 0, n = rockcat_effect_options(effect, &list); i < n; ++i)
+            o[list[i].key] = list[i].fallback;
+        return o;
+    };
+    // how many keys ever showed anything but black, and how many ever changed, over four seconds of it
+    auto play = [&](kb_fx *fx, int *lit, int *moved) {
+        std::vector<rockcat_color> frame(static_cast<size_t>(board.leds)), first;
+        std::vector<char> was_lit(frame.size(), 0), has_moved(frame.size(), 0);
+        for (int n = 0; n < 240; ++n) {
+            const double t = n / 60.0;
+            if (n == 30)
+                kb_fx_key(fx, board, middle, true, t);
+            if (n == 120)
+                kb_fx_key(fx, board, middle, false, t);
+            kb_fx_render(fx, board, t, 1 / 60.0, frame.data());
+            if (n == 0)
+                first = frame;
+            for (size_t k = 0; k < frame.size(); ++k) {
+                was_lit[k] |= frame[k].r || frame[k].g || frame[k].b;
+                has_moved[k] |= frame[k].r != first[k].r || frame[k].g != first[k].g || frame[k].b != first[k].b;
+            }
+        }
+        *lit = static_cast<int>(std::count(was_lit.begin(), was_lit.end(), 1));
+        *moved = static_cast<int>(std::count(has_moved.begin(), has_moved.end(), 1));
+    };
+    int lit = 0, moved = 0;
+    for (int effect : {ROCKCAT_EFFECT_LASER, ROCKCAT_EFFECT_FERROFLUID, ROCKCAT_EFFECT_WATER, ROCKCAT_EFFECT_RAIN, ROCKCAT_EFFECT_CRT,
+                       ROCKCAT_EFFECT_SPOTLIGHT}) {
+        std::fprintf(stderr, "%s\n", rockcat_effect_name(static_cast<uint8_t>(effect)));
+        CHECK(rockcat_effect_options(effect, nullptr) > 0);
+        kb_fx *fx = kb_fx_new();
+        kb_fx_setup(fx, effect, options(effect));
+        play(fx, &lit, &moved);
+        CHECK(lit > 10 && moved > 5);
+        kb_fx_free(fx);
+    }
+    // the laser stays in the row of the key that shot it
+    {
+        kb_fx *fx = kb_fx_new();
+        std::map<std::string, int> o = options(ROCKCAT_EFFECT_LASER);
+        o["base"] = 1;
+        o["base_level"] = 0;
+        kb_fx_setup(fx, ROCKCAT_EFFECT_LASER, o);
+        std::vector<rockcat_color> frame(static_cast<size_t>(board.leds));
+        kb_fx_render(fx, board, 0, 1 / 60.0, frame.data());
+        kb_fx_key(fx, board, middle, true, 0.01);
+        int in_row = 0, elsewhere = 0;
+        for (int n = 1; n < 40; ++n) {
+            kb_fx_render(fx, board, n / 60.0, 1 / 60.0, frame.data());
+            for (int k = 0; k < board.leds; ++k)
+                if (frame[static_cast<size_t>(k)].r || frame[static_cast<size_t>(k)].g || frame[static_cast<size_t>(k)].b)
+                    ++(k / cols == 2 ? in_row : elsewhere);
+        }
+        CHECK(in_row > 20 && elsewhere == 0);
+        kb_fx_free(fx);
+    }
+    // wave: the middle can be moved. out from the left edge every key of a column is the same no more, a key at the
+    // far left and one at the far right differ where with the middle in the middle they are alike
+    {
+        kb_fx *fx = kb_fx_new();
+        std::map<std::string, int> o = options(ROCKCAT_EFFECT_WAVE);
+        o["direction"] = 1;
+        std::vector<rockcat_color> frame(static_cast<size_t>(board.leds));
+        kb_fx_setup(fx, ROCKCAT_EFFECT_WAVE, o);
+        kb_fx_render(fx, board, 1, 1 / 60.0, frame.data());
+        const size_t left = 2 * cols, right = 2 * cols + cols - 1;
+        CHECK(frame[left].r == frame[right].r && frame[left].g == frame[right].g && frame[left].b == frame[right].b);
+        o["centre_x"] = 20;
+        kb_fx_setup(fx, ROCKCAT_EFFECT_WAVE, o);
+        kb_fx_render(fx, board, 1, 1 / 60.0, frame.data());
+        CHECK(frame[left].r != frame[right].r || frame[left].g != frame[right].g || frame[left].b != frame[right].b);
+        kb_fx_free(fx);
+    }
+    // gif: red, then blue, and again
+    {
+        const std::string path = tiny_gif(dir);
+        kb_gif g = kb_gif_load(path);
+        CHECK(g.error.empty() && g.frames.size() == 2 && g.width == 4 && g.height == 2 && std::fabs(g.length - 0.5) < 1e-9);
+        double r = 0, gr = 0, b = 0;
+        g.at(0.1, 0.5, 0.5, &r, &gr, &b);
+        CHECK(r == 1 && gr == 0 && b == 0);
+        g.at(0.3, 0.5, 0.5, &r, &gr, &b);
+        CHECK(r == 0 && gr == 0 && b == 1);
+        g.at(0.6, 0.5, 0.5, &r, &gr, &b);
+        CHECK(r == 1 && b == 0);
+        CHECK(!kb_gif_load(dir + "/none.gif").error.empty() && !kb_gif_load("").error.empty());
+        // cut off anywhere, or with rubbish in it, it must come back with an error or with what was whole. never crash
+        FILE *in = std::fopen(path.c_str(), "rb");
+        std::vector<uint8_t> whole(512);
+        whole.resize(in ? std::fread(whole.data(), 1, whole.size(), in) : 0);
+        if (in)
+            std::fclose(in);
+        for (size_t cut = 0; cut < whole.size(); ++cut) {
+            const std::string broken = dir + "/broken.gif";
+            FILE *out = std::fopen(broken.c_str(), "wb");
+            std::fwrite(whole.data(), 1, cut, out);
+            std::fclose(out);
+            kb_gif part = kb_gif_load(broken);
+            CHECK(part.frames.size() <= 2 && (part.error.empty() != part.frames.empty()));
+            std::vector<uint8_t> junk = whole;
+            junk[cut] ^= 0x5a;
+            out = std::fopen(broken.c_str(), "wb");
+            std::fwrite(junk.data(), 1, junk.size(), out);
+            std::fclose(out);
+            kb_gif_load(broken);
+        }
+        kb_fx *fx = kb_fx_new();
+        kb_fx_setup(fx, ROCKCAT_EFFECT_GIF, options(ROCKCAT_EFFECT_GIF), {{"file", path}});
+        std::vector<rockcat_color> frame(static_cast<size_t>(board.leds));
+        kb_fx_render(fx, board, 0.1, 1 / 60.0, frame.data());
+        CHECK(frame[static_cast<size_t>(middle)].r == 255 && frame[static_cast<size_t>(middle)].b == 0 && kb_fx_error(fx).empty());
+        kb_fx_render(fx, board, 0.3, 1 / 60.0, frame.data());
+        CHECK(frame[static_cast<size_t>(middle)].r == 0 && frame[static_cast<size_t>(middle)].b == 255);
+        kb_fx_setup(fx, ROCKCAT_EFFECT_GIF, options(ROCKCAT_EFFECT_GIF), {{"file", dir + "/none.gif"}});
+        kb_fx_render(fx, board, 0.4, 1 / 60.0, frame.data());
+        CHECK(!kb_fx_error(fx).empty());
+        kb_fx_free(fx);
+    }
+    // the text options: a file goes in and comes out, a number option is no text, a line break is not taken
+    {
+        char text[64] = "";
+        CHECK(rockcat_effect_text_set(0x2fda, 1, ROCKCAT_EFFECT_GIF, "file", "/some/where.gif") == ROCKCAT_OK);
+        CHECK(rockcat_effect_text_get(0x2fda, 1, ROCKCAT_EFFECT_GIF, "file", text, sizeof text) == 15 && std::strcmp(text, "/some/where.gif") == 0);
+        CHECK(rockcat_effect_text_set(0x2fda, 1, ROCKCAT_EFFECT_GIF, "speed", "x") == ROCKCAT_ERR_ARGUMENT);
+        CHECK(rockcat_effect_text_set(0x2fda, 1, ROCKCAT_EFFECT_GIF, "file", "a\nb") == ROCKCAT_ERR_ARGUMENT);
+        CHECK(rockcat_effect_text_get(0x2fda, 1, ROCKCAT_EFFECT_LUA, "error", text, sizeof text) == 0);
+        // reset: one effect goes back to how it comes and the others keep theirs, reset all takes everything of that
+        // profile, and another profile or device never hears of it
+        CHECK(rockcat_effect_option_set(0x2fda, 1, ROCKCAT_EFFECT_WAVE, "speed", 33) == ROCKCAT_OK);
+        CHECK(rockcat_effect_option_set(0x2fda, 1, ROCKCAT_EFFECT_FIRE, "speed", 44) == ROCKCAT_OK);
+        CHECK(rockcat_effect_option_set(0x2fda, 2, ROCKCAT_EFFECT_FIRE, "speed", 55) == ROCKCAT_OK);
+        CHECK(rockcat_effect_option_set(0x2f94, 1, ROCKCAT_EFFECT_FIRE, "speed", 66) == ROCKCAT_OK);
+        CHECK(rockcat_effect_option_set(0x2fda, 1, ROCKCAT_EFFECT_OPTIONS_IDLE, "idle_after", 300) == ROCKCAT_OK);
+        CHECK(rockcat_effect_options_reset(0x2fda, 1, ROCKCAT_EFFECT_WAVE) == ROCKCAT_OK);
+        CHECK(rockcat_effect_option_get(0x2fda, 1, ROCKCAT_EFFECT_WAVE, "speed") == 8);
+        CHECK(rockcat_effect_option_get(0x2fda, 1, ROCKCAT_EFFECT_FIRE, "speed") == 44);
+        CHECK(rockcat_effect_options_reset(0x2fda, 1, ROCKCAT_EFFECT_SNAKE) == ROCKCAT_ERR_ARGUMENT);
+        CHECK(rockcat_effect_options_reset(0x2fda, 1, ROCKCAT_EFFECT_OPTIONS_ALL) == ROCKCAT_OK);
+        CHECK(rockcat_effect_option_get(0x2fda, 1, ROCKCAT_EFFECT_FIRE, "speed") == 10);
+        CHECK(rockcat_effect_option_get(0x2fda, 1, ROCKCAT_EFFECT_OPTIONS_IDLE, "idle_after") == 900);
+        CHECK(rockcat_effect_text_get(0x2fda, 1, ROCKCAT_EFFECT_GIF, "file", text, sizeof text) == 0);
+        CHECK(rockcat_effect_option_get(0x2fda, 2, ROCKCAT_EFFECT_FIRE, "speed") == 55);
+        CHECK(rockcat_effect_option_get(0x2f94, 1, ROCKCAT_EFFECT_FIRE, "speed") == 66);
+    }
+    // lua, if there is one on this computer: a script that lights the key that is held and dims the rest
+    {
+        const std::string path = dir + "/test.lua";
+        auto write = [&](const char *text) {
+            FILE *out = std::fopen(path.c_str(), "w");
+            std::fputs(text, out);
+            std::fclose(out);
+        };
+        write("held = {}\n"
+              "function key(i, down, t) held[i] = down end\n"
+              "function render(t, dt)\n"
+              "  for i = 1, leds do\n"
+              "    if keys[i] then\n"
+              "      local r, g, b = get(i)\n"
+              "      if held[i] then set(i, 1, 1, 1) else set(i, r * 0.5, g * 0.5, b * 0.5) end\n"
+              "    end\n"
+              "  end\n"
+              "end\n");
+        std::string why;
+        kb_lua *probe = kb_lua_open(path, board.leds, board.x.data(), board.y.data(), board.aspect, &why);
+        if (!probe && why.find("not installed") != std::string::npos) {
+            std::fprintf(stderr, "no lua here, that part is skipped\n");
+        } else {
+            CHECK(probe && why.empty());
+            kb_lua_close(probe);
+            kb_fx *fx = kb_fx_new();
+            std::vector<rockcat_color> frame(static_cast<size_t>(board.leds));
+            kb_fx_setup(fx, ROCKCAT_EFFECT_LUA, options(ROCKCAT_EFFECT_LUA), {{"file", path}});
+            kb_fx_render(fx, board, 0, 1 / 60.0, frame.data());
+            CHECK(kb_fx_error(fx).empty());
+            CHECK(frame[0].r == 0 && frame[0].g == 20 && frame[0].b == 100);
+            kb_fx_key(fx, board, middle, true, 0.1);
+            kb_fx_render(fx, board, 0.1, 1 / 60.0, frame.data());
+            CHECK(frame[static_cast<size_t>(middle)].r == 255 && frame[static_cast<size_t>(middle)].g == 255 && frame[0].b == 100);
+            kb_fx_free(fx);
+            // mistakes: one lua finds when it reads the file, one that only shows when it runs, one that never ends, and
+            // things a lighting effect has no business with. each ends in an error and a board that still shows something
+            const char *const bad[] = {"function render(t, dt) set(1, 1 end\n", "function render(t, dt) nothing.here = 1 end\n",
+                                       "function render(t, dt) while true do end end\n", "io.write('x')\nfunction render(t, dt) end\n",
+                                       "x = 1\n"};
+            for (const char *text : bad) {
+                write(text);
+                fx = kb_fx_new();
+                kb_fx_setup(fx, ROCKCAT_EFFECT_LUA, options(ROCKCAT_EFFECT_LUA), {{"file", path}});
+                kb_fx_render(fx, board, 0, 1 / 60.0, frame.data());
+                CHECK(!kb_fx_error(fx).empty());
+                CHECK(frame[0].b > 0);
+                kb_fx_free(fx);
+            }
+        }
+    }
+    return failures ? 1 : 0;
+}
+
+// not a test: draws an effect as text, a few pictures of a 44 x 6 board, to look at what it does without a keyboard.
+// "effects-look EFFECT [HOLD]": HOLD = a key in the middle is held from second 1 to second 3 (1, the default) or not (0)
+static int effects_look(int effect, bool hold)
+{
+    kb_board board;
+    const int cols = 44, rows = 6;
+    board.leds = cols * rows;
+    board.aspect = 0.3;
+    for (int r = 0; r < rows; ++r)
+        for (int c = 0; c < cols; ++c) {
+            board.x.push_back(c / (cols - 1.0));
+            board.y.push_back(r / (rows - 1.0));
+            board.base.push_back(rockcat_color{255, 0, 0, 0});
+        }
+    std::map<std::string, int> o;
+    const rockcat_effect_option *list = nullptr;
+    for (int i = 0, n = rockcat_effect_options(effect, &list); i < n; ++i)
+        o[list[i].key] = list[i].fallback;
+    o["base"] = 1;
+    o["base_colour"] = 0;
+    kb_fx *fx = kb_fx_new();
+    kb_fx_setup(fx, effect, o);
+    std::vector<rockcat_color> frame(static_cast<size_t>(board.leds));
+    const int key = 1 * cols + 34;
+    for (int n = 0; n <= 480; ++n) {
+        const double t = n / 60.0;
+        if (hold && n == 60)
+            kb_fx_key(fx, board, key, true, t);
+        if (hold && n == 180)
+            kb_fx_key(fx, board, key, false, t);
+        // and a second one on the other side, a bit later, to see things split
+        if (hold && n == 90)
+            kb_fx_key(fx, board, 3 * cols + 6, true, t);
+        if (hold && n == 180)
+            kb_fx_key(fx, board, 3 * cols + 6, false, t);
+        kb_fx_render(fx, board, t, 1 / 60.0, frame.data());
+        if (n % 20 != 0)
+            continue;
+        std::printf("t=%.2f%s\n", t, hold && n >= 60 && n < 180 ? "  (key held at X)" : "");
+        for (int r = 0; r < rows; ++r) {
+            for (int c = 0; c < cols; ++c) {
+                const rockcat_color &px = frame[static_cast<size_t>(r * cols + c)];
+                const int v = std::max({px.r, px.g, px.b});
+                const bool white = std::min({px.r, px.g, px.b}) > 150;
+                std::putchar(hold && n >= 60 && n < 180 && r * cols + c == key ? 'X' : white ? '#' : " .:-=+*%@"[v * 8 / 255]);
+            }
+            std::putchar('\n');
+        }
+    }
+    kb_fx_free(fx);
+    return 0;
+}
+
 static int lua_checks()
 {
     int failures = 0;
@@ -1166,8 +1643,24 @@ static int lua_checks()
         CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_BREATHING);
         CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_LEFT_HANDED, &v) == ROCKCAT_OK && v == 1);
         CHECK(rockcat_profile_get_input(p, 0, 5, &a) == ROCKCAT_OK && a.type == 0x85);
+        // the engine: the equalizer has no number in the mouse, "on" goes in while it draws
+        CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_EQUALIZER) == ROCKCAT_ERR_UNSUPPORTED);
+        CHECK(rockcat_profile_set_engine(p, 1, ROCKCAT_EFFECT_EQUALIZER) == ROCKCAT_OK);
+        CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_FULLY_LIT);
+        CHECK(rockcat_profile_set_engine(p, 0, -1) == ROCKCAT_OK);
+        CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_BREATHING);
         rockcat_profile_free(p);
     }
+    // light from the pc: one light, levels by switching it in a thread of its own. closing the device with it running is fine
+    const rockcat_caps *caps = rockcat_get_caps(dev);
+    CHECK(caps && (caps->features & ROCKCAT_HAS_DIRECT_LIGHT) && ((rockcat_engine_effects(caps) >> ROCKCAT_EFFECT_EQUALIZER) & 1));
+    const rockcat_color half{128, 255, 255, 255}, two[2] = {half, half};
+    CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK);
+    CHECK(rockcat_direct_frame(dev, &half, 1) == ROCKCAT_OK);
+    CHECK(rockcat_direct_frame(dev, two, 2) == ROCKCAT_ERR_ARGUMENT);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    CHECK(rockcat_direct_end(dev) == ROCKCAT_OK);
+    CHECK(rockcat_direct_frame(dev, &half, 1) == ROCKCAT_OK);
     rockcat_close(dev);
     return failures ? 1 : 0;
 }
@@ -1222,7 +1715,11 @@ static int real_mouse_checks(const char *kone_file, const char *tyon_file)
             CHECK(rockcat_profile_get_input(p[4], 0, 3, &a) == ROCKCAT_OK && a.type == 0x08);
             CHECK(rockcat_profile_get_input(p[4], 0, 12, &a) == ROCKCAT_OK && a.type == 0x0a);
             CHECK(rockcat_profile_get_input(p[4], 0, 14, &a) == ROCKCAT_OK && a.type == 0x0d);
-            CHECK(caps && !(caps->features & ROCKCAT_HAS_MACROS));
+            // macros work since the pauses behind each half, but not on the first two buttons (no slot in the firmware)
+            CHECK(caps && (caps->features & ROCKCAT_HAS_MACROS));
+            rockcat_macro none{};
+            CHECK(rockcat_profile_set_macro(p[4], 0, 1, &none) == ROCKCAT_ERR_UNSUPPORTED);
+            CHECK(rockcat_profile_set_macro(p[4], 0, 2, &none) == ROCKCAT_OK);
         }
         for (rockcat_profile *q : p)
             rockcat_profile_free(q);
@@ -1240,7 +1737,7 @@ static int classic_checks()
         int dpi; // a value the mouse can take on level 1
         bool macros;
         int profile;
-    } mice[] = {{"nyth", 1230, true, 3}, {"tyon", 1400, false, 2}, {"kiro", 1250, false, 0}, {"savu", 800, false, 4}, {"kone-emp", 1300, true, 1}, {"kone-pure-owl-eye", 1100, true, 2}, {"leadr", 2400, true, 3}, {"kova-aimo", 1250, true, 1}};
+    } mice[] = {{"nyth", 1230, true, 3}, {"tyon", 1400, true, 2}, {"kiro", 1250, false, 0}, {"savu", 800, false, 4}, {"kone-emp", 1300, true, 1}, {"kone-pure-owl-eye", 1100, true, 2}, {"leadr", 2400, true, 3}, {"kova-aimo", 1250, true, 1}};
     for (const auto &m : mice) {
         std::fprintf(stderr, "%s\n", m.sim);
         setenv("ROCKCAT_SIM", m.sim, 1);
@@ -1265,6 +1762,11 @@ static int classic_checks()
         mac.keys[0] = rockcat_keystroke{0x04, 1, 10};
         mac.keys[1] = rockcat_keystroke{0x04, 2, 10};
         CHECK((rockcat_profile_set_macro(p, 0, 3, &mac) == ROCKCAT_OK) == m.macros);
+        const bool tyon = std::strcmp(m.sim, "tyon") == 0;
+        // sensitivity: only the Tyon so far. one value for both axes until they differ
+        CHECK((rockcat_profile_set_int(p, ROCKCAT_SET_SENSITIVITY_X, -2) == ROCKCAT_OK) == tyon);
+        CHECK((rockcat_profile_set_int(p, ROCKCAT_SET_SENSITIVITY_Y, 4) == ROCKCAT_OK) == tyon);
+        CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_SENSITIVITY_X, 6) != ROCKCAT_OK);
         CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
         rockcat_profile_free(p);
         p = nullptr;
@@ -1279,6 +1781,55 @@ static int classic_checks()
         rockcat_color c{};
         CHECK(rockcat_profile_get_led(p, 0, &c, &en) == ROCKCAT_OK && c.r == 255 && c.g == 0 && en == 1);
         CHECK(rockcat_profile_get_input(p, 0, 2, &a) == ROCKCAT_OK && a.type == 0x07);
+        if (tyon) {
+            int sx = 9, sy = 9;
+            CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_SENSITIVITY_X, &sx) == ROCKCAT_OK && sx == -2);
+            CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_SENSITIVITY_Y, &sy) == ROCKCAT_OK && sy == 4);
+            // the sensor: five pictures, a try-out the mouse says yes to, then kept with what the pictures said
+            rockcat_tdcu t{};
+            int done = 0, level = -1;
+            CHECK(rockcat_read_tdcu(dev, &t) == ROCKCAT_OK && t.mode == 0);
+            CHECK(rockcat_calibration_start(dev) == ROCKCAT_OK);
+            for (int i = 0; i < 20 && !done; ++i)
+                CHECK(rockcat_calibration_poll(dev, &done) == ROCKCAT_OK);
+            CHECK(done == 1);
+            CHECK(rockcat_calibration_finish(dev, 1) == ROCKCAT_OK);
+            CHECK(rockcat_read_tdcu(dev, &t) == ROCKCAT_OK && t.mode == 2 && t.value == 0x21);
+            CHECK(rockcat_calibration_off(dev) == ROCKCAT_OK);
+            CHECK(rockcat_read_tdcu(dev, &t) == ROCKCAT_OK && t.mode == 0);
+            CHECK(rockcat_set_lift_off(dev, ROCKCAT_LIFT_OFF_EXTRA_LOW) == ROCKCAT_OK);
+            CHECK(rockcat_get_lift_off(dev, &level) == ROCKCAT_OK && level == ROCKCAT_LIFT_OFF_EXTRA_LOW);
+            // the paddle: rest, up, down as the pretend one moves it. saving before its through is refused
+            rockcat_paddle pad{};
+            CHECK(rockcat_paddle_calibration_start(dev) == ROCKCAT_OK);
+            CHECK(rockcat_paddle_calibration_poll(dev, &pad) == ROCKCAT_OK && pad.phase != ROCKCAT_PADDLE_DONE);
+            for (int i = 0; i < 200 && pad.phase != ROCKCAT_PADDLE_DONE; ++i)
+                CHECK(rockcat_paddle_calibration_poll(dev, &pad) == ROCKCAT_OK);
+            CHECK(pad.phase == ROCKCAT_PADDLE_DONE && pad.rest == 123 && pad.up == 31 && pad.down == 222);
+            CHECK(rockcat_paddle_calibration_finish(dev, 1) == ROCKCAT_OK);
+            CHECK(rockcat_paddle_calibration_start(dev) == ROCKCAT_OK);
+            CHECK(rockcat_paddle_calibration_finish(dev, 1) == ROCKCAT_ERR_ARGUMENT);
+            // lights from the pc
+            const rockcat_color both[2] = {{255, 255, 0, 0}, {255, 0, 255, 0}};
+            CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK);
+            CHECK(rockcat_direct_frame(dev, both, 2) == ROCKCAT_OK);
+            CHECK(rockcat_direct_end(dev) == ROCKCAT_OK);
+        } else {
+            rockcat_paddle pad{};
+            CHECK(rockcat_paddle_calibration_start(dev) == ROCKCAT_ERR_UNSUPPORTED);
+            CHECK(rockcat_paddle_calibration_poll(dev, &pad) == ROCKCAT_ERR_UNSUPPORTED);
+        }
+        // lights from the pc through the talk report: Tyon, Nyth, Kova AIMO. those get the engine, the others dont
+        const bool talks = tyon || std::strcmp(m.sim, "nyth") == 0 || std::strcmp(m.sim, "kova-aimo") == 0;
+        const rockcat_caps *caps = rockcat_get_caps(dev);
+        CHECK(((caps->features & ROCKCAT_HAS_DIRECT_LIGHT) != 0) == talks);
+        CHECK(((rockcat_engine_effects(caps) >> ROCKCAT_EFFECT_EQUALIZER) & 1) == (talks ? 1u : 0u));
+        if (talks) {
+            const rockcat_color red[2] = {{255, 255, 0, 0}, {255, 255, 0, 0}};
+            CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK);
+            CHECK(rockcat_direct_frame(dev, red, 2) == ROCKCAT_OK);
+            CHECK(rockcat_direct_end(dev) == ROCKCAT_OK);
+        }
         if (m.macros) {
             rockcat_macro back;
             CHECK(rockcat_profile_get_macro(dev, p, 0, 3, &back) == ROCKCAT_OK && back.count == 2 && back.button == 3 && back.profile == m.profile);
@@ -1487,6 +2038,16 @@ static int vulcan_checks()
         CHECK(rockcat_profile_read(dev, 0, &p) == ROCKCAT_OK && p);
         if (!p)
             return 1;
+        if (!v80 && !tkl) {
+            // breathing drawn by the engine: the keyboard gets the carrier, stored as breathing it would breathe as well
+            rockcat_profile *q = rockcat_profile_clone(p);
+            int e = -1, by = 0;
+            CHECK(rockcat_profile_set_engine(q, 1, ROCKCAT_EFFECT_BREATHING) == ROCKCAT_OK);
+            CHECK(rockcat_profile_get_int(q, ROCKCAT_SET_EFFECT, &e) == ROCKCAT_OK && e == ROCKCAT_EFFECT_FULLY_LIT);
+            CHECK(rockcat_profile_get_effect(q, &e, &by) == ROCKCAT_OK && e == ROCKCAT_EFFECT_BREATHING && by == 1);
+            CHECK(rockcat_profile_set_engine(q, 0, -1) == ROCKCAT_OK);
+            rockcat_profile_free(q);
+        }
         rockcat_assignment a{};
         CHECK(rockcat_profile_get_input(p, 0, 1, &a) == ROCKCAT_OK && a.type == 0x29); // Esc
         // the Vulcan 80 has its media keys in 06 (Mute = d2 out of the box), the AIMO boards dont know what FX does
@@ -1746,6 +2307,10 @@ int main(int argc, char **argv)
     std::string mode = argc > 1 ? argv[1] : "";
     if (mode == "profile")
         return profile_checks();
+    if (mode == "effects")
+        return effects_checks(config.dir);
+    if (mode == "effects-look")
+        return effects_look(argc > 2 ? std::atoi(argv[2]) : ROCKCAT_EFFECT_WATER, argc > 3 ? std::atoi(argv[3]) != 0 : true);
     if (mode == "render")
         return render_check(argc > 2 ? argv[2] : nullptr);
     if (mode == "events")

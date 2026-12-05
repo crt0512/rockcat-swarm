@@ -543,11 +543,14 @@ struct write_result {
     ~write_result() { rockcat_profile_free(copy); }
 };
 
-void on_apply(GtkButton *, gpointer data)
+void on_apply(GtkButton *b, gpointer data)
 {
     auto *s = static_cast<app_state *>(data);
     if (!s->dev || !s->loaded || !s->profile)
         return;
+    // (pressed, and not auto apply calling: somebody is there)
+    if (b)
+        s->auto_streak = 0;
     collect(s);
     set_status(s, "Writing to device...", nullptr);
     // the device thread writes a copy: the screen can go on changing s->profile meanwhile

@@ -69,7 +69,7 @@ The second half of `09` is the Easy-Shift side, checked by hand: Easy-Shift + T1
 | 2 | 1 | profile, 0-4 |
 | 3 | 1 | brightness, 0-5 |
 | 4 | 1 | brightness when idle, 0-5 |
-| 5 | 1 | minutes until idle, 0 = never |
+| 5 | 1 | minutes until idle. 0 should be never, but leaves a real MK FX in a bad way, so rockcat only writes 1 to 255. The keyboard does not go idle by itself while the pc sends it frames |
 | 6 | 1 | mode: 0 = every key the colour at offset 14, 1 = the colours of report `17` |
 | 7 | 1 | effect: 0 off, 1 fully lit, 2 blinking, 3 breathing, 4 heartbeat, 10 fade (a key lights up when pressed). 5 to 9 are equalizer, ripple, wave, heatmap and game preset, which Swarm drew from the pc |
 | 8 | 1 | unknown, 0 |
@@ -81,6 +81,16 @@ The second half of `09` is the Easy-Shift side, checked by hand: Easy-Shift + T1
 | 14 | 6 | colour for mode 0: red, green, blue, 16 bit each (see below) |
 | 20 | 10 | unused |
 | 30 | 2 | checksum |
+
+## Brightness
+
+Report `0d` byte 3 is the brightness, 0 to 5, and that is all the firmware has (1.31): its own brightness key counts 0 to 5 and starts over, a byte above 5 is taken as 5. The step becomes the current setting of the three led driver chips (`7f8c`: register 3 of the chips at `aa`, `ac`, `a8`, a 4 bit field set to 0, 3, 6, 9, 12 or 15). So 5 is the most the chips give, and with a colour of pwm 63 and step 15 on top nothing is held back anywhere. A real one at "255" had exactly that stored: `05` and `3f 0f` for blue.
+
+Everything between the steps rockcat does in the colours: the step at or above what was asked for, and every colour dimmed by the rest (0.8 to 1 from step 1 on), as light (pwm x step) and not as colour value. 140 of 255 is step 3 with a full blue stored as `3a 0f`, 60 is step 2 with `3b 09`. What was asked for is kept on the pc (`brightness` per profile in the host settings), the keyboard only knows the step. If the step no longer fits what the pc remembers (the brightness key, another program), the step counts and nothing in between. A colour read back through a dimmed profile can be off by a few of 255.
+
+Frames from the pc go through the same chips, so the step of the active profile dims them too. Report `13` could override that: `[13 08 mode 00 flag step ..]`, with `flag` set the firmware takes `step` instead of the profile's while the pc owns the leds (`c2ac` / `c2bc`, read back in bytes 4 and 5). rockcat leaves it alone so the brightness key keeps working, lets the keyboard do its step and dims a frame only by what falls between the steps (looked up when the leds are taken). Before, the engine dimmed frames by the whole setting on top of the keyboard's step, so everything the pc drew was dimmed twice below full brightness.
+
+The colour table (`COLOUR_TO_HARDWARE`) is no straight line: it turns a colour value into light the way a screen does, 128 comes out at 22 % of full. The Vulcans take their values as they are, 128 is half there. So anything that is not a full colour looks darker on this keyboard than on those.
 
 ## Colours
 
@@ -117,6 +127,8 @@ Report `17` is `[17 ef profile]`, those 228 bytes, 6 more bytes (1 unknown, 5 un
 On the keyboard here that gives about 37 frames a second (`rockcat-cli direct demo`), every frame confirmed.
 
 ## Effects the pc draws
+
+The engine no longer needs one of those numbers in the keyboard (MK FX). Seen on a real one: with plain "fully lit" stored and the pc owning the leds (report `13`), key presses came in as `03 00 fb ..` all the same. The firmware agrees: taking the leds sets the flag that makes it report keys (`7754`, `8818`, the flag is checked at `6fd0`), whatever the effect byte says. So the keyboard keeps an effect of its own as the fallback while the engine draws ("Enable Effects Engine" in the gui, `engine_over_any` in the device table). Whether a stored blinking or breathing shows through the engine's picture nobody has looked at yet. The numbers below are still read as "the engine is on" when a profile has them.
 
 Effect 5 to 9 in report `0d` mean "the pc draws this": equalizer, ripple, wave, heatmap, game preset. The keyboard shows nothing of its own for them and starts reporting key presses (see Events). rockcat's lighting engine (`src/lib/engine.cpp`, `run_keyboard`, the effects themselves in `src/lib/kb_effects.cpp`) draws wave, ripple, heatmap and equalizer under their own numbers, and two effects ROCCAT never had, fire and drip. Those two have no number on the keyboard: it gets told 9 (game preset, which shows nothing and makes it report key presses) and which effect it really is stays in the config file on the pc. The engine watches the active profile, takes the leds when one of these is set and gives them back for anything else. It runs inside the gui (window or tray) or as `rockcat-cli --device 2fda engine`. Each effect has settings (speed, colours, ...) that live on the pc as well, `rockcat_effect_options()` lists them.
 

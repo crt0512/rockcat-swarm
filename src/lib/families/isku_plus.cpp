@@ -270,7 +270,7 @@ struct isku_plus_profile final : rockcat_profile {
             l[L_SPEED] = static_cast<uint8_t>(value - 1);
             break;
         case ROCKCAT_SET_IDLE_MINUTES:
-            if (value < 0 || value > 255)
+            if (value < 1 || value > 255)
                 return ROCKCAT_ERR_ARGUMENT;
             l[L_SLEEP_AFTER] = static_cast<uint8_t>(value);
             break;

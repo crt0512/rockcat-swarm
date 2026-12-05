@@ -26,8 +26,16 @@ void put16(uint8_t *p, uint16_t v);
 // a macro the way the Kova 2016 and the Ryos MK FX keep it: too big for one report, so it travels as two halves of 1024 bytes
 // in the same report id. reading wants [04 profile|10 slot] and [04 profile|20 slot] in front, writing just sends [id 01 ...] and [id 02 ...]
 // a slot nobody ever wrote to comes back as an empty macro and not as an error
-int macro_halves_read(rockcat_device *dev, uint8_t report, int profile, int slot, rockcat_macro *m);
-int macro_halves_write(rockcat_device *dev, uint8_t report, const rockcat_macro &m);
+// form = a mouse that does it a bit differently (the Tyon), nullptr = the Kova way
+struct macro_form {
+    // the names are 24 unused bytes, 24 of set name and 24 of macro name instead of 40 and 32. the rest sits where it always does
+    bool short_names;
+    // the device says "ready" long before it is done flashing a half, so thats how long to leave it alone after the first
+    // and after the second one. 0 = believe the status report
+    int half_delay_ms, done_delay_ms;
+};
+int macro_halves_read(rockcat_device *dev, uint8_t report, int profile, int slot, rockcat_macro *m, const macro_form *form = nullptr);
+int macro_halves_write(rockcat_device *dev, uint8_t report, const rockcat_macro &m, const macro_form *form = nullptr);
 
 // the same macro as one report (Sova and friends): [id size16 macro... sum sum], 2002 bytes. reading wants [04 profile slot] in front
 constexpr size_t MACRO_SINGLE_SIZE = 3 + 77 + 4 * ROCKCAT_MACRO_KEYSTROKES + 2;

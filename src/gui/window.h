@@ -20,6 +20,10 @@ void rockcat_window_pick_effect(GtkWidget *window, int effect);
 /* Picks that key (its input number) on the key assignment page of a keyboard. For scripts too. */
 void rockcat_window_pick_key(GtkWidget *window, int input);
 
+/* Opens the macro manager, as the three dots menu does. And the window of it, NULL while it is not open. */
+void rockcat_window_open_macros(GtkWidget *window);
+GtkWidget *rockcat_window_macros(void);
+
 /* Adds the debug menu (pretend devices to plug in) to the header. */
 void rockcat_window_set_debug(GtkWidget *window, bool on);
 

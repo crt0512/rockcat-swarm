@@ -1,5 +1,5 @@
-// the Advanced settings page: debounce, angle snapping, left handed and sensor calibration where the device has them,
-// and the raw profile for everybody
+// the Advanced settings page: debounce, angle snapping, left handed, sensitivity, sensor and paddle calibration where the
+// device has them, and the raw profile for everybody
 
 #include "../app.h"
 
@@ -97,6 +97,7 @@ struct calib_state {
     bool polling = false; // a look at how far it is is on the device thread
     int pending = 0;      // jobs on the device thread that come back to this
     bool closed = false;  // the dialog is gone, the last job to come back deletes this
+    bool still = false;   // a mouse that has to lie still while it is calibrated (Tyon)
 };
 
 namespace {
@@ -167,7 +168,9 @@ gboolean calib_tick(gpointer data)
             return;
         calib_stop_timer(c);
         gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(c->progress), 1.0);
-        calib_set_text(c, "Calibration complete. Save it to the mouse, or discard it to keep the previous calibration.");
+        calib_set_text(c, c->still ? "Calibration complete, the mouse is trying it out: move it around. Save it to the mouse, "
+                                     "or discard it to keep the previous calibration."
+                                   : "Calibration complete. Save it to the mouse, or discard it to keep the previous calibration.");
         gtk_widget_set_sensitive(c->save, TRUE);
         gtk_widget_set_sensitive(c->discard, TRUE);
     });
@@ -190,7 +193,8 @@ void on_calib_start(GtkButton *, gpointer data)
         }
         c->running = true;
         c->ticks = 0;
-        calib_set_text(c, "Calibrating\u2026 keep moving the mouse in large circles and figure-eights.");
+        calib_set_text(c, c->still ? "Calibrating\u2026 dont touch the mouse."
+                                   : "Calibrating\u2026 keep moving the mouse in large circles and figure-eights.");
         c->timer = g_timeout_add(100, calib_tick, c);
     });
 }
@@ -241,10 +245,13 @@ void on_calibrate(GtkButton *, gpointer data)
         return;
     // (the Nyth wants slow circles, roccat-tools says so. it takes about 8 s there)
     const bool nyth = s->caps && std::strcmp(s->caps->family, "nyth") == 0;
+    // (the Tyon takes pictures of the surface with its sensor and has to lie still for them)
+    const bool still = s->caps && std::strcmp(s->caps->family, "tyon") == 0;
     auto *c = new calib_state;
     c->app = s;
     c->dev = s->dev;
     c->gen = s->dev_gen;
+    c->still = still;
     c->dialog = gtk_dialog_new();
     gtk_window_set_title(GTK_WINDOW(c->dialog), "Sensor calibration");
     gtk_window_set_transient_for(GTK_WINDOW(c->dialog), GTK_WINDOW(s->window));
@@ -254,8 +261,10 @@ void on_calibrate(GtkButton *, gpointer data)
     GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(c->dialog));
     gtk_container_set_border_width(GTK_CONTAINER(area), 16);
     gtk_box_set_spacing(GTK_BOX(area), 12);
-    gtk_box_pack_start(GTK_BOX(area), title_label(nyth ? "TRACKING CONTROL UNIT" : "TRACKING & DISTANCE CONTROL UNIT"), FALSE, FALSE, 0);
-    c->text = label(nyth ? "Put the mouse on the surface you play on. Press START, then keep moving the mouse "
+    gtk_box_pack_start(GTK_BOX(area), title_label(nyth || still ? "TRACKING CONTROL UNIT" : "TRACKING & DISTANCE CONTROL UNIT"), FALSE, FALSE, 0);
+    c->text = label(still ? "Put the mouse on the surface you play on and take your hand off it. Press START and "
+                            "leave the mouse alone until calibration completes (a few seconds)."
+                    : nyth ? "Put the mouse on the surface you play on. Press START, then keep moving the mouse "
                            "in slow circles until calibration completes (about 10 s)."
                          : "Put the mouse on the surface you play on. Press START, then keep moving the mouse "
                            "in large circles and figure-eights until calibration completes (about 10-20 s).");
@@ -279,6 +288,218 @@ void on_calibrate(GtkButton *, gpointer data)
     g_signal_connect(c->discard, "clicked", G_CALLBACK(on_calib_discard), c);
     g_signal_connect(c->dialog, "destroy", G_CALLBACK(on_calib_destroy), c);
     gtk_widget_show_all(c->dialog);
+}
+
+// the paddle calibration dialog (Tyon): the library says which of the three steps it is at and how far along, this
+// shows it. closing the dialog any other way than SAVE leaves the mouse as it was
+struct paddle_state {
+    app_state *app;
+    rockcat_device *dev;
+    int gen;
+    GtkWidget *dialog, *text, *progress, *where, *start, *save;
+    guint timer = 0;
+    int ticks = 0, heard = 0;
+    bool running = false, polling = false, closed = false;
+    int pending = 0;
+};
+
+namespace {
+
+void paddle_job(paddle_state *c, std::function<void()> work, std::function<void()> done)
+{
+    ++c->pending;
+    device_job(c->app, std::move(work), [c, done] {
+        --c->pending;
+        if (!c->closed && done)
+            done();
+        else if (c->closed && c->pending == 0)
+            delete c;
+    }, false);
+}
+
+void paddle_stop_timer(paddle_state *c)
+{
+    if (c->timer)
+        g_source_remove(c->timer);
+    c->timer = 0;
+}
+
+// stopped without a result: the mouse goes out of calibration and keeps what it had
+void paddle_give_up(paddle_state *c, const char *why)
+{
+    paddle_stop_timer(c);
+    c->running = false;
+    rockcat_device *dev = c->dev;
+    if (c->gen == c->app->dev_gen)
+        paddle_job(c, [dev] { rockcat_paddle_calibration_finish(dev, 0); }, {});
+    gtk_label_set_text(GTK_LABEL(c->text), why);
+    gtk_widget_set_sensitive(c->start, TRUE);
+}
+
+} // namespace
+
+gboolean paddle_tick(gpointer data)
+{
+    auto *c = static_cast<paddle_state *>(data);
+    if (c->polling)
+        return G_SOURCE_CONTINUE;
+    if (c->gen != c->app->dev_gen) {
+        c->timer = 0;
+        c->running = false;
+        gtk_label_set_text(GTK_LABEL(c->text), "The mouse is gone, calibration stopped.");
+        return G_SOURCE_REMOVE;
+    }
+    ++c->ticks;
+    c->polling = true;
+    struct poll { int r = ROCKCAT_OK; rockcat_paddle pad{}; };
+    auto got = std::make_shared<poll>();
+    rockcat_device *dev = c->dev;
+    paddle_job(c, [dev, got] { got->r = rockcat_paddle_calibration_poll(dev, &got->pad); }, [c, got] {
+        c->polling = false;
+        if (!c->running)
+            return;
+        const rockcat_paddle &pad = got->pad;
+        c->heard += pad.position >= 0;
+        if (got->r != ROCKCAT_OK) {
+            paddle_give_up(c, "Could not read the paddle. Nothing was changed.");
+        } else if (c->ticks > 30 && !c->heard) {
+            paddle_give_up(c, "The mouse sends no paddle positions. Nothing was changed.");
+        } else if (c->ticks > 600) {
+            paddle_give_up(c, "That took too long. Nothing was changed.");
+        } else if (pad.phase == ROCKCAT_PADDLE_DONE) {
+            paddle_stop_timer(c);
+            gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(c->progress), 1.0);
+            char msg[160];
+            std::snprintf(msg, sizeof msg, "Done: rest %d, up %d, down %d. Save it to the mouse, or close this to keep what it had.",
+                          pad.rest, pad.up, pad.down);
+            gtk_label_set_text(GTK_LABEL(c->text), msg);
+            gtk_widget_set_sensitive(c->save, TRUE);
+        } else {
+            static const char *const what[] = {"Take your thumb off the paddle.", "Push the paddle all the way up and hold it there.",
+                                               "Push the paddle all the way down and hold it there."};
+            gtk_label_set_text(GTK_LABEL(c->text), what[pad.phase]);
+            gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(c->progress), pad.progress / 100.0);
+        }
+        if (pad.position >= 0)
+            gtk_level_bar_set_value(GTK_LEVEL_BAR(c->where), pad.position);
+    });
+    return G_SOURCE_CONTINUE;
+}
+
+void on_paddle_start(GtkButton *, gpointer data)
+{
+    auto *c = static_cast<paddle_state *>(data);
+    if (c->gen != c->app->dev_gen)
+        return;
+    gtk_widget_set_sensitive(c->start, FALSE);
+    gtk_widget_set_sensitive(c->save, FALSE);
+    rockcat_device *dev = c->dev;
+    auto r = std::make_shared<int>(ROCKCAT_OK);
+    paddle_job(c, [dev, r] { *r = rockcat_paddle_calibration_start(dev); }, [c, r] {
+        if (*r != ROCKCAT_OK) {
+            gtk_label_set_text(GTK_LABEL(c->text), rockcat_strerror(*r));
+            gtk_widget_set_sensitive(c->start, TRUE);
+            return;
+        }
+        c->running = true;
+        c->ticks = c->heard = 0;
+        c->timer = g_timeout_add(100, paddle_tick, c);
+    });
+}
+
+void on_paddle_save(GtkButton *, gpointer data)
+{
+    auto *c = static_cast<paddle_state *>(data);
+    if (c->gen != c->app->dev_gen) {
+        gtk_widget_destroy(c->dialog);
+        return;
+    }
+    gtk_widget_set_sensitive(c->save, FALSE);
+    rockcat_device *dev = c->dev;
+    auto r = std::make_shared<int>(ROCKCAT_OK);
+    paddle_job(c, [dev, r] { *r = rockcat_paddle_calibration_finish(dev, 1); }, [c, r] {
+        c->running = false;
+        if (*r != ROCKCAT_OK)
+            report_error(c->app, "Paddle calibration", *r);
+        else
+            set_status(c->app, "Paddle calibration saved", "connected");
+        gtk_widget_destroy(c->dialog);
+    });
+}
+
+void on_paddle_destroy(GtkWidget *, gpointer data)
+{
+    auto *c = static_cast<paddle_state *>(data);
+    paddle_stop_timer(c);
+    // closed before SAVE: out of calibration, the mouse keeps what it had
+    if (c->running && c->gen == c->app->dev_gen) {
+        rockcat_device *dev = c->dev;
+        device_job(c->app, [dev] { rockcat_paddle_calibration_finish(dev, 0); }, {}, false);
+    }
+    c->running = false;
+    c->closed = true;
+    if (c->pending == 0)
+        delete c;
+}
+
+void on_paddle_calibrate(GtkButton *, gpointer data)
+{
+    auto *s = static_cast<app_state *>(data);
+    if (!s->dev)
+        return;
+    auto *c = new paddle_state;
+    c->app = s;
+    c->dev = s->dev;
+    c->gen = s->dev_gen;
+    c->dialog = gtk_dialog_new();
+    gtk_window_set_title(GTK_WINDOW(c->dialog), "Paddle calibration");
+    gtk_window_set_transient_for(GTK_WINDOW(c->dialog), GTK_WINDOW(s->window));
+    gtk_window_set_modal(GTK_WINDOW(c->dialog), TRUE);
+    gtk_window_set_default_size(GTK_WINDOW(c->dialog), 460, -1);
+    add_class(c->dialog, "rockcat");
+    GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(c->dialog));
+    gtk_container_set_border_width(GTK_CONTAINER(area), 16);
+    gtk_box_set_spacing(GTK_BOX(area), 12);
+    gtk_box_pack_start(GTK_BOX(area), title_label("X-CELERATOR PADDLE"), FALSE, FALSE, 0);
+    c->text = label("The mouse learns where the paddle rests and how far it goes up and down. Press START and do what it "
+                    "says here, three steps of a few seconds. The paddle does nothing else meanwhile.");
+    gtk_label_set_line_wrap(GTK_LABEL(c->text), TRUE);
+    gtk_box_pack_start(GTK_BOX(area), c->text, FALSE, FALSE, 0);
+    c->progress = gtk_progress_bar_new();
+    gtk_box_pack_start(GTK_BOX(area), c->progress, FALSE, FALSE, 0);
+    // where the paddle is right now, so one sees the mouse listening
+    c->where = gtk_level_bar_new_for_interval(0, 255);
+    gtk_widget_set_tooltip_text(c->where, "Where the paddle is right now");
+    gtk_box_pack_start(GTK_BOX(area), c->where, FALSE, FALSE, 0);
+    GtkWidget *bb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    c->start = gtk_button_new_with_label("START");
+    add_class(c->start, "suggested-action");
+    c->save = gtk_button_new_with_label("SAVE");
+    gtk_widget_set_sensitive(c->save, FALSE);
+    gtk_box_pack_start(GTK_BOX(bb), c->start, FALSE, FALSE, 0);
+    gtk_box_pack_end(GTK_BOX(bb), c->save, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(area), bb, FALSE, FALSE, 0);
+    g_signal_connect(c->start, "clicked", G_CALLBACK(on_paddle_start), c);
+    g_signal_connect(c->save, "clicked", G_CALLBACK(on_paddle_save), c);
+    g_signal_connect(c->dialog, "destroy", G_CALLBACK(on_paddle_destroy), c);
+    gtk_widget_show_all(c->dialog);
+}
+
+// y follows x until it is given a slider of its own
+void on_sens_split_toggled(GtkToggleButton *b, gpointer data)
+{
+    auto *s = static_cast<app_state *>(data);
+    const bool split = gtk_toggle_button_get_active(b);
+    gtk_widget_set_sensitive(s->sens_y, split);
+    if (!split)
+        gtk_range_set_value(GTK_RANGE(s->sens_y), gtk_range_get_value(GTK_RANGE(s->sens_x)));
+}
+
+void on_sens_x_changed(GtkRange *r, gpointer data)
+{
+    auto *s = static_cast<app_state *>(data);
+    if (s->sens_split && !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(s->sens_split)))
+        gtk_range_set_value(GTK_RANGE(s->sens_y), gtk_range_get_value(r));
 }
 
 GtkWidget *build_advanced_page(app_state *s)
@@ -319,6 +540,31 @@ GtkWidget *build_advanced_page(app_state *s)
         gtk_box_pack_start(GTK_BOX(lb), s->left_handed, FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(lb), label("Swap what the mouse takes for its left and right side", "rc-hint"), FALSE, FALSE, 0);
         place(box_panel("LEFT HANDED", lb));
+    }
+    if (has_setting(s, ROCKCAT_SET_SENSITIVITY_X)) {
+        GtkWidget *grid = gtk_grid_new();
+        gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
+        gtk_grid_set_row_spacing(GTK_GRID(grid), 4);
+        auto slider = [] {
+            GtkWidget *w = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, -5, 5, 1);
+            gtk_scale_set_value_pos(GTK_SCALE(w), GTK_POS_RIGHT);
+            gtk_scale_add_mark(GTK_SCALE(w), 0, GTK_POS_BOTTOM, nullptr);
+            gtk_widget_set_hexpand(w, TRUE);
+            return w;
+        };
+        s->sens_x = slider();
+        s->sens_y = slider();
+        s->sens_split = gtk_check_button_new_with_label("Y on its own");
+        gtk_widget_set_tooltip_text(s->sens_split, "Another sensitivity up and down than left and right");
+        gtk_grid_attach(GTK_GRID(grid), label("X", "rc-hint"), 0, 0, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), s->sens_x, 1, 0, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), label("Y", "rc-hint"), 0, 1, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), s->sens_y, 1, 1, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), s->sens_split, 1, 2, 1, 1);
+        // before the auto-apply hooks see them, so y has moved along by the time the profile gets written
+        g_signal_connect(s->sens_x, "value-changed", G_CALLBACK(on_sens_x_changed), s);
+        g_signal_connect(s->sens_split, "toggled", G_CALLBACK(on_sens_split_toggled), s);
+        place(box_panel("SENSITIVITY", grid));
     }
     // one box alone in its row takes the whole row instead of leaving half of it empty
     if (small % 2 == 1 && last)
@@ -366,6 +612,16 @@ GtkWidget *build_advanced_page(app_state *s)
                                               "Set by the mouse for all profiles, right away.", "rc-hint"),
                            FALSE, FALSE, 0);
         gtk_grid_attach(GTK_GRID(page), box_panel("LIFT-OFF DISTANCE (DCU)", lb), 0, row++, 2, 1);
+    }
+    if (caps->features & ROCKCAT_HAS_PADDLE) {
+        GtkWidget *pb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        GtkWidget *go = gtk_button_new_with_label("CALIBRATE PADDLE…");
+        g_signal_connect(go, "clicked", G_CALLBACK(on_paddle_calibrate), s);
+        gtk_box_pack_start(GTK_BOX(pb), go, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(pb), label("Teaches the mouse where the thumb paddle rests and how far it goes. "
+                                              "Worth doing when the paddle drifts or does not reach its ends.", "rc-hint"),
+                           FALSE, FALSE, 0);
+        gtk_grid_attach(GTK_GRID(page), box_panel("PADDLE (X-CELERATOR)", pb), 0, row++, 2, 1);
     }
     return page;
 }

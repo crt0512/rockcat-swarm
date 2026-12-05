@@ -49,7 +49,9 @@ uint8_t current_effect(app_state *s)
     // no effects to choose from (Isku): the light is simply on
     if (!s->effect)
         return ROCKCAT_EFFECT_FULLY_LIT;
-    int e = combo_type(s->effect);
+    // with the effects engine on, what shows is what the engine draws
+    const bool engine = s->fx_on && s->fx_effect && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(s->fx_on));
+    int e = combo_type(engine ? s->fx_effect : s->effect);
     return e < 0 ? 0 : static_cast<uint8_t>(e);
 }
 
@@ -106,31 +108,35 @@ bool pc_only(app_state *s, int effect)
     return s->caps && effect >= 0 && effect < 32 && ((s->caps->software_effects >> effect) & 1);
 }
 
-bool engine_rendered(app_state *s)
+bool engine_draws(app_state *s)
 {
-    if (!s->render_engine)
-        return false;
-    return pc_only(s, current_effect(s)) || gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(s->render_engine));
+    if (s->fx_on && s->fx_effect && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(s->fx_on)))
+        return combo_type(s->fx_effect) >= 0;
+    return pc_only(s, current_effect(s));
 }
 
+bool engine_rendered(app_state *s)
+{
+    return engine_draws(s);
+}
+
+// the AIMO theme, the Easy-Shift colour and the clock of the preview of a Kone AIMO. changes no control that auto
+// apply listens to: this runs after every read of the profile, and a control it switched would write it again
 void update_effect_ui(app_state *s)
 {
-    // everything in here is about the engine and the AIMO theme, a device with neither has nothing to update
-    if (!s->render_engine)
+    if (!is_kone(s))
         return;
-    bool only_engine = pc_only(s, current_effect(s));
-    if (only_engine && !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(s->render_engine)))
-        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(s->render_engine), TRUE);
-    gtk_widget_set_sensitive(s->render_engine, !only_engine);
-    bool software = engine_rendered(s);
+    bool software = engine_draws(s);
     bool aimo = current_effect(s) == ROCKCAT_EFFECT_AIMO;
-    gtk_label_set_text(GTK_LABEL(s->shift_hint),
-                       software ? "Shown by the rockcat engine while Easy-Shift[+] is held."
-                                : "This effect is drawn by the mouse, which always shows its built-in light blue "
-                                  "(#059cfa, hard-coded in the firmware). Turning this on switches the profile to "
-                                  "\"Render with rockcat engine\".");
-    gtk_widget_set_sensitive(s->theme, aimo);
-    gtk_widget_set_sensitive(s->colors_panel, !aimo);
+    if (s->shift_hint)
+        gtk_label_set_text(GTK_LABEL(s->shift_hint),
+                           software ? "Shown by the Effects Engine while Easy-Shift[+] is held."
+                                    : "This effect is drawn by the mouse, which always shows its built-in light blue "
+                                      "(#059cfa, hard-coded in the firmware). Turning this on switches the Effects Engine on.");
+    if (s->theme)
+        gtk_widget_set_sensitive(s->theme, aimo);
+    if (s->colors_panel)
+        gtk_widget_set_sensitive(s->colors_panel, !aimo);
     if (software && !s->preview_source)
         s->preview_source = g_timeout_add(40, preview_tick, s);
     else if (!software && s->preview_source) {
@@ -153,29 +159,78 @@ void on_fx_option(GtkWidget *w, gpointer data)
         GdkRGBA c;
         gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(w), &c);
         value = (static_cast<int>(c.red * 255 + 0.5) << 16) | (static_cast<int>(c.green * 255 + 0.5) << 8) | static_cast<int>(c.blue * 255 + 0.5);
+    } else if (GTK_IS_FILE_CHOOSER(w)) {
+        // a file: text, and not a number like the others
+        gchar *file = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(w));
+        int slot = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "rc-slot"));
+        rockcat_effect_text_set(s->info.product_id, static_cast<uint8_t>(s->edit_profile | slot), effect, key, file ? file : "");
+        g_free(file);
+        return;
+    } else if (GTK_IS_SPIN_BUTTON(w)) {
+        // typed in minutes, kept in seconds
+        value = static_cast<int>(gtk_spin_button_get_value(GTK_SPIN_BUTTON(w)) * 60 + 0.5);
     } else if (GTK_IS_RANGE(w)) {
         value = static_cast<int>(gtk_range_get_value(GTK_RANGE(w)) + 0.5);
     } else if (GTK_IS_COMBO_BOX(w)) {
-        value = gtk_combo_box_get_active(GTK_COMBO_BOX(w));
+        // (the id is the number of the choice, some may be left out of the list)
+        const gchar *id = gtk_combo_box_get_active_id(GTK_COMBO_BOX(w));
+        value = id ? std::atoi(id) : gtk_combo_box_get_active(GTK_COMBO_BOX(w));
     } else if (GTK_IS_TOGGLE_BUTTON(w)) {
         value = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w));
     }
     // which profile slot: the profile, or the Easy-Shift layer of it (profile | ROCKCAT_SHIFT_LAYER)
     int slot = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "rc-slot"));
     rockcat_effect_option_set(s->info.product_id, static_cast<uint8_t>(s->edit_profile | slot), effect, key, value);
+    // a choice or a box decides which of the other settings count: the box gets made again with only those. later,
+    // the control that called this is still in the middle of its signal
+    if (GTK_IS_COMBO_BOX(w) || (GTK_IS_TOGGLE_BUTTON(w) && !GTK_IS_COLOR_BUTTON(w)))
+        g_idle_add(
+            [](gpointer d) {
+                auto *app = static_cast<app_state *>(d);
+                show_fx_options(app);
+                show_es_options(app);
+                return G_SOURCE_REMOVE;
+            },
+            s);
+}
+
+// under the settings of an effect that plays a file: what the engine had to say about the file, looked up once a
+// second for as long as the label is there (the engine may be another program, the config file is how it tells)
+struct file_note {
+    app_state *app;
+    GtkWidget *label;
+    int effect, slot;
+    guint timer;
+};
+
+gboolean file_note_tick(gpointer data)
+{
+    auto *n = static_cast<file_note *>(data);
+    char text[512] = "";
+    rockcat_effect_text_get(n->app->info.product_id, static_cast<uint8_t>(n->app->edit_profile | n->slot), n->effect, "error", text, sizeof text);
+    gtk_label_set_text(GTK_LABEL(n->label), text);
+    gtk_widget_set_visible(n->label, text[0] != 0);
+    return G_SOURCE_CONTINUE;
+}
+
+void file_note_gone(gpointer data, GObject *)
+{
+    auto *n = static_cast<file_note *>(data);
+    g_source_remove(n->timer);
+    delete n;
 }
 
 // fills a box with one control for every setting the library lists for that effect (or for the idle animation, which
 // is asked for the same way). built from the list, so a new setting shows up here without anybody touching the gui.
 // says how many there were
-int fill_options(app_state *s, GtkWidget *box, int effect, int slot = 0)
+int fill_options(app_state *s, GtkWidget *box, int effect, int slot = 0, const char *skip = nullptr)
 {
     GList *old = gtk_container_get_children(GTK_CONTAINER(box));
     for (GList *c = old; c; c = c->next)
         gtk_widget_destroy(GTK_WIDGET(c->data));
     g_list_free(old);
     const rockcat_effect_option *options = nullptr;
-    int n = rockcat_effect_options(effect, &options);
+    int n = rockcat_effect_options_for(s->caps, effect, &options);
     if (n <= 0)
         return 0;
     bool busy = s->updating;
@@ -183,18 +238,41 @@ int fill_options(app_state *s, GtkWidget *box, int effect, int slot = 0)
     GtkWidget *grid = gtk_grid_new();
     gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
     gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
+    bool has_file = false;
     for (int i = 0; i < n; ++i) {
         const rockcat_effect_option &o = options[i];
+        // (one that has a control of its own somewhere else)
+        if (skip && std::strcmp(o.key, skip) == 0)
+            continue;
         // a colour means nothing to a board that only knows on and off, the brightness ones still do
         if (o.kind == ROCKCAT_OPTION_COLOR && one_colour(s))
             continue;
         // which colours a wave or a fire takes, the engine decides that for these boards (see engine.cpp, fit)
         if (one_colour(s) && std::strcmp(o.key, "colours") == 0)
             continue;
+        // one that does nothing with the others as they are (a colour for "one colour" while key colours are picked)
+        if (!rockcat_effect_option_applies(s->caps, s->info.product_id, static_cast<uint8_t>(s->edit_profile | slot), effect, o.key))
+            continue;
+        // "Volume only" of the equalizer on such a board: no colours, no rainbow. the way it shows stays (brightness or
+        // a bar, the colour ways become brightness, see engine.cpp fit)
+        if (one_colour(s) && std::strncmp(o.key, "v_", 2) == 0 && std::strcmp(o.key, "v_fade") != 0 &&
+            std::strcmp(o.key, "v_floor") != 0 && std::strcmp(o.key, "v_style") != 0)
+            continue;
         int value = rockcat_effect_option_get(s->info.product_id, static_cast<uint8_t>(s->edit_profile | slot), effect, o.key);
         GtkWidget *w = nullptr;
-        const char *signal = "value-changed";
-        switch (o.kind) {
+        const char *signal = "value-changed", *text = o.label;
+        // how long until the board goes idle: a number to type, in minutes, and half a minute is 0.5. a slider over
+        // half an hour of seconds was no way to pick either 20 seconds or 20 minutes
+        const bool minutes = o.kind == ROCKCAT_OPTION_RANGE && std::strcmp(o.key, "idle_after") == 0;
+        switch (minutes ? -1 : static_cast<int>(o.kind)) {
+        case -1:
+            w = gtk_spin_button_new_with_range(o.min / 60.0, o.max / 60.0, 0.5);
+            gtk_spin_button_set_digits(GTK_SPIN_BUTTON(w), 2);
+            gtk_spin_button_set_value(GTK_SPIN_BUTTON(w), value / 60.0);
+            gtk_widget_set_tooltip_text(w, "Minutes without a key press. 0.5 is half a minute, 0.1 is six seconds");
+            gtk_widget_set_halign(w, GTK_ALIGN_START);
+            text = "After minutes";
+            break;
         case ROCKCAT_OPTION_RANGE:
             w = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, o.min, o.max, 1);
             gtk_scale_set_value_pos(GTK_SCALE(w), GTK_POS_RIGHT);
@@ -214,17 +292,52 @@ int fill_options(app_state *s, GtkWidget *box, int effect, int slot = 0)
             gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w), value != 0);
             signal = "toggled";
             break;
+        case ROCKCAT_OPTION_FILE: {
+            w = gtk_file_chooser_button_new(o.label, GTK_FILE_CHOOSER_ACTION_OPEN);
+            if (o.choices && *o.choices) {
+                GtkFileFilter *only = gtk_file_filter_new();
+                gtk_file_filter_set_name(only, o.choices);
+                gtk_file_filter_add_pattern(only, o.choices);
+                gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(w), only);
+            }
+            char file[1024] = "";
+            if (rockcat_effect_text_get(s->info.product_id, static_cast<uint8_t>(s->edit_profile | slot), effect, o.key, file, sizeof file) > 0)
+                gtk_file_chooser_set_filename(GTK_FILE_CHOOSER(w), file);
+            gtk_widget_set_hexpand(w, TRUE);
+            signal = "file-set";
+            has_file = true;
+            break;
+        }
         case ROCKCAT_OPTION_CHOICE: {
+            // only the choices that mean something on this device (no rainbow on a board with one colour). the id is
+            // the number the library knows the choice by, so leaving some out does not shift the others
             w = gtk_combo_box_text_new();
             gchar **names = g_strsplit(o.choices ? o.choices : "", "|", -1);
-            for (gchar **name = names; *name; ++name)
-                gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(w), *name);
+            int shown = 0;
+            for (int n = 0; names[n]; ++n) {
+                if (!rockcat_effect_choice_applies(s->caps, effect, o.key, n))
+                    continue;
+                char id[16];
+                std::snprintf(id, sizeof id, "%d", n);
+                gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(w), id, names[n]);
+                ++shown;
+            }
             g_strfreev(names);
-            gtk_combo_box_set_active(GTK_COMBO_BOX(w), value);
+            char id[8];
+            std::snprintf(id, sizeof id, "%d", value);
+            if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(w), id))
+                gtk_combo_box_set_active(GTK_COMBO_BOX(w), 0);
+            // nothing left to choose between: no control at all
+            if (shown < 2) {
+                gtk_widget_destroy(w);
+                w = nullptr;
+            }
             signal = "changed";
             break;
         }
         }
+        if (!w)
+            continue;
         g_object_set_data(G_OBJECT(w), "rc-key", const_cast<char *>(o.key));
         g_object_set_data(G_OBJECT(w), "rc-effect", GINT_TO_POINTER(effect));
         g_object_set_data(G_OBJECT(w), "rc-slot", GINT_TO_POINTER(slot));
@@ -233,12 +346,32 @@ int fill_options(app_state *s, GtkWidget *box, int effect, int slot = 0)
         if (o.kind == ROCKCAT_OPTION_TOGGLE) {
             gtk_grid_attach(GTK_GRID(grid), w, 0, i, 2, 1);
         } else {
-            GtkWidget *name = label(o.label);
+            GtkWidget *name = label(text);
             gtk_label_set_line_wrap(GTK_LABEL(name), TRUE);
             gtk_label_set_max_width_chars(GTK_LABEL(name), 16);
             gtk_grid_attach(GTK_GRID(grid), name, 0, i, 1, 1);
             gtk_grid_attach(GTK_GRID(grid), w, 1, i, 1, 1);
         }
+    }
+    if (has_file) {
+        auto *note = new file_note{s, label("", "rc-hint"), effect, slot, 0};
+        gtk_label_set_line_wrap(GTK_LABEL(note->label), TRUE);
+        gtk_label_set_max_width_chars(GTK_LABEL(note->label), 40);
+        gtk_label_set_selectable(GTK_LABEL(note->label), TRUE);
+        gtk_widget_set_no_show_all(note->label, TRUE);
+        gtk_grid_attach(GTK_GRID(grid), note->label, 0, n, 2, 1);
+        if (effect == ROCKCAT_EFFECT_LUA) {
+            GtkWidget *how = label("render(t, dt) is called for every frame, key(i, down, t) for every key. set(i, r, g, b) and "
+                                   "get(i) change and read a key, keys[i].x / .y say where it sits, hsv(h, s, v) makes a colour, "
+                                   "audio(band) listens (say use_audio = true). The file is read again whenever it changes. "
+                                   "More in docs/lua-effects.md.", "rc-hint");
+            gtk_label_set_line_wrap(GTK_LABEL(how), TRUE);
+            gtk_label_set_max_width_chars(GTK_LABEL(how), 40);
+            gtk_grid_attach(GTK_GRID(grid), how, 0, n + 1, 2, 1);
+        }
+        note->timer = g_timeout_add(1000, file_note_tick, note);
+        g_object_weak_ref(G_OBJECT(note->label), file_note_gone, note);
+        file_note_tick(note);
     }
     gtk_container_add(GTK_CONTAINER(box), grid);
     s->updating = busy;
@@ -301,6 +434,89 @@ static void on_es_effect(GtkComboBox *combo, gpointer data)
     show_es_options(s);
 }
 
+void show_fx_options(app_state *s);
+
+// RESET under the settings of an effect: that effect back to how it comes, on this device and this profile
+void on_fx_reset(GtkButton *, gpointer data)
+{
+    auto *s = static_cast<app_state *>(data);
+    rockcat_effect_options_reset(s->info.product_id, static_cast<uint8_t>(s->edit_profile), current_effect(s));
+    show_fx_options(s);
+}
+
+// RESET ALL: every effect the engine draws and the idle animation, after asking. this device and this profile only,
+// other devices and the other profiles keep theirs
+void on_fx_reset_all(GtkButton *, gpointer data)
+{
+    auto *s = static_cast<app_state *>(data);
+    GtkWidget *ask = gtk_message_dialog_new(GTK_WINDOW(s->window), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
+                                            "Reset the settings of all engine effects?");
+    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(ask),
+                                             "Every effect the Effects Engine draws and its idle animation go back to how they come: speeds, "
+                                             "colours, the picked gif and script. Only for %s, profile %d. Other devices and profiles keep "
+                                             "their settings. This cannot be undone.",
+                                             s->info.name, s->edit_profile + 1);
+    gtk_dialog_add_buttons(GTK_DIALOG(ask), "CANCEL", GTK_RESPONSE_CANCEL, "RESET ALL", GTK_RESPONSE_ACCEPT, nullptr);
+    gtk_dialog_set_default_response(GTK_DIALOG(ask), GTK_RESPONSE_CANCEL);
+    add_class(ask, "rockcat");
+    const bool yes = gtk_dialog_run(GTK_DIALOG(ask)) == GTK_RESPONSE_ACCEPT;
+    gtk_widget_destroy(ask);
+    if (!yes)
+        return;
+    rockcat_effect_options_reset(s->info.product_id, static_cast<uint8_t>(s->edit_profile), ROCKCAT_EFFECT_OPTIONS_ALL);
+    show_fx_options(s);
+    set_status(s, "Engine effect settings of this profile reset", "connected");
+}
+
+// RESET DEVICE: what the device itself keeps about its lights on this profile, back to something plain, after asking.
+// nobody has the factory values of every device, so its the same sensible start for all of them: fully lit, full
+// brightness, every light on in ROCCAT blue, the idle settings the keyboards come with. goes into the profile being
+// edited like any other change, the device gets it with SAVE TO DEVICE (or at once with auto apply)
+void on_light_reset_device(GtkButton *, gpointer data)
+{
+    auto *s = static_cast<app_state *>(data);
+    if (!s->profile || !s->caps)
+        return;
+    GtkWidget *ask = gtk_message_dialog_new(GTK_WINDOW(s->window), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
+                                            "Reset the illumination settings of the device?");
+    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(ask),
+                                             "Effect, speed, brightness, the colours of all lights and what happens when idle go back to "
+                                             "a plain start: fully lit, full brightness, everything on in blue. Only for %s, profile %d. "
+                                             "The Effects Engine and its settings are not touched. The colours you have now are gone "
+                                             "once this is saved to the device.",
+                                             s->info.name, s->edit_profile + 1);
+    gtk_dialog_add_buttons(GTK_DIALOG(ask), "CANCEL", GTK_RESPONSE_CANCEL, "RESET DEVICE", GTK_RESPONSE_ACCEPT, nullptr);
+    gtk_dialog_set_default_response(GTK_DIALOG(ask), GTK_RESPONSE_CANCEL);
+    add_class(ask, "rockcat");
+    const bool yes = gtk_dialog_run(GTK_DIALOG(ask)) == GTK_RESPONSE_ACCEPT;
+    gtk_widget_destroy(ask);
+    if (!yes)
+        return;
+    rockcat_profile *p = s->profile;
+    const rockcat_caps *caps = s->caps;
+    // (whatever a device does not have says so and is skipped)
+    const uint32_t own = caps->effects & ~caps->software_effects;
+    const int plain = (own >> ROCKCAT_EFFECT_FULLY_LIT) & 1 ? ROCKCAT_EFFECT_FULLY_LIT : -1;
+    if (plain >= 0 && rockcat_profile_set_hardware_effect(p, plain) == ROCKCAT_ERR_UNSUPPORTED && !is_kone(s))
+        rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, plain);
+    rockcat_profile_set_int(p, ROCKCAT_SET_BRIGHTNESS, 255);
+    rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT_SPEED, std::min(caps->effect_speed_max, std::max(caps->effect_speed_min, 2)));
+    rockcat_profile_set_int(p, ROCKCAT_SET_COLOR_FLOW, 0);
+    rockcat_profile_set_int(p, ROCKCAT_SET_IDLE_MINUTES, 15);
+    rockcat_profile_set_int(p, ROCKCAT_SET_IDLE_BRIGHTNESS, 102);
+    rockcat_profile_set_int(p, ROCKCAT_SET_IDLE_STYLE, ROCKCAT_IDLE_DIM);
+    rockcat_profile_set_int(p, ROCKCAT_SET_MACRO_FEEDBACK, 1);
+    for (int led = 0; led < caps->led_count; ++led)
+        rockcat_profile_set_led(p, led, rockcat_color{255, 0, 100, 250}, 1);
+    fill(s);
+    update_effect_ui(s);
+    update_view_preview(s);
+    update_keyboard_preview(s);
+    show_fx_options(s);
+    set_status(s, "Illumination reset, press SAVE TO DEVICE to write it", nullptr);
+    schedule_auto_apply(s);
+}
+
 // the boxes with the settings of the effect that is picked, and of the idle animation next to it. called whenever the
 // effect or the profile changes, the controls get made again with the values of that profile
 void show_fx_options(app_state *s)
@@ -308,14 +524,45 @@ void show_fx_options(app_state *s)
     if (!s->fx_panel || !s->effect)
         return;
     const int effect = current_effect(s);
-    const bool ours = pc_only(s, effect);
-    show_panel(s->fx_panel, ours && fill_options(s, s->fx_box, effect) > 0);
-    // what happens when nobody types: the keyboard does it for its own effects, we do it for ours. two boxes, the
-    // one that counts for the picked effect shows
-    if (s->idle_fx_panel)
-        show_panel(s->idle_fx_panel, ours && fill_options(s, s->idle_fx_box, ROCKCAT_EFFECT_OPTIONS_IDLE) > 0);
-    if (s->idle_panel && s->idle_fx_panel)
-        gtk_widget_set_visible(s->idle_panel, !ours);
+    const bool ours = engine_draws(s);
+    const bool any = ours && fill_options(s, s->fx_box, effect) > 0;
+    if (any) {
+        // (fill_options empties the box first, so these get made again with it)
+        // (the one for all effects sits at the very bottom, in the DANGER ZONE)
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        GtkWidget *one = gtk_button_new_with_label("RESET THIS EFFECT");
+        gtk_widget_set_tooltip_text(one, "The settings above back to how they come");
+        g_signal_connect(one, "clicked", G_CALLBACK(on_fx_reset), s);
+        gtk_box_pack_start(GTK_BOX(row), one, FALSE, FALSE, 0);
+        gtk_widget_set_margin_top(row, 10);
+        gtk_container_add(GTK_CONTAINER(s->fx_box), row);
+    }
+    show_panel(s->fx_panel, any);
+    // what happens when nobody types goes with the effect: a keyboard does not go idle by itself while the engine sends
+    // it frames, so with the engine on the engine does that too, and WHEN IDLE (HARDWARE) is what counts without it
+    if (s->idle_fx_panel) {
+        gtk_label_set_text(GTK_LABEL(s->idle_fx_note),
+                           s->idle_panel ? "Handled by this host's Rockcat Swarm along with the effect. Falls back to the hardware one "
+                                           "(WHEN IDLE) if unavailable."
+                                         : "Handled by this host's Rockcat Swarm along with the effect. The keyboard has none of its own.");
+        if (ours)
+            fill_options(s, s->idle_fx_box, ROCKCAT_EFFECT_OPTIONS_IDLE);
+        show_panel(s->idle_fx_panel, ours);
+    }
+    if (s->idle_hw_note)
+        gtk_widget_set_visible(s->idle_hw_note, ours);
+}
+
+// the Effects Engine box got ticked or unticked: its effect list comes and goes with it, and so do the settings
+void on_fx_toggled(GtkToggleButton *b, gpointer data)
+{
+    auto *s = static_cast<app_state *>(data);
+    if (s->fx_effect_row)
+        gtk_widget_set_visible(s->fx_effect_row, gtk_toggle_button_get_active(b));
+    update_effect_ui(s);
+    update_view_preview(s);
+    update_keyboard_preview(s);
+    show_fx_options(s);
 }
 
 void on_effect_changed(GtkComboBox *, gpointer data)
@@ -407,22 +654,14 @@ gboolean engine_tick(gpointer data)
     return G_SOURCE_CONTINUE;
 }
 
-void on_render_toggled(GtkToggleButton *, gpointer data)
-{
-    auto *s = static_cast<app_state *>(data);
-    if (s->updating)
-        return;
-    update_effect_ui(s);
-}
-
 void on_shift_toggled(GObject *, GParamSpec *, gpointer data)
 {
     auto *s = static_cast<app_state *>(data);
     if (s->updating)
         return;
-    // a custom Easy-Shift colour needs the effect to be engine-rendered
-    if (gtk_switch_get_active(GTK_SWITCH(s->shift_enable)))
-        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(s->render_engine), TRUE);
+    // a custom Easy-Shift colour needs the engine to draw
+    if (gtk_switch_get_active(GTK_SWITCH(s->shift_enable)) && s->fx_on)
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(s->fx_on), TRUE);
     update_effect_ui(s);
 }
 
@@ -523,10 +762,13 @@ GtkWidget *build_illumination_page(app_state *s)
     int row = 0;
     // a light that only knows how bright it is (Isku) gets no effect list at all
     if (caps->effects || engine) {
+        // two lists where the device has effects of its own and the engine has more: this one only has what the
+        // device does by itself, the engine's come further down
+        const bool two = two_effect_choices(s);
         s->effect = gtk_combo_box_text_new();
         for (int e = 0; e < 32; ++e) {
             const char *name = rockcat_effect_name(static_cast<uint8_t>(e));
-            if (!name || !((caps->effects >> e) & 1))
+            if (!name || !((caps->effects >> e) & 1) || (two && pc_only(s, e)))
                 continue;
             char id[8], text[64];
             std::snprintf(id, sizeof id, "%d", e);
@@ -536,15 +778,7 @@ GtkWidget *build_illumination_page(app_state *s)
         g_signal_connect(s->effect, "changed", G_CALLBACK(on_effect_changed), s);
         GtkWidget *effbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
         gtk_box_pack_start(GTK_BOX(effbox), s->effect, TRUE, TRUE, 0);
-        if (engine) {
-            s->render_engine = gtk_check_button_new_with_label("Render with rockcat engine");
-            gtk_widget_set_tooltip_text(s->render_engine,
-                                        "The PC draws the effect (the mouse stores AIMO). Needed for a custom "
-                                        "Easy-Shift[+] colour; requires the engine to run.");
-            g_signal_connect(s->render_engine, "toggled", G_CALLBACK(on_render_toggled), s);
-            gtk_box_pack_start(GTK_BOX(effbox), s->render_engine, FALSE, FALSE, 0);
-        }
-        gtk_grid_attach(GTK_GRID(eg), label("EFFECT"), 0, row, 1, 1);
+        gtk_grid_attach(GTK_GRID(eg), label(two ? "HARDWARE EFFECT" : "EFFECT"), 0, row, 1, 1);
         gtk_grid_attach(GTK_GRID(eg), effbox, 1, row++, 1, 1);
     }
     if (has_setting(s, ROCKCAT_SET_EFFECT_SPEED)) {
@@ -592,15 +826,48 @@ GtkWidget *build_illumination_page(app_state *s)
         gtk_label_set_line_wrap(GTK_LABEL(s->engine_label), TRUE);
         gtk_label_set_max_width_chars(GTK_LABEL(s->engine_label), 60);
         gtk_grid_attach(GTK_GRID(eg), s->engine_label, 1, row++, 1, 1);
-        GtkWidget *ehint = label("\"Render with rockcat engine\" lets the PC draw the effect (always on for effects "
-                                 "marked engine). rockcat-swarm does this while it is open or in the tray; without "
-                                 "the GUI use `rockcat-cli engine` or the rockcat-engine user service. "
-                                 "AIMO uses the colour theme instead of the per-LED colours.", "rc-hint");
+        GtkWidget *ehint = label("The Effects Engine runs while rockcat-swarm is open or in the tray; without the GUI use "
+                                 "`rockcat-cli engine` or the rockcat-engine user service. While it draws, the mouse has "
+                                 "AIMO stored. AIMO uses the colour theme instead of the per-LED colours.", "rc-hint");
         gtk_label_set_line_wrap(GTK_LABEL(ehint), TRUE);
         gtk_label_set_max_width_chars(GTK_LABEL(ehint), 60);
         gtk_grid_attach(GTK_GRID(eg), ehint, 0, row++, 2, 1);
     }
-    if (!is_kone(s) && caps->software_effects) {
+    if (two_effect_choices(s)) {
+        s->fx_on = gtk_check_button_new_with_label("Enable Effects Engine");
+        g_signal_connect(s->fx_on, "toggled", G_CALLBACK(on_fx_toggled), s);
+        gtk_grid_attach(GTK_GRID(eg), s->fx_on, 0, row++, 2, 1);
+        GtkWidget *hint = label("Lighting effects handled by this host's Rockcat Swarm. Falls back to the hardware effect "
+                                "above if unavailable.", "rc-hint");
+        gtk_label_set_line_wrap(GTK_LABEL(hint), TRUE);
+        gtk_label_set_max_width_chars(GTK_LABEL(hint), 40);
+        gtk_grid_attach(GTK_GRID(eg), hint, 0, row++, 2, 1);
+        s->fx_effect = gtk_combo_box_text_new();
+        for (int e = 0; e < 32; ++e) {
+            const char *name = rockcat_effect_name(static_cast<uint8_t>(e));
+            // what only the pc draws, and the keyboards own ones it can draw the same way
+            if (!name || !((rockcat_engine_effects(caps) >> e) & 1) || !((caps->effects >> e) & 1))
+                continue;
+            char id[8];
+            std::snprintf(id, sizeof id, "%d", e);
+            gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->fx_effect), id, name);
+        }
+        gtk_combo_box_set_active(GTK_COMBO_BOX(s->fx_effect), 0);
+        g_signal_connect(s->fx_effect, "changed", G_CALLBACK(on_effect_changed), s);
+        // what only counts while the engine is on, in a box of its own so it can go away with it
+        s->fx_effect_row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+        GtkWidget *pick = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+        gtk_box_pack_start(GTK_BOX(pick), label("ENGINE EFFECT"), FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(pick), s->fx_effect, TRUE, TRUE, 0);
+        gtk_box_pack_start(GTK_BOX(s->fx_effect_row), pick, FALSE, FALSE, 0);
+        // (kept out of show_all so it can stay away, which means what is in it has to be shown by hand)
+        GList *inside = gtk_container_get_children(GTK_CONTAINER(s->fx_effect_row));
+        for (GList *c = inside; c; c = c->next)
+            gtk_widget_show_all(GTK_WIDGET(c->data));
+        g_list_free(inside);
+        gtk_widget_set_no_show_all(s->fx_effect_row, TRUE);
+        gtk_grid_attach(GTK_GRID(eg), s->fx_effect_row, 0, row++, 2, 1);
+    } else if (!is_kone(s) && caps->software_effects) {
         GtkWidget *hint = label("The effects marked (engine) are drawn by rockcat-swarm, so they only run while it is open "
                                 "or in the tray. Pick one, press APPLY, then play with its settings below.", "rc-hint");
         gtk_label_set_line_wrap(GTK_LABEL(hint), TRUE);
@@ -620,13 +887,19 @@ GtkWidget *build_illumination_page(app_state *s)
         // (only where keys can wake it up again, a mouse says nothing about being moved on the interface we listen to)
         s->idle_fx_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
         GtkWidget *ib = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+        s->idle_fx_note = label("", "rc-hint");
+        gtk_label_set_line_wrap(GTK_LABEL(s->idle_fx_note), TRUE);
+        gtk_label_set_max_width_chars(GTK_LABEL(s->idle_fx_note), 40);
+        gtk_label_set_xalign(GTK_LABEL(s->idle_fx_note), 0);
+        gtk_box_pack_start(GTK_BOX(ib), s->idle_fx_note, FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(ib), s->idle_fx_box, FALSE, FALSE, 0);
         GtkWidget *play = gtk_button_new_with_label("PREVIEW");
         gtk_widget_set_tooltip_text(play, "Plays it once on the keyboard and on the picture, then wakes up again. Needs this profile to be the active one");
         gtk_widget_set_halign(play, GTK_ALIGN_START);
         g_signal_connect(play, "clicked", G_CALLBACK(on_idle_fx_preview), s);
         gtk_box_pack_start(GTK_BOX(ib), play, FALSE, FALSE, 0);
-        s->idle_fx_panel = box_panel("IDLE ANIMATION (takes effect at once)", ib);
+        // (only there while the engine draws, see show_fx_options)
+        s->idle_fx_panel = box_panel("IDLE ANIMATION (ENGINE, takes effect at once)", ib);
         // what the keys do while Easy-Shift is held, shown when that layer is the one being painted on the left
         GtkWidget *eb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
         s->es_effect = gtk_combo_box_text_new();
@@ -664,7 +937,7 @@ GtkWidget *build_illumination_page(app_state *s)
             s->colors_panel = box_panel("BACKLIGHT", build_keyboard_view(s));
     } else if (is_keyboard(s) && s->kb && caps->led_count >= 64) {
         // the keyboard with every key in its colour, click keys and choose a colour. sits on top of everything else on this page
-        s->colors_panel = box_panel("KEY COLOURS", build_keyboard_view(s));
+        s->colors_panel = box_panel(one_colour(s) ? "KEY LIGHTS" : "KEY COLOURS", build_keyboard_view(s));
     } else {
         const int leds = caps->led_count;
         s->led_color.assign(static_cast<size_t>(leds), nullptr);
@@ -721,10 +994,11 @@ GtkWidget *build_illumination_page(app_state *s)
         GtkWidget *ig = gtk_grid_new();
         gtk_grid_set_column_spacing(GTK_GRID(ig), 12);
         gtk_grid_set_row_spacing(GTK_GRID(ig), 8);
-        s->idle_minutes = gtk_spin_button_new_with_range(0, 255, 1);
+        // (from 1: 0 should mean never and upsets a Ryos MK FX, the library refuses it)
+        s->idle_minutes = gtk_spin_button_new_with_range(1, 255, 1);
         GtkWidget *mb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
         gtk_box_pack_start(GTK_BOX(mb), s->idle_minutes, FALSE, FALSE, 0);
-        gtk_box_pack_start(GTK_BOX(mb), label("minutes, 0 = never", "rc-hint"), FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(mb), label("minutes", "rc-hint"), FALSE, FALSE, 0);
         s->idle_style = gtk_combo_box_text_new();
         gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->idle_style), "0", "Dim");
         // the Isku can only dim
@@ -750,8 +1024,17 @@ GtkWidget *build_illumination_page(app_state *s)
             g_signal_connect(play, "clicked", G_CALLBACK(on_idle_preview), s);
             gtk_grid_attach(GTK_GRID(ig), play, 1, 4, 1, 1);
         }
-        // (for the effects the keyboard draws itself. the ones we draw have their own box, see show_fx_options)
-        s->idle_panel = box_panel("WHEN IDLE", ig);
+        // (what the keyboard does by itself. with the engine on the engine has its own, see show_fx_options)
+        if (two_effect_choices(s) && is_keyboard(s)) {
+            s->idle_hw_note = label("The Effects Engine is on: this only counts while Rockcat Swarm is not running. The keyboard "
+                                    "does not go idle by itself while the engine sends it frames.", "rc-hint");
+            gtk_label_set_line_wrap(GTK_LABEL(s->idle_hw_note), TRUE);
+            gtk_label_set_max_width_chars(GTK_LABEL(s->idle_hw_note), 40);
+            gtk_label_set_xalign(GTK_LABEL(s->idle_hw_note), 0);
+            gtk_widget_set_no_show_all(s->idle_hw_note, TRUE);
+            gtk_grid_attach(GTK_GRID(ig), s->idle_hw_note, 0, 5, 2, 1);
+        }
+        s->idle_panel = box_panel("WHEN IDLE (HARDWARE)", ig);
         gtk_box_pack_start(GTK_BOX(right), s->idle_panel, FALSE, FALSE, 0);
     }
 
@@ -782,6 +1065,32 @@ GtkWidget *build_illumination_page(app_state *s)
         gtk_label_set_max_width_chars(GTK_LABEL(s->shift_hint), 60);
         gtk_grid_attach(GTK_GRID(sg), s->shift_hint, 0, 1, 1, 1);
         gtk_box_pack_start(GTK_BOX(right), box_panel("EASY-SHIFT[+] LIGHTING", sg), FALSE, FALSE, 0);
+    }
+
+    if (s->effect || caps->led_count > 0) {
+        // the two buttons that throw settings away, at the very bottom and red, each asks before it does anything
+        GtkWidget *dz = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+        GtkWidget *what = label("Reset all engine illumination effect settings, or the device illumination settings, to default.", "rc-hint");
+        gtk_label_set_line_wrap(GTK_LABEL(what), TRUE);
+        gtk_label_set_max_width_chars(GTK_LABEL(what), 40);
+        gtk_box_pack_start(GTK_BOX(dz), what, FALSE, FALSE, 0);
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        if (caps->software_effects && !is_kone(s)) {
+            GtkWidget *engine_reset = gtk_button_new_with_label("RESET ENGINE");
+            add_class(engine_reset, "destructive-action");
+            gtk_widget_set_tooltip_text(engine_reset, "The settings of every engine effect and the engine's idle animation, for this device and profile. Asks first");
+            g_object_set_data(G_OBJECT(engine_reset), "rc-no-autoapply", GINT_TO_POINTER(1));
+            g_signal_connect(engine_reset, "clicked", G_CALLBACK(on_fx_reset_all), s);
+            gtk_box_pack_start(GTK_BOX(row), engine_reset, FALSE, FALSE, 0);
+        }
+        GtkWidget *device_reset = gtk_button_new_with_label("RESET DEVICE");
+        add_class(device_reset, "destructive-action");
+        gtk_widget_set_tooltip_text(device_reset, "Effect, brightness, colours and idle settings the device keeps for this profile. Asks first");
+        g_object_set_data(G_OBJECT(device_reset), "rc-no-autoapply", GINT_TO_POINTER(1));
+        g_signal_connect(device_reset, "clicked", G_CALLBACK(on_light_reset_device), s);
+        gtk_box_pack_start(GTK_BOX(row), device_reset, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(dz), row, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(right), box_panel("DANGER ZONE", dz), FALSE, FALSE, 0);
     }
 
     // next to a picture the settings keep one width (the picture gets the rest), alone they spread out
