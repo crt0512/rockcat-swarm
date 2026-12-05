@@ -14,3 +14,4 @@ DEV/
 .vscode/
 .mcp.json
 DRAW
+.DS_Store

@@ -42,16 +42,19 @@ Tested on a real hardware:
 
 Soon to be tested/supported hardware (I made bad financial decissions) :
 - Mice
-    - Kova Aimo (Aka. Kova Remastered)
-    - Kone Aimo
+    - Kain 120 Aimo
+    - Kone EMP
     - Kone Pure (Military)
 - Keyboards
-    - Horde Aimo
+    - Horde Aimo (French Layout)
+    - Suora FX
+    - Skeltr
     - Valo (their first 2009 Keyboard)
 
-The Following used to be on this list but either I was overbid or the seller cancelled/didnt ship the product :
+Nolonger on the list due to various reasons (overbid, arrived broken, seller didnt ship etc.)
 - Roccat Leadr (If you have one I am begging you I'll buy it off you)
 - Roccat Kone XTD
+- Horde Aimo (Swiss German Layout)
 
 ## Building
 
@@ -148,19 +151,19 @@ rockcat-cli shift-light on '#ff0000' pulse  # Easy-Shift colour (engine rendered
 rockcat-cli engine                       # draw AIMO / Heartbeat / *-2.0 effects (Ctrl+C stops)
 rockcat-cli calibrate                    # TDCU calibration for your surface
 rockcat-cli backup my.rswb               # all 5 profiles, `restore my.rswb` writes them back
-rockcat-cli direct '#00ff00'             # host controlled colour, `direct off` to undo
+rockcat-cli direct '#00ff00'           # host controlled colour, `direct off` to undo
 rockcat-cli dump                         # raw hex of the reports
 ```
 
 For devices that arent supported yet theres a raw mode that talks reports directly, and everything can be recorded:
 
 ```bash
-rockcat-cli raw list                     # every ROCCAT hidraw node and the report ids it has
+rockcat-cli raw list                             # every ROCCAT hidraw node and the report ids it has
 rockcat-cli --device /dev/hidraw4 raw get 0f 8   # read feature report 0f, 8 bytes
-rockcat-cli capture mine.cap info        # run a command and write down everything that went over the wire
+rockcat-cli capture mine.cap info                # run a command and write down everything that went over the wire
 ```
 
-How recordings work and how to make one of YOUR device (please do, thats how devices I cant impulse buy can get support through me): [docs/CAPTURES.md](docs/CAPTURES.md).
+How recordings work and how to make one of YOUR device (please do and send here, thats how devices I cant impulse buy get support through me): [docs/CAPTURES.md](docs/CAPTURES.md).
 
 
 ## Lighting engine
@@ -171,6 +174,7 @@ Many of the peripherals built in effects are a bit meh but I mean thats fine by 
 systemctl --user enable --now rockcat-engine.service
 ```
 
+Note : I don't recommend running more than 4 devices with data heavy effects per USB Controller. In my testing I ran out of USB Ports with different controllers trying to run 12 devices at once before the App even showed the slightest signs of crapping out.
 
 ## Known meh
 

@@ -5,14 +5,14 @@ Every device module that ROCCAT Swarm 1.9482 can download, as returned by the of
 The list is sorted by how much I trust the support:
 
 - **Tested and Working**: checked on a real one, with the firmware it had
-- **Assumed to Work**: never on hardware here, but a sibling of a tested one (same reports, another colour, layout or size)
-- **Might Work**: written from roccat-tools or from what the Swarm monitor, modules and firmware do, nearly everything supported, only ever ran against a pretend device (`ROCKCAT_SIM=...`)
+- **Assumed to Work**: basically guaranteed to work, same firmware or same device but different color.
+- **Might Work**: support written though either roccat-tools or by decompiling the swarm modules/firmware of the device to check on how it works and what it talks.
 - **Basics might Work**: the same, but only the basics (mostly the keys), the rest is still missing
-- **Todo**: known by name (they show up in `rockcat-cli list` and the gui with "not supported yet"), nothing gets sent to them
+- **Todo**: known by name (they show up in `rockcat-cli list` and the gui with "not supported yet"), only show up, cant do nothin.
 
-If you own one of the untested ones PLEASE try it and tell in issues of the repo, make a backup of your device first though! : (`rockcat-cli --device PID backup FILE`)
+If you own one of the untested ones PLEASE try it and tell in issues of the repo if it works, make sure to take a backup of your device first though! : (`rockcat-cli --device PID backup FILE`)
 
-Protocol notes per family: [docs/protocol/](docs/protocol/).
+Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 
 ## Tested and Working
 
@@ -95,10 +95,33 @@ Protocol notes per family: [docs/protocol/](docs/protocol/).
 
 - [x] **Horde** - `1E7D:300C`, module `HORDE` v1.0132 (3.7 MB) - untested, from the Swarm module: keys on three layers, M keys. the light not yet
 - [x] **Horde AIMO** - `1E7D:303E`, module `HORDE_AIMO` v1.0136 (4.6 MB) - untested, from the Swarm module: keys on three layers, M keys. the light not yet
-- [x] **Isku+ Force FX** - `1E7D:3214`, module `ISKU+_FORCE_FX` v1.0129 (4.6 MB) - untested, keys and macros from the Swarm monitor and module, the light not yet
+- [x] **Isku+ Force FX** - `1E7D:3214`, module `ISKU+_FORCE_FX` v1.0129 (4.6 MB) - untested, keys and macros from the Swarm monitor and module, the light not yet, analog Input ? Keep dreaming! (need one for that)
 - [x] **Suora FX** - `1E7D:3246`, module `SUORA_FX` v1.0128 (5.9 MB) - untested, from the Swarm monitor and firmware: keys (one layer). the per key light and macros not yet
 
-## Todo
+## Todo 
+
+### Mouse
+- [ ] **Kone** (the first one) - `1E7D:2CED`, no Swarm module -> roccat-tools talks to it through a kernel driver with usb control requests, hidraw cant send those, can be worked around though if they werent so hard to find for cheap :(
+- [ ] **Kova[+]** - `1E7D:2D50`, no Swarm module, The Kova but without any of the features the Kova series has lol
+- [ ] **Pyra** - `1E7D:2C24` (wired), `1E7D:2CF6` (wireless), no Swarm module, Will buy if I find a cheap one for auction just to be able to test what it can do.
+
+### Keyboard
+- [ ] **Arvo** - `1E7D:30D4`, no Swarm module
+    - The cheap tiny one, Might buy but tbh who uses one of those as their main keyboard os of today.
+- [ ] **Valo** - `????:????`, no Swarm module
+    - The one with the LCD Screen, kinda rare and strange layout choices ahoi. Ordered one.
+
+### Headsets and Mics
+- [ ] **Khan AIMO** - `1E7D:39D0`, module `KHAN_AIMO` v1.0052 (13.5 MB)
+    - Looks sexy
+- [ ] **Torch** - `1E7D:3A56`, module `TORCH` v1.0005 (0.4 MB)
+    - New enough to be found cheap on local marked from time to time
+- [ ] **Elo 7.1 USB** - `1E7D:3A34`, module `KHAN_AIMO` v1.0022 (12.3 MB)
+    - Funny name, no wireless hell, might buy if I can buy cheaply locally.
+
+
+## Todo Someday
+Most in here are of the very new ish types of devices made by Roccat in cooperation with Turtlebeach. Some have encrypted firmware afaik which makes it a huge pain to figure out how they work. Unless they show up in Part lots of Peripherals I buy I'll only add support for these through donations of the mice (wont bankrupt myself over them)
 
 ### Mouse
 
@@ -125,31 +148,21 @@ Protocol notes per family: [docs/protocol/](docs/protocol/).
 - [ ] **Pure Air** - `1E7D:2CCC`, module `PURE_AIR` v1.0007 (2.1 MB)
 - [ ] **Pure Air** - `1E7D:3C6E`, module `PURE_AIR` v1.0007 (2.1 MB)
 - [ ] **Pure SEL** - `1E7D:2CC8`, module `PURE_SEL` v1.0006 (1.7 MB)
-- [ ] **Kone** (the first one) - `1E7D:2CED`, no Swarm module - roccat-tools talks to it through a kernel driver with usb control requests, hidraw cant send those
-- [ ] **Kova[+]** - `1E7D:2D50`, no Swarm module
-- [ ] **Pyra** - `1E7D:2C24` (wired), `1E7D:2CF6` (wireless), no Swarm module
 
 ### Keyboard
 
 - [ ] **Vulcan II Mini Air** - `1E7D:3AA9`, module `VULCAN_II_MINI_AIR` v1.0014 (24.8 MB)
 - [ ] **Vulcan II Mini Air** - `1E7D:6978`, module `VULCAN_II_MINI_AIR` v1.0014 (24.8 MB)
-    - Both Vulcan II Mini Air Keyboards use a wireless DoNgLe, Too much effort for me for something I cant test, if you want this supported send me one of these boards lol.
-- [ ] **Arvo** - `1E7D:30D4`, no Swarm module
-    - The cheap tiny one
-- [ ] **Valo** - `????:????`, no Swarm module
-    - The one with the LCD Screen
+    - Both Vulcan II Mini Air Keyboards use a wireless DoNgLe, Too much effort for me for something I cant even test, if you want this supported send me one of these boards lol.
 
 ### Headset
 
 - [ ] **Elo 7.1 Air** - `1E7D:3A37`, module `3A37` v1.0019 (14.0 MB)
 - [ ] **Elo 7.1 Air** - `1E7D:3A39`, module `3A39` v1.0019 (14.0 MB)
-- [ ] **Elo 7.1 USB** - `1E7D:3A34`, module `KHAN_AIMO` v1.0022 (12.3 MB)
-- [ ] **Khan AIMO** - `1E7D:39D0`, module `KHAN_AIMO` v1.0052 (13.5 MB)
 - [ ] **Syn Pro Air *(no module on server)*** - `1E7D:3A3D`, module `SYN_SERIES`
 - [ ] **Syn Max Air** - `1E7D:3A3F`, module `SYN_SERIES` v1.0016 (3.1 MB)
 - [ ] **Syn Max Air** - `1E7D:3A41`, module `SYN_SERIES` v1.0016 (3.1 MB)
 - [ ] **Syn Pro Air** - `1E7D:3A3B`, module `SYN_SERIES` v1.0004 (3.0 MB)
-- [ ] **Torch** - `1E7D:3A56`, module `TORCH` v1.0005 (0.4 MB)
 
 ### Mousepad / Dock
 
@@ -157,7 +170,7 @@ Protocol notes per family: [docs/protocol/](docs/protocol/).
 - [ ] **Sense Aimo *(no module on server)*** - `1E7D:343A`, module `AIMO_PAD`
 - [ ] **Sense AIMO XXL** - `1E7D:343B`, module `AIMO_PAD_WIDE` v1.0013 (2.2 MB)
 
-### Software module replacements
+## Software module replacements
 
 - [ ] **ROCCAT Talk FX** - id `2712`, v1.2895
 - [ ] **Alienware AlienFX** - id `2713`, v1.02
