@@ -30,6 +30,7 @@ Tested on a real hardware:
 - **ROCCAT Ryos MK FX** (`1e7d:2fda`)
 - **ROCCAT Ryos MK Pro** (`1e7d:3232`)
 - **ROCCAT Kova 2016** gray (`1e7d:2cee`)
+- **ROCCAT Kova AIMO** black (`1e7d:2cf1`)
 - **ROCCAT Sova** membrane (`1e7d:2f76`)
 - **ROCCAT Sova MK** (`1e7d:2f94`)
 - **ROCCAT Vulcan 120 AIMO** (`1e7d:3098`)
@@ -175,7 +176,7 @@ systemctl --user enable --now rockcat-engine.service
 
 - most devices are untested (see [MODULES.md](MODULES.md)). They are written from roccat-tools or from the Swarm modules and run fine against their pretend selves, which only proves I understood the documents the way I think. Own one of them? Back it up first (`rockcat-cli --device PID backup my.rswb`, that only reads), then try. A recording of it (`rockcat-cli capture mine.cap backup x.rswb`, read only too) is the best thing you can send in, see [docs/CAPTURES.md](docs/CAPTURES.md)
 - nobody working on this fork owns a Kone AIMO Remastered, the one device upstream supported. Changes to its code are guarded by the offline tests and a recording made against a simulated mouse, not a real one. If you own one: a real recording would be very prem
-- light from the pc (the engine effects) is only done for the Kone AIMO and AIMO Remastered, the Kone[+] / XTD / Pure family, the Kova 2016, the Ryos MK FX, MK Pro and TKL Pro. the others only show what they store themselves
+- light from the pc (the engine effects) is only done for the Kone AIMO and AIMO Remastered, the Kone[+] / XTD / Pure family, the Kova 2016, the Ryos MK FX, MK Pro and TKL Pro, the Sova MK and the Vulcan 100 / 120 AIMO. the others only show what they store themselves
 - the Nyth picture probably has its button markers on the wrong buttons, Swarm counts them differently than roccat-tools and I follow roccat-tools
 - firmware updates are not implemented.
 - the AIMO animation is my own take on Swarms (same themes, led groups and activity reaction), not a byte exact copy of `aimo.dll`.

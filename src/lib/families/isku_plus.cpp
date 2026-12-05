@@ -1,7 +1,7 @@
 // Isku+, the Isku after the Ryos came out: the Ryos reports (ids and selects) with the 144 slot primary report of the Sova
 // and Skeltr, M and thumb keys like the Ryos and the 20 Easy-Shift keys of the Skeltr. all of it out of ROCCATs Swarm: the class
-// isku_plus_device_c in ROCCAT_Swarm_Monitor.exe and the default profile in the module isku+.dll. never on hardware, the
-// light isnt done (its report id is not known). docs/protocol/isku-plus.md
+// isku_plus_device_c in ROCCAT_Swarm_Monitor.exe and the default profile in the module isku+.dll, the light out of its
+// firmware (it is the Sova one). never on hardware. docs/protocol/isku-plus.md
 
 #include "../internal.h"
 #include "../keyboards.h"
@@ -34,13 +34,23 @@ struct part {
     uint16_t size;
     uint8_t profile_at;
 };
-enum { P_PRIMARY, P_FUNCTION, P_MACROKEYS, P_THUMB, P_EXTRA, P_EASYZONE, PARTS };
-constexpr part PART[PARTS] = {{0x06, 0xa0, 149, 2}, {0x07, 0xa1, 95, 2}, {0x08, 0xa2, 35, 2},
-                              {0x09, 0xa3, 23, 2},  {0x0a, 0xa4, 8, 2},  {0x0b, 0xa5, 65, 2}};
-const uint8_t *const FACTORY[PARTS] = {FACTORY_PRIMARY, FACTORY_FUNCTION, FACTORY_MACROKEYS, FACTORY_THUMB, FACTORY_EXTRA, FACTORY_EASYZONE};
+// the light is 0d on select b1, 18 bytes: the keyboards firmware takes exactly that (its select handler FUN_0000c4b0 checks
+// b1 against 18 byte copies) and builds five of them as its factory light
+enum { P_PRIMARY, P_FUNCTION, P_MACROKEYS, P_THUMB, P_EXTRA, P_EASYZONE, P_LIGHT, PARTS };
+constexpr part PART[PARTS] = {{0x06, 0xa0, 149, 2}, {0x07, 0xa1, 95, 2}, {0x08, 0xa2, 35, 2}, {0x09, 0xa3, 23, 2},
+                              {0x0a, 0xa4, 8, 2},   {0x0b, 0xa5, 65, 2}, {0x0d, 0xb1, 18, 2}};
+const uint8_t *const FACTORY[PARTS] = {FACTORY_PRIMARY, FACTORY_FUNCTION, FACTORY_MACROKEYS, FACTORY_THUMB,
+                                       FACTORY_EXTRA,   FACTORY_EASYZONE, FACTORY_LIGHT};
 static_assert(sizeof FACTORY_PRIMARY == 149 && sizeof FACTORY_FUNCTION == 95 && sizeof FACTORY_MACROKEYS == 35 && sizeof FACTORY_THUMB == 23 &&
-                  sizeof FACTORY_EXTRA == 8 && sizeof FACTORY_EASYZONE == 65,
+                  sizeof FACTORY_EXTRA == 8 && sizeof FACTORY_EASYZONE == 65 && sizeof FACTORY_LIGHT == 18,
               "factory reports are whole reports");
+
+// the light report: the Sova one in 18 bytes (the firmware copies bytes 3 to 13 into its light engine, FUN_0000be68, and hands
+// byte 11 to the brightness, byte 13 to the sleep timer, both like the Sova). the effect numbers are the Sova ones, the
+// firmware treats 5 (impulse) the same special way the Sova does
+enum : size_t { L_EFFECT = 4, L_SPEED = 5, L_BRIGHTNESS = 11, L_SLEEP_AFTER = 13 };
+constexpr int EFFECTS[][2] = {{ROCKCAT_EFFECT_OFF, 0},       {ROCKCAT_EFFECT_FULLY_LIT, 1}, {ROCKCAT_EFFECT_BLINKING, 2},
+                              {ROCKCAT_EFFECT_BREATHING, 3}, {ROCKCAT_EFFECT_HEARTBEAT, 4}, {ROCKCAT_EFFECT_IMPULSE, 5}};
 
 constexpr size_t offset_of(int p)
 {
@@ -224,6 +234,80 @@ struct isku_plus_profile final : rockcat_profile {
         return set_index(index);
     }
 
+    int get_int(rockcat_setting which, int *value) const override
+    {
+        if (!value)
+            return ROCKCAT_ERR_ARGUMENT;
+        const uint8_t *l = at(P_LIGHT);
+        switch (which) {
+        case ROCKCAT_SET_BRIGHTNESS:   *value = std::min<int>(l[L_BRIGHTNESS], 5) * 51; break;
+        case ROCKCAT_SET_EFFECT_SPEED: *value = std::min<int>(l[L_SPEED], 2) + 1; break;
+        case ROCKCAT_SET_IDLE_MINUTES: *value = l[L_SLEEP_AFTER]; break;
+        case ROCKCAT_SET_EFFECT:
+            *value = ROCKCAT_EFFECT_FULLY_LIT;
+            for (const auto &e : EFFECTS)
+                if (e[1] == l[L_EFFECT])
+                    *value = e[0];
+            break;
+        default:
+            return ROCKCAT_ERR_UNSUPPORTED;
+        }
+        return ROCKCAT_OK;
+    }
+
+    int set_int(rockcat_setting which, int value) override
+    {
+        uint8_t *l = at(P_LIGHT);
+        switch (which) {
+        case ROCKCAT_SET_BRIGHTNESS:
+            if (value < 0 || value > 255)
+                return ROCKCAT_ERR_ARGUMENT;
+            l[L_BRIGHTNESS] = static_cast<uint8_t>((value * 5 + 127) / 255);
+            break;
+        case ROCKCAT_SET_EFFECT_SPEED:
+            if (value < 1 || value > 3)
+                return ROCKCAT_ERR_ARGUMENT;
+            l[L_SPEED] = static_cast<uint8_t>(value - 1);
+            break;
+        case ROCKCAT_SET_IDLE_MINUTES:
+            if (value < 0 || value > 255)
+                return ROCKCAT_ERR_ARGUMENT;
+            l[L_SLEEP_AFTER] = static_cast<uint8_t>(value);
+            break;
+        case ROCKCAT_SET_EFFECT: {
+            bool known = false;
+            for (const auto &e : EFFECTS)
+                if (e[0] == value) {
+                    l[L_EFFECT] = static_cast<uint8_t>(e[1]);
+                    known = true;
+                }
+            if (!known)
+                return ROCKCAT_ERR_ARGUMENT;
+            break;
+        }
+        default:
+            return ROCKCAT_ERR_UNSUPPORTED;
+        }
+        dirty[P_LIGHT] = true;
+        return ROCKCAT_OK;
+    }
+
+    int read_light(rockcat_device *dev) override
+    {
+        int r = select_data(dev, static_cast<uint8_t>(index), PART[P_LIGHT].request);
+        if (r != ROCKCAT_OK)
+            return r;
+        uint8_t *b = at(P_LIGHT);
+        std::memset(b, 0, PART[P_LIGHT].size);
+        b[0] = PART[P_LIGHT].id;
+        r = get_raw(dev, b, PART[P_LIGHT].size);
+        if (r != ROCKCAT_OK)
+            return r;
+        if (!shaped(b, P_LIGHT) || b[PART[P_LIGHT].profile_at] != index)
+            return ROCKCAT_ERR_PROTOCOL;
+        return checksum_ok(b, PART[P_LIGHT].size) ? ROCKCAT_OK : ROCKCAT_ERR_CHECKSUM;
+    }
+
     int get_input(int layer, int input, rockcat_assignment *a) const override
     {
         if (!a || !known(layer, input))
@@ -394,8 +478,12 @@ const family_ops ISKU_PLUS_FAMILY = {firmware,  get_active,    set_active,   new
 
 const device_desc DEVICES[] = {
     {PID, "ROCCAT Isku+", &ISKU_PLUS_FAMILY, nullptr, 0x06,
+     // one light for the whole board, its own effects only (the Sova membrane set without heatmap)
      {ROCKCAT_KIND_KEYBOARD, "isku-plus", ROCKCAT_TESTED_NO, "", ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, PROFILES, INPUTS, 3, 0, 0, 0,
-      0, 0, {0}, 0, 0, 0, 0, -1},
+      0, 0, {0},
+      (1u << ROCKCAT_EFFECT_OFF) | (1u << ROCKCAT_EFFECT_FULLY_LIT) | (1u << ROCKCAT_EFFECT_BLINKING) | (1u << ROCKCAT_EFFECT_BREATHING) |
+          (1u << ROCKCAT_EFFECT_HEARTBEAT) | (1u << ROCKCAT_EFFECT_IMPULSE),
+      0, 1, 3, -1},
      &ISKU_PLUS_KEYBOARD},
 };
 const device_registration reg(DEVICES, 1);

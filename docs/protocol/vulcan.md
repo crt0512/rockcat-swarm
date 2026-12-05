@@ -162,9 +162,18 @@ The AIMO generation of reports with other sizes:
 | `08` | `a2` | 35 | the M keys M1 to M5 (125 133 143 142 141), then the same with Easy-Shift. Out of the box the Ryos `d3` to `d7` and `d8` to `dc` |
 | `0a` | `a4` | 8 | Caps Lock (key 258, it has no slot) and Fn |
 | `0b` | `a5` | 294 / 65 | Easy-Shift for 1 to 5, Q to T, A to G, Z to B |
-| `0d` | `b1` | 58 | light, `[0d 3a profile ? effect speed ...]` then what looks like zones. Not untangled, rockcat reads it and writes it back as it is |
+| `0d` | `b1` | 58 | light, see below. rockcat reads it and writes it back as it is |
 
-No `09`. The dial (259) has no byte I know of. One stored setup like the AIMO boards (GUESS: Swarms defaults have five lights but one of everything else). The Horde AIMO has the same keys and the same `06 07 0a 0b`, only its factory M keys and light differ (Swarms file had a wrong checksum on its `08`, the factory table has it summed again).
+No `09`. The dial (259) has no byte I know of.
+
+From the Horde firmware (`HORDE_V1.28.bin`, Cortex-M at `0x2000`):
+
+- it keeps FIVE copies of everything, not one setup like the Vulcan AIMO: at boot `FUN_00006c58` checks 5 x `06` (149), 5 x `07` (95), 5 x `0b` (65), 5 x `0d` (58), 5 x `0a` (8) and 5 x a 6 byte one (`0c`?). rockcat still shows it with one profile, that needs looking at on a real one (what `05` and the profile byte of a select do)
+- the five lights sit together in one flash page (`0x75000`, `0x122` bytes). The factory ones (`FUN_0000735c`): `[0d 3a p] 00 e 06 05 00 02 01 00 13 01 02`, then six times `00 ff 00 00 00`, then 12 zeros, checksum. e is 3 on the first profile and 1 on the others
+- byte 4 is the effect and byte 5 the speed, 1 to 11 (`FUN_00008b6c` switches on byte 4 and times it with `11 - byte 5`). Effects 1 and 2 tick every `(11 - speed) x 100 + 200` ms
+- bit 0 of byte 3 switches between two routines in `FUN_00002c04`, probably the light on and off
+- the keyboard changes bytes 4, 5 and 11 itself (the FX keys, `FUN_000028f4`), so 11 is probably the brightness (`13` = 19 out of the box)
+- bytes 14 to 43 are six blocks of 5 bytes, probably the zones (`00 ff 00 00 00` each out of the box). Which byte is what was not found yet The Horde AIMO has the same keys and the same `06 07 0a 0b`, only its factory M keys and light differ (Swarms file had a wrong checksum on its `08`, the factory table has it summed again).
 
 A backup keeps the parts in the old order with `08` last, so the AIMO boards backups keep their size.
 

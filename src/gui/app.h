@@ -174,6 +174,10 @@ struct app_state {
     int unsupported_pid = 0;
     std::string unsupported_path, unsupported_name;
     GtkWidget *kb_view = nullptr, *kb_hint = nullptr;
+    // the paint buttons, and whether the profile can keep a light per key at all. a board that cant (Sova MK: per key
+    // light only from the pc) only gets them on the Easy-Shift layer, whose colours live on the pc
+    GtkWidget *kb_paint = nullptr;
+    bool kb_paintable = true;
     int kb_hover = -1, kb_drag = -1;
     // the lighting page can show the Easy-Shift light layer instead of the profile colours (kb_layer 1). that one lives
     // on the pc and gets saved as soon as it changes

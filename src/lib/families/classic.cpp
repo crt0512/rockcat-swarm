@@ -411,8 +411,9 @@ struct classic_profile final : rockcat_profile {
             const uint8_t m = settings[L.lights_on_at];
             return !(m & 1) ? ROCKCAT_EFFECT_OFF : (m & 2) ? ROCKCAT_EFFECT_BREATHING : ROCKCAT_EFFECT_FULLY_LIT;
         }
+        // anything the device lists goes through as it is (the Kova AIMO has AIMO, 9), the rest shows as fully lit
         const uint8_t e = settings[L.effect_at];
-        return e <= 4 ? static_cast<int>(e) : static_cast<int>(ROCKCAT_EFFECT_FULLY_LIT);
+        return e <= 4 || (e < 32 && ((desc->caps.effects >> e) & 1)) ? static_cast<int>(e) : static_cast<int>(ROCKCAT_EFFECT_FULLY_LIT);
     }
 
     int get_int(rockcat_setting which, int *value) const override
@@ -479,7 +480,7 @@ struct classic_profile final : rockcat_profile {
         case ROCKCAT_SET_EFFECT_SPEED:
             if (L.speed_at < 0)
                 return ROCKCAT_ERR_UNSUPPORTED;
-            if (value < 1 || value > 3)
+            if (value < desc->caps.effect_speed_min || value > desc->caps.effect_speed_max)
                 return ROCKCAT_ERR_ARGUMENT;
             settings[L.speed_at] = static_cast<uint8_t>(value);
             break;
@@ -835,6 +836,8 @@ constexpr uint32_t bit(int n)
 }
 constexpr uint32_t FIVE = bit(ROCKCAT_EFFECT_OFF) | bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BLINKING) |
                           bit(ROCKCAT_EFFECT_BREATHING) | bit(ROCKCAT_EFFECT_HEARTBEAT);
+// the Kova AIMO: the five plus AIMO, which it draws itself
+constexpr uint32_t KOVA_AIMO_FX = FIVE | bit(ROCKCAT_EFFECT_AIMO);
 constexpr uint32_t THREE = bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BLINKING) | bit(ROCKCAT_EFFECT_BREATHING);
 constexpr uint32_t SAVU_FX = bit(ROCKCAT_EFFECT_OFF) | bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BREATHING);
 
@@ -862,10 +865,13 @@ const device_desc DEVICES[] = {
     // two ids in Swarms list, which one is the dongle and which the cable nobody here knows
     {0x2e4c, "ROCCAT Leadr", &ops<LEADR>, nullptr, 0x06, CLASSIC_CAPS(LEADR, MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, FIVE, 3)},
     {0x2e4e, "ROCCAT Leadr", &ops<LEADR>, nullptr, 0x06, CLASSIC_CAPS(LEADR, MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, FIVE, 3)},
-    // three colours in Swarms list (its module comes as KOVA_AIMO_BLACK and _WHITE, the monitor has a gray class too)
-    {0x2cf1, "ROCCAT Kova AIMO", &ops<KOVA_AIMO>, nullptr, 0x06, CLASSIC_CAPS(KOVA_AIMO, MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, FIVE, 3)},
-    {0x2cf2, "ROCCAT Kova AIMO", &ops<KOVA_AIMO>, nullptr, 0x06, CLASSIC_CAPS(KOVA_AIMO, MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, FIVE, 3)},
-    {0x2cf3, "ROCCAT Kova AIMO", &ops<KOVA_AIMO>, nullptr, 0x06, CLASSIC_CAPS(KOVA_AIMO, MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, FIVE, 3)},
+    // three colours in Swarms list (its module comes as KOVA_AIMO_BLACK and _WHITE, the monitor has a gray class too). the black
+    // one (2cf1) was read here, firmware 1.03: AIMO (9) runs in the mouse itself, all five profiles had speed 6. speed 1 to 10 is
+    // the slider Swarm shows for mice (utility.dll, the effect panel of CMouse_Effect_Setting, FUN_65e5dd20(.., 10, 1))
+    {0x2cf1, "ROCCAT Kova AIMO", &ops<KOVA_AIMO>, nullptr, 0x06,
+     CLASSIC_CAPS_TESTED(KOVA_AIMO, ROCKCAT_TESTED_HARDWARE, "1.03", MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, KOVA_AIMO_FX, 10)},
+    {0x2cf2, "ROCCAT Kova AIMO", &ops<KOVA_AIMO>, nullptr, 0x06, CLASSIC_CAPS(KOVA_AIMO, MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, KOVA_AIMO_FX, 10)},
+    {0x2cf3, "ROCCAT Kova AIMO", &ops<KOVA_AIMO>, nullptr, 0x06, CLASSIC_CAPS(KOVA_AIMO, MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, KOVA_AIMO_FX, 10)},
     {0x2d5a, "ROCCAT Savu", &ops<SAVU>, nullptr, 0x06, CLASSIC_CAPS(SAVU, MOUSE | ROCKCAT_HAS_EASYSHIFT, 5, SAVU_FX, 0)},
 };
 const device_registration reg(DEVICES, static_cast<int>(sizeof DEVICES / sizeof DEVICES[0]));

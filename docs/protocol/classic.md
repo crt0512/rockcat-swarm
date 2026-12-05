@@ -72,7 +72,7 @@ Buttons: 11 on two layers, numbered like the markers Swarm puts on its picture (
 
 ## Kone Pure Owl-Eye, Leadr, Kova AIMO
 
-Same way as the EMP: the size of every report out of the monitor class, the meaning of every byte out of the reset functions and setters of the module. None of the three ever seen for real, none in roccat-tools.
+Same way as the EMP: the size of every report out of the monitor class, the meaning of every byte out of the reset functions and setters of the module. None in roccat-tools. The Kova AIMO was read and written on a real one later (end of this part), the other two never seen for real.
 
 Kone Pure Owl-Eye `1e7d:2dcd`, table `OWL`. Monitor `kone_pure_owl_eye_device_c`: settings `0x23` (35), buttons `0x3b` (59 = 9 buttons on two layers, checksum), macros in halves. Module `kone_pure_owl-eye.dll`: `FUN_6b798ef0` (bytes 3 to 17 exactly like the EMP), `FUN_6b7a30c0` (lights), `FUN_6b7ad610` (colour: rgb at 26 to 28 and bit `4 + led` of byte 21).
 
@@ -100,9 +100,19 @@ Kova AIMO `1e7d:2cf1`, `2cf2`, `2cf3`, table `KOVA_AIMO`. The Kova 2016 report g
 | 14 | lights on bits 0 1, custom rgb bits 4 5 | `33` |
 | 15 | colour flow | 0 |
 | 16 | effect | 9 (AIMO) |
-| 17 | speed | 2 |
-| 18 to 25 | 2 lights, brightness r g b | |
+| 17 | speed, 1 to 10 | 2 |
+| 18 to 25 | 2 lights, palette index r g b like the Kova 2016 | |
 | 26 to 34 | unknown, kept | |
 | 35 | checksum | |
 
-Its buttons use the Kova 2016 names and the Kova 2016 factory layout (same shell, GUESS). Effect 9 (AIMO) shows as "fully lit", the AIMO colours of this mouse are not done.
+Its buttons use the Kova 2016 names and the Kova 2016 factory layout (same shell, GUESS).
+
+On a real black one (`2cf1`, firmware 1.03, 2026-12-01):
+
+- the report set is the Kova 2016 one, only `06` (37 instead of 28) and `0e` (6 instead of 3, read as six zeros) are bigger. Firmware in byte 2 of `09` like the 2016 (`67` = 1.03)
+- the settings decode as in the table: dpi 400 800 1600 3500 7000, polling 1000, both lights on (`14` = `03`), colour flow on, effect 9, speed 6 in all five profiles
+- the first byte of a light is not a brightness: `14` with `00 48 ff`, `01` with `ff 00 00`, `0a` with `00 ff 00`, one number per colour, so the palette index of the Kova 2016. rockcat sets the custom colour bits (4 and 5 of byte 14) when it writes a colour, like on the 2016, so the index is not looked at then
+- effect 9 is AIMO and the mouse runs it by itself (the colours cycled with nothing on the pc). rockcat offers it as an effect of the mouse
+- speed 6 everywhere. The module setter (`FUN_65f4edd0`) writes byte 17 with no check, the range comes from the slider in Swarms `utility.dll`: the effect panel of `CMouse_Effect_Setting` (built in `FUN_65e60670`) makes its speed slider with `FUN_65e5dd20(.., 10, 1)`, 1 to 10
+- the effects Swarm knows for mice, from the same class (the button list after `0x65e629b0`, picture and value): 0 lighting off, 1 fully lit, 2 blinking, 3 breathing, 4 heartbeat, 5 Photon FX, 6 snake, 7 breathing (second kind), 8 heartbeat (second kind), 9 AIMO, 10 colour wave, 12 colour cycle, 19 battery. Its labels in the translations: LIGHTING OFF, FULLY LIT, BLINKING, BREATHING, HEARTBEAT, AIMO FX. Every mouse shows a part of the list. rockcats own numbers agree except 5 and 12: rockcat calls 5 colour cycle (the Kone AIMO table), Swarm has Photon FX there and colour cycle on 12
+- profile 4 written back from a backup, the next backup was byte for byte the same

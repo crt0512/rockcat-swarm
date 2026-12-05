@@ -39,6 +39,8 @@ Protocol notes per family: [docs/protocol/](docs/protocol/).
 
 - [x] **Kova** - `1E7D:2CEF`, module `KOVA` v1.2123 (3.7 MB) - untested, same mouse as the tested gray one in white
 - [x] **Kova** - `1E7D:2CF0`, module `KOVA` v1.2123 (3.7 MB) - untested, same mouse as the tested gray one in black
+- [x] **Kova AIMO** - `1E7D:2CF2`, module `KOVA_AIMO` v1.0017 (1.5 MB) - untested, another colour of the tested black one
+- [x] **Kova AIMO** - `1E7D:2CF3`, module `KOVA_AIMO` v1.0017 (1.5 MB) - untested, another colour of the tested black one
 - [x] **Kone AIMO** - `1E7D:2E27`, module `KONE_AIMO` v1.0135 (3.5 MB) - untested, the original of the Remastered
 - [x] **Nyth** - `1E7D:2E7D`, module `NYTH` v1.7124 (6.2 MB) - untested, same mouse as the tested black one in white
 - [x] **Tyon** - `1E7D:2E4B`, no Swarm module - untested, same mouse as the tested black one in white
@@ -59,9 +61,6 @@ Protocol notes per family: [docs/protocol/](docs/protocol/).
 - [x] **Kiro** - `1E7D:2C38`, module `KIRO` v1.2123 (3.3 MB) - untested
 - [x] **Kone EMP** - `1E7D:2E24`, module `KONE_EMP` v1.0624 (3.2 MB) - untested, from the Swarm monitor and module. no light from the pc, no factory buttons
 - [x] **Kone Pure Owl-Eye** - `1E7D:2DCD`, module `KONE_PURE_OWL-EYE` v1.0127 (2.7 MB) - untested, from the Swarm monitor and module, no factory buttons
-- [x] **Kova AIMO** - `1E7D:2CF1`, module `KOVA_AIMO` v1.0017 (1.5 MB) - untested, from the Swarm monitor and module, AIMO effect not drawn
-- [x] **Kova AIMO** - `1E7D:2CF2`, module `KOVA_AIMO` v1.0017 (1.5 MB) - untested, from the Swarm monitor and module, AIMO effect not drawn
-- [x] **Kova AIMO** - `1E7D:2CF3`, module `KOVA_AIMO` v1.0017 (1.5 MB) - untested, from the Swarm monitor and module, AIMO effect not drawn
 - [x] **Leadr** - `1E7D:2E4C`, module `LEADR` v1.0122 (1.9 MB) - untested, from the Swarm monitor and module (a Tyon without the cable), no factory buttons, nothing wireless
 - [x] **Leadr** - `1E7D:2E4E`, module `LEADR` v1.0122 (1.9 MB) - untested, from the Swarm monitor and module (a Tyon without the cable), no factory buttons, nothing wireless
 - [x] **Kone[+]** - `1E7D:2D51`, no Swarm module - untested
@@ -88,6 +87,7 @@ Protocol notes per family: [docs/protocol/](docs/protocol/).
 - [x] **Vulcan II** - `1E7D:2F4E`, module `VULCAN_II` v1.0002 (7.2 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys, no light from the pc
 - [x] **Vulcan II Max** - `1E7D:2EE2`, module `VULCAN_II_MAX` v1.0012 (7.6 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys, no light from the pc, palm rest lights not yet
 - [x] **Vulcan II Mini** - `1E7D:2F09`, module `VULCAN_II_MINI` v1.0014 (3.2 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys, no light from the pc
+- [x] **Isku+** - `1E7D:31E2`, module `ISKU+` v1.0126 (2.9 MB) - untested, keys and macros, the light out of its firmware (one backlight, its six effects)
 
 ## Basics might Work
 
@@ -95,7 +95,6 @@ Protocol notes per family: [docs/protocol/](docs/protocol/).
 
 - [x] **Horde** - `1E7D:300C`, module `HORDE` v1.0132 (3.7 MB) - untested, from the Swarm module: keys on three layers, M keys. the light not yet
 - [x] **Horde AIMO** - `1E7D:303E`, module `HORDE_AIMO` v1.0136 (4.6 MB) - untested, from the Swarm module: keys on three layers, M keys. the light not yet
-- [x] **Isku+** - `1E7D:31E2`, module `ISKU+` v1.0126 (2.9 MB) - untested, keys and macros, the light not yet
 - [x] **Isku+ Force FX** - `1E7D:3214`, module `ISKU+_FORCE_FX` v1.0129 (4.6 MB) - untested, keys and macros from the Swarm monitor and module, the light not yet
 - [x] **Suora FX** - `1E7D:3246`, module `SUORA_FX` v1.0128 (5.9 MB) - untested, from the Swarm monitor and firmware: keys (one layer). the per key light and macros not yet
 

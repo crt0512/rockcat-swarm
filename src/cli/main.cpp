@@ -660,6 +660,12 @@ int cmd_raw(const options &o)
         if (n < 0)
             die("get feature", n);
         print_hex(buf.data(), static_cast<size_t>(n));
+        // a keyboard that cant answer a report sends whatever is left in its buffer instead (a Sova MK asked for 17 said
+        // 13 ...). the id in front gives that away
+        if (n > 0 && buf[0] != id)
+            std::fprintf(stderr, "rockcat-cli: asked for report %02lx, the answer is %02x: not that report (the device sent its "
+                                 "last buffer, probably wrong select or no such report)\n",
+                         id, buf[0]);
     } else if (sub == "set" || sub == "send") {
         std::vector<uint8_t> buf = parse_bytes(o.args, 1);
         check(sub == "set" ? rockcat_feature_set(dev, buf.data(), buf.size()) : rockcat_feature_send(dev, buf.data(), buf.size()), "set feature");

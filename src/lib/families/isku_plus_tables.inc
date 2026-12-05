@@ -33,3 +33,6 @@ constexpr uint8_t FACTORY_THUMB[23] = {
 };
 // the 20 keys of report 0b in their order, by Swarm number ([EASY_KEY] in the module default)
 constexpr uint8_t ZONE_KEY[20] = {143, 23, 71, 53, 39, 120, 72, 112, 104, 105, 58, 98, 42, 106, 107, 124, 76, 116, 108, 109};
+// the light, out of the keyboards firmware (ISKU+_V1.24.bin, FUN_000081e4 builds it for all five profiles, flash 0x77000).
+// the Swarm module default had none
+constexpr uint8_t FACTORY_LIGHT[18] = {0x0d, 0x12, 0x00, 0x00, 0x03, 0x01, 0x04, 0x01, 0x01, 0x03, 0x00, 0x03, 0x01, 0x0f, 0x00, 0x00, 0x3f, 0x00};

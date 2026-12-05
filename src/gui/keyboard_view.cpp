@@ -844,6 +844,8 @@ static void on_kb_layer(GtkToggleButton *b, gpointer data)
             s->es_colors[static_cast<size_t>(i)] = en ? rockcat_color{255, c.r, c.g, c.b} : rockcat_color{0, 0, 0, 0};
         }
     gtk_widget_set_visible(s->es_row, layer == 1);
+    if (s->kb_paint && !s->kb_paintable)
+        gtk_widget_set_visible(s->kb_paint, layer == 1);
     show_es_options(s);
     update_keyboard_preview(s);
 }
@@ -867,6 +869,17 @@ GtkWidget *build_keyboard_view(app_state *s)
     // the paint buttons sit up in the first row, right aligned next to the layer switch (same place as nothing on the
     // key page, so both pages keep the board at the same spot)
     GtkWidget *paint = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    s->kb_paint = paint;
+    // can the profile keep a light per key? asked on a copy, so nothing in the real one changes
+    s->kb_paintable = true;
+    if (s->caps->led_count > 0 && s->profile)
+        if (rockcat_profile *probe = rockcat_profile_clone(s->profile)) {
+            rockcat_color c{};
+            int en = 0;
+            rockcat_profile_get_led(probe, 0, &c, &en);
+            s->kb_paintable = rockcat_profile_set_led(probe, 0, c, en) != ROCKCAT_ERR_UNSUPPORTED;
+            rockcat_profile_free(probe);
+        }
     // a board with one light for everything has no keys to paint, it just gets the picture (and the layout to show it in)
     if (s->caps->led_count > 0) {
         if (one_colour(s)) {
@@ -934,6 +947,15 @@ GtkWidget *build_keyboard_view(app_state *s)
     }
     gtk_box_pack_end(GTK_BOX(top), paint, FALSE, FALSE, 0);
     center_children(paint);
+    // nothing to paint on the normal layer of a board whose profile keeps no light per key: the buttons only show with the
+    // Easy-Shift layer (their children shown now, show_all keeps its hands off the box itself)
+    if (!s->kb_paintable) {
+        gtk_widget_show_all(paint);
+        gtk_widget_set_no_show_all(paint, TRUE);
+        gtk_widget_set_visible(paint, s->kb_layer == 1);
+        gtk_widget_set_tooltip_text(top, "This keyboard keeps no light per key in its profiles, its own effects light every key the "
+                                         "same. A light per key comes from the pc: the effects drawn by rockcat, and the Easy-Shift layer");
+    }
     gtk_box_pack_start(GTK_BOX(box), top, FALSE, FALSE, 0);
     // the second row has the same height as the one on the key assignment page, so the board sits at the same spot
     gtk_size_group_add_widget(s->kb_rows, bar);
