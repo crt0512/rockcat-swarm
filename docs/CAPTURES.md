@@ -1,6 +1,6 @@
 # Captures
 
-A capture is a text file with everything that went between the pc and a device, in order. Their kept in `tests/captures/` because they let the tests run the code against a device that isnt plugged in, or that nobody working on this even owns.
+A capture is a text file with everything that went between the pc and a device, in order. Their kept in `tests/captures/` because they let the tests run the code against a device that isnt plugged in, or that nobody working on this even owns (to some degree atleast).
 
 ## Making one
 

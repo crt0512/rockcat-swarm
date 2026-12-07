@@ -10,46 +10,44 @@ This is a fork of [rossat-swarm](https://github.com/TheElevatedOne/rossat-swarm)
 
 The goal here is bigger: every device Swarm supported plus older ones it never did, in a UI that doesn't make you want to throw the mouse then bash your keyboard.
 
-<br>
+**Context :**
+Things like "me", "I", "my" etc. reffer to crt0512 on Github (just incase someone forks this)
 
 **On Windows?**
 
-You don't need this, this is for Linux, the original drivers still work fine (up to a certain version). Working versions of drivers and Swarm can be found here : [512mb Archive/Software/Roccat](https://dsl.512mb.net/Software/Roccat/).
+You don't need this most likely, this is for Linux, the original drivers still work fine (up to a certain version). Working versions of drivers and Swarm can be found here : [512mb Archive/Software/Roccat](https://dsl.512mb.net/Software/Roccat/).
 
 ## What works
 
 TLDR: 56 devices, 13 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into tested and working, assumed to work (siblings of tested ones), might work, basics might work and todo.
 
-Tested on a real hardware:
+**Tested on a real hardware :**
 
-- **ROCCAT Ryos MK FX** (`1e7d:2fda`)
-- **ROCCAT Ryos MK Pro** (`1e7d:3232`)
-- **ROCCAT Kova 2016** gray (`1e7d:2cee`)
-- **ROCCAT Kova AIMO** black (`1e7d:2cf1`)
-- **ROCCAT Sova** membrane (`1e7d:2f76`)
-- **ROCCAT Sova MK** (`1e7d:2f94`)
-- **ROCCAT Vulcan 120 AIMO** (`1e7d:3098`)
-- **ROCCAT Lua** (`1e7d:2c2e`)
-- **ROCCAT Nyth** black (`1e7d:2e7c`)
-- **ROCCAT Isku** (`1e7d:319c`)
-- **ROCCAT Skeltr** (`1e7d:2fc6`)
-- **ROCCAT Kone AIMO Remastered** (`1e7d:2e2c`) -> Makros were slightly Broken in Upstream (fixed here)
-- **ROCCAT Tyon** black (`1e7d:2e4a`)
+- Ryos MK FX (`1e7d:2fda`)
+- Ryos MK Pro (`1e7d:3232`)
+- Kova 2016, gray (`1e7d:2cee`)
+- Kova AIMO, black (`1e7d:2cf1`)
+- Sova, membrane (`1e7d:2f76`)
+- Sova MK (`1e7d:2f94`)
+- Vulcan 120 AIMO (`1e7d:3098`)
+- Lua (`1e7d:2c2e`)
+- Nyth, black (`1e7d:2e7c`)
+- Isku (`1e7d:319c`)
+- Skeltr (`1e7d:2fc6`)
+- Kone AIMO Remastered (`1e7d:2e2c`) -> Makros were slightly Broken in Upstream (fixed here)
+- Tyon, black (`1e7d:2e4a`)
 
-Soon to be tested/supported hardware (I made bad financial decissions) :
+**Soon to be tested/supported** (I made bad financial decissions) **:**
 - Mice
     - Kain 120 Aimo
     - Kone EMP
     - Kone Pure (Military)
 - Keyboards
-    - Horde Aimo (French Layout)
+    - Horde Aimo
     - Suora FX
     - Valo (their first 2009 Keyboard)
 
-Nolonger on the list due to various reasons (overbid, arrived broken, seller didnt ship etc.)
-- Roccat Leadr (If you have one I am begging you I'll buy it off you)
-- Roccat Kone XTD
-- Horde Aimo (Swiss German Layout)
+Devices on here might disappear and not be tested if they arrive broken beyond what I can fix or if they dont show up at all.
 
 ## Building
 
@@ -61,7 +59,7 @@ Debian (like me) :
 sudo apt install build-essential cmake pkg-config libhidapi-dev libgtk-3-dev libwebp-dev libayatana-appindicator3-dev
 ```
 
-For the I use Arch btw people:
+For the "I use Arch btw" people:
 
 ```bash
 sudo pacman -S cmake hidapi gtk3 libwebp libayatana-appindicator
@@ -107,7 +105,7 @@ sudo pacman -U dist/rockcat-swarm-*.pkg.tar.zst
 
 ## Permissions
 
-Before complaining that it cant find your mouse please read this!
+Before complaining that it cant find your mouse please read!
 
 The devices are talked to through `/dev/hidraw*`, which normal users are not allowed to open. The udev rule fixes that. `cmake --install` puts it into `<prefix>/lib/udev/rules.d`, if you didnt install then copy it yourself:
 
@@ -175,7 +173,7 @@ Note : I don't recommend running more than 4 devices with data heavy effects per
 
 - many devices are untested (see [MODULES.md](MODULES.md)).
   - Own an untested one of them? 
-    - Back it up (`rockcat-cli --device PID backup my.rswb`), then try.
+    - Back it up (`rockcat-cli --device PID backup my.rswb`).
     - Try making a recording of it (`rockcat-cli capture mine.cap backup x.rswb`
     - Send file as Issue or PR
     - For more details see [docs/CAPTURES.md](docs/CAPTURES.md)
@@ -186,26 +184,36 @@ Note : I don't recommend running more than 4 devices with data heavy effects per
   - Some wont respect the fallback you set when using computer driven effects
   - AIMO Effect selection and visualisation on computer might be wrong/broken.
 - Macro implementation is there but still a bit rough even for the devices that support it.
+- No prebuilt releases
+  - Well be created once im done drawing em devices well enough
+- No Support for any of the audio gear (dont have any)
 
 
 ## Transparency
-For context : "me" reffers to crt0512 on Github
 
-Upstream Codebase (rossat-swarm) this project is based on was made using Claude, this Fork (rockcat-swarm) also uses alot of assistance by Agentic LLMs since my C++ skills only cover writing/modifying code for embedded network devices and properly learning everything used in this side-project that got out of hand is not in my time budget.
+
+Upstream Codebase (rossat-swarm) which this project is originally based on was made using Claude, this Fork (rockcat-swarm) also uses quit a bit of assistance by Agentic LLMs since my C++ skills only cover writing/modifying code for embedded network devices and properly learning everything used in this side-project that got out of hand is not in my time budget.
 
 To give you a better perspective heres a rundown of my dedication in regards to this project :
 - Purchasing alot of different models of whatever Roccat peripherals I am able to find
   - I don't want to ship garbage, I dont trust my own spaghetti code and trust generated one even less, hence why I put great effort into testing against real hardware. (see list below)
 - Sanity checking new code and changes (both mine and generated ones)
-  - Reading a language you dont know doesnt bring the ability to understand it, since I do have some prior experience coding in C++ I would consider myself capable of judgine new code and changes fairly well. I try my best at making sure code doesnt look trash before commiting with the usual occasional exceptions that I might only skimp over briefly: 
+  - Reading a language you dont know doesnt bring the ability to understand it, since I do have some prior experience coding in C++ I would consider myself capable of judgine new code and changes fairly well. 
+  - I try my best at making sure code doesnt look trash before commiting with the usual occasional exceptions where I might only skimp over code briefly such as : 
     - 3 AM Bug fix Commits that drove me insane
     - Things directly tested against hardware
     - Basic repepetitive work that was automated
 - Handdrawing Replacements for the none GPL Roccat device Icon/Image Assets
   - All assets in assets/free (around 135 unique ones in the end) are fully hand drawn by me 
-  - Once they cover all devices somewhat decently the Roccat assets will be removed from the project
+  - Once they cover all devices somewhat decently the Roccat assets folder will be removed from the project and archived on my roccat archive.
+  -  [Showcase of my own art](assets/free/SHOWCASE.md)
 
-I hope this gives 
+I hope this gives clarity as to what kind of quality you'll get code wise and whether you are okay with running this code.
+
+Just remember : 
+Even though Roccat might have died, its cat still has eight lives left. So dont waste them and take care of your peripherals!
+
+If you need help with repairs feel free to reach out, most of mine needed some care to live again.
 
 ## Credits and legal stuff
 

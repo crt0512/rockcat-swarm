@@ -12,7 +12,9 @@ If you are the rights holder and want it gone: open an issue on https://github.c
 cmake -S . -B build -DROCKCAT_ROCCAT_ASSETS=OFF
 ```
 
-That builds against `assets/free/` instead (plain placeholder drawings made for this project, same file names) and the credit line disappears from the settings page. Distributions that cant ship unlicensed artwork should use that switch.
+That builds against `assets/free/` instead and the credit line disappears from the settings page. Distributions that cant ship unlicensed artwork should use that switch.
+
+Everthing below here is kept by an agent :
 
 ## What came from where
 
