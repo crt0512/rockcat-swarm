@@ -122,11 +122,11 @@ void ensure_combo_id(GtkWidget *combo, int value)
 {
     char id[8];
     std::snprintf(id, sizeof id, "%d", value);
-    if (!gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), id)) {
+    if (!combo_set_id(combo, id)) {
         char text[32];
         std::snprintf(text, sizeof text, "Unknown (0x%02x)", value);
-        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), id, text);
-        gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), id);
+        combo_append(combo, id, text);
+        combo_set_id(combo, id);
     }
 }
 

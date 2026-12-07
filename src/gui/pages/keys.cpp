@@ -539,9 +539,9 @@ void show_key(app_state *s)
 
     char id[8];
     std::snprintf(id, sizeof id, "%d", kd == K_KEY ? a.type : -1);
-    gtk_combo_box_set_active_id(GTK_COMBO_BOX(k->key_combo), id);
+    combo_set_id(k->key_combo, id);
     std::snprintf(id, sizeof id, "%d", kd == K_FUNCTION ? a.type : -1);
-    gtk_combo_box_set_active_id(GTK_COMBO_BOX(k->func_combo), id);
+    combo_set_id(k->func_combo, id);
     gtk_entry_set_text(GTK_ENTRY(k->combo_entry), kd == K_COMBO ? does(s->caps, a).c_str() : "");
     k->filling = false;
     if (kd == K_MACRO)
@@ -842,16 +842,26 @@ GtkWidget *build_keys_page(app_state *s)
     // another key: from the list, or by pressing it
     {
         GtkWidget *b = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-        k->key_combo = gtk_combo_box_text_new();
+        // every key there is, in sub menus by kind (HID usage ranges)
+        k->key_combo = grouped_combo_new();
         for (int u = 4; u <= 0xe7; ++u) {
             if (rockcat_assignment_is_function(s->caps, static_cast<uint8_t>(u)))
                 continue;
             std::string t = key_text(u);
             if (t.rfind("0x", 0) == 0)
                 continue;
+            const char *group = u <= 0x1d                                ? "Letters"
+                                : u <= 0x27                              ? "Numbers"
+                                : u <= 0x2c                              ? "Enter, Esc, Backspace, Tab, Space"
+                                : u <= 0x39                              ? "Symbols"
+                                : u <= 0x45 || (u >= 0x68 && u <= 0x73)  ? "F keys"
+                                : u <= 0x52                              ? "Navigation and editing"
+                                : u <= 0x63 || u == 0x67 || u == 0x85    ? "Number pad"
+                                : u >= 0xe0                              ? "Ctrl, Shift, Alt, Win"
+                                                                         : "Other keys";
             char id[8];
             std::snprintf(id, sizeof id, "%d", u);
-            gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(k->key_combo), id, t.c_str());
+            grouped_combo_add(k->key_combo, group, id, t.c_str());
         }
         g_signal_connect(k->key_combo, "changed", G_CALLBACK(on_key_combo), s);
         k->key_capture = gtk_button_new_with_label("PRESS A KEY...");
@@ -874,12 +884,16 @@ GtkWidget *build_keys_page(app_state *s)
     }
     // a function of the keyboard
     {
-        k->func_combo = gtk_combo_box_text_new();
+        k->func_combo = grouped_combo_new();
+        int functions = 0;
+        for (int t = 1; t < 256; ++t)
+            functions += listed_function(s->caps, t);
         for (int t = 1; t < 256; ++t)
             if (listed_function(s->caps, t)) {
                 char id[8];
                 std::snprintf(id, sizeof id, "%d", t);
-                gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(k->func_combo), id, pretty(rockcat_assignment_name(s->caps, static_cast<uint8_t>(t))).c_str());
+                const char *name = rockcat_assignment_name(s->caps, static_cast<uint8_t>(t));
+                grouped_combo_add(k->func_combo, functions >= GROUP_FROM ? assignment_group(name) : nullptr, id, pretty(name).c_str());
             }
         g_signal_connect(k->func_combo, "changed", G_CALLBACK(on_func_combo), s);
         gtk_widget_set_valign(k->func_combo, GTK_ALIGN_START);

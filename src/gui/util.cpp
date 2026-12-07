@@ -149,3 +149,138 @@ void key_fill(const rockcat_caps *caps, int region, cairo_t *cr, const rockcat_k
 }
 
 } // namespace gui
+
+namespace gui {
+
+// ---- drop-downs with sub menus --------------------------------------------------------------------------------------
+
+GtkWidget *grouped_combo_new()
+{
+    // the same columns GtkComboBoxText has (text, id), so ids work the same. a row with children opens as a sub menu
+    GtkTreeStore *store = gtk_tree_store_new(2, G_TYPE_STRING, G_TYPE_STRING);
+    GtkWidget *combo = gtk_combo_box_new_with_model(GTK_TREE_MODEL(store));
+    g_object_unref(store);
+    gtk_combo_box_set_id_column(GTK_COMBO_BOX(combo), 1);
+    GtkCellRenderer *cell = gtk_cell_renderer_text_new();
+    gtk_cell_layout_pack_start(GTK_CELL_LAYOUT(combo), cell, TRUE);
+    gtk_cell_layout_set_attributes(GTK_CELL_LAYOUT(combo), cell, "text", 0, nullptr);
+    return combo;
+}
+
+void grouped_combo_add(GtkWidget *combo, const char *group, const char *id, const char *text)
+{
+    GtkTreeStore *store = GTK_TREE_STORE(gtk_combo_box_get_model(GTK_COMBO_BOX(combo)));
+    GtkTreeModel *model = GTK_TREE_MODEL(store);
+    GtkTreeIter it, first_group, parent, row;
+    bool have_first = false, have_parent = false;
+    for (bool ok = gtk_tree_model_get_iter_first(model, &it); ok; ok = gtk_tree_model_iter_next(model, &it)) {
+        if (!gtk_tree_model_iter_has_child(model, &it))
+            continue;
+        if (!have_first) {
+            first_group = it;
+            have_first = true;
+        }
+        gchar *name = nullptr;
+        gtk_tree_model_get(model, &it, 0, &name, -1);
+        if (group && name && std::strcmp(name, group) == 0) {
+            parent = it;
+            have_parent = true;
+        }
+        g_free(name);
+    }
+    if (!group) {
+        // what is used most stays at the top, above the sub menus
+        gtk_tree_store_insert_before(store, &row, nullptr, have_first ? &first_group : nullptr);
+    } else {
+        if (!have_parent)
+            gtk_tree_store_insert_with_values(store, &parent, nullptr, -1, 0, group, 1, nullptr, -1);
+        gtk_tree_store_append(store, &row, &parent);
+    }
+    gtk_tree_store_set(store, &row, 0, text, 1, id, -1);
+}
+
+bool combo_set_id(GtkWidget *combo, const char *id)
+{
+    // gtk_combo_box_set_active_id only looks at the top level, an entry in a sub menu it never finds
+    GtkTreeModel *model = gtk_combo_box_get_model(GTK_COMBO_BOX(combo));
+    const int column = gtk_combo_box_get_id_column(GTK_COMBO_BOX(combo));
+    if (!model || column < 0 || !id)
+        return gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), id);
+    struct look {
+        const char *id;
+        int column;
+        GtkTreeIter found;
+        bool ok;
+    } l{id, column, {}, false};
+    gtk_tree_model_foreach(model, [](GtkTreeModel *m, GtkTreePath *, GtkTreeIter *it, gpointer data) -> gboolean {
+        auto *l = static_cast<look *>(data);
+        gchar *here = nullptr;
+        gtk_tree_model_get(m, it, l->column, &here, -1);
+        l->ok = here && std::strcmp(here, l->id) == 0;
+        if (l->ok)
+            l->found = *it;
+        g_free(here);
+        return l->ok;
+    }, &l);
+    if (l.ok)
+        gtk_combo_box_set_active_iter(GTK_COMBO_BOX(combo), &l.found);
+    return l.ok;
+}
+
+void combo_append(GtkWidget *combo, const char *id, const char *text)
+{
+    if (GTK_IS_COMBO_BOX_TEXT(combo))
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(combo), id, text);
+    else
+        grouped_combo_add(combo, nullptr, id, text);
+}
+
+// which sub menu an assignment goes into, by its name (the Swarm list, a mouse's own list, the functions of a keyboard all
+// come through here). nullptr = right at the top. the order of the checks matters: "Timer stop" is no media key and
+// "Easy-Shift[+] lock" doesnt lock the pc
+const char *assignment_group(const char *name)
+{
+    std::string n;
+    for (const char *p = name ? name : ""; *p; ++p)
+        n += *p == '-' || *p == '_' ? ' ' : static_cast<char>(g_ascii_tolower(*p));
+    auto is = [&](std::initializer_list<const char *> words) {
+        for (const char *w : words)
+            if (n == w)
+                return true;
+        return false;
+    };
+    auto has = [&](std::initializer_list<const char *> words) {
+        for (const char *w : words)
+            if (n.find(w) != std::string::npos)
+                return true;
+        return false;
+    };
+    if (is({"click", "menu", "universal scrolling", "universal scroll", "double click", "shortcut", "macro", "disabled",
+            "unassigned", "unused", "standard", "fn", "kept"}))
+        return nullptr;
+    if (has({"easy shift", "easyshift", "easywheel", "easy wheel"}))
+        return "Easy-Shift[+] and EasyWheel";
+    if (has({"dpi", "easyaim", "easy aim"}))
+        return "DPI and EasyAim";
+    if (has({"profile"}))
+        return "Profiles";
+    if (has({"macro", "timer"}) || is({"m1", "m2", "m3", "m4", "m5"}) || n.rfind("shift ", 0) == 0 || n.rfind("ctrl ", 0) == 0)
+        return "Macros and timers";
+    if ((has({"scroll", "tilt", "browser forward", "browser back", "page up", "page down"}) || is({"home", "end"})) && !has({"www"}))
+        return "Scrolling and navigation";
+    if (has({"www", "browser", "email", "website"}))
+        return "Internet";
+    if (has({"volume", "mute", "track", "play", "player", "record", "microphone"}) || is({"stop"}))
+        return "Media and sound";
+    if (has({"light", "brightness"}))
+        return "Lights";
+    if (has({"windows key", "left ctrl", "left shift", "left alt"}))
+        return "Keys";
+    if (has({"folder"}))
+        return "Folders";
+    if (is({"shutdown", "sleep", "wake", "hibernate", "reboot", "lock", "logoff"}))
+        return "Power and session";
+    return "Programs and system";
+}
+
+} // namespace gui

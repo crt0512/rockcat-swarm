@@ -279,6 +279,18 @@ void key_fill(const rockcat_caps *caps, int region, cairo_t *cr, const rockcat_k
 // the layout the board pictures show right now
 int keyboard_region_shown(const app_state *s);
 int combo_type(GtkWidget *combo);
+// a drop-down whose entries can sit in sub menus (long lists of what a button can do). ids work like in a GtkComboBoxText
+GtkWidget *grouped_combo_new();
+// group nullptr = at the top, above the sub menus
+void grouped_combo_add(GtkWidget *combo, const char *group, const char *id, const char *text);
+// picks the entry with that id, wherever it sits (gtk_combo_box_set_active_id misses the ones in sub menus)
+bool combo_set_id(GtkWidget *combo, const char *id);
+// adds an entry to either kind of drop-down
+void combo_append(GtkWidget *combo, const char *id, const char *text);
+// the sub menu an assignment belongs in, by its name. nullptr for the few that stay at the top
+const char *assignment_group(const char *name);
+// lists shorter than this stay one flat list, sub menus would only be in the way
+constexpr int GROUP_FROM = 16;
 void collect(app_state *s);
 void ensure_combo_id(GtkWidget *combo, int value);
 void update_button_row_sensitivity(app_state *s, int i);

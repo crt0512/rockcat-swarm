@@ -224,6 +224,16 @@ using namespace gui;
 
 GtkWidget *rockcat_window_new(GtkApplication *app, bool force_minimized)
 {
+    // the mouse wheel over a drop-down scrolls the page and leaves the drop-down alone: on pages full of them (button
+    // assignment) somebody scrolling down changed whatever was under the pointer far more often than they wanted to.
+    // GtkComboBox picks the next entry in its own wheel handler, the one of the class below it does nothing and lets the
+    // page have the wheel. for every drop-down of the program at once, also the ones made later
+    static bool wheel_off = [] {
+        auto *combo = GTK_WIDGET_CLASS(g_type_class_ref(GTK_TYPE_COMBO_BOX));
+        combo->scroll_event = GTK_WIDGET_CLASS(g_type_class_peek_parent(combo))->scroll_event;
+        return true;
+    }();
+    (void)wheel_off;
     auto *s = new app_state;
     s->window = gtk_application_window_new(app);
     g_signal_connect(s->window, "delete-event", G_CALLBACK(on_delete), s);
@@ -422,14 +432,56 @@ static void on_sim_toggled(GtkCheckMenuItem *item, gpointer data)
     refresh_device_list(s);
 }
 
+// the bug in the colour the theme gives the text of its button (dark on a light theme, light on a dark one). the svg has
+// one colour in it, that gets swapped. again whenever the theme or the state of the button (hover) changes its colour
+static void paint_bug(GtkWidget *bug, gpointer)
+{
+    GtkStyleContext *sc = gtk_widget_get_style_context(bug);
+    GdkRGBA fg;
+    gtk_style_context_get_color(sc, gtk_style_context_get_state(sc), &fg);
+    char colour[8];
+    std::snprintf(colour, sizeof colour, "#%02x%02x%02x", static_cast<int>(fg.red * 255 + 0.5), static_cast<int>(fg.green * 255 + 0.5),
+                  static_cast<int>(fg.blue * 255 + 0.5));
+    const int scale = gtk_widget_get_scale_factor(bug);
+    char key[24];
+    std::snprintf(key, sizeof key, "%s@%d", colour, scale);
+    const char *was = static_cast<const char *>(g_object_get_data(G_OBJECT(bug), "rc-bug-colour"));
+    if (was && std::strcmp(was, key) == 0)
+        return;
+    g_object_set_data_full(G_OBJECT(bug), "rc-bug-colour", g_strdup(key), g_free);
+    GBytes *bytes = g_resources_lookup_data("/org/rockcat/swarm/rc-bug.svg", G_RESOURCE_LOOKUP_FLAGS_NONE, nullptr);
+    if (!bytes)
+        return;
+    gsize len = 0;
+    const char *data = static_cast<const char *>(g_bytes_get_data(bytes, &len));
+    std::string svg(data, len);
+    g_bytes_unref(bytes);
+    for (size_t at = svg.find("#4a4f57"); at != std::string::npos; at = svg.find("#4a4f57", at + 7))
+        svg.replace(at, 7, colour);
+    GdkPixbufLoader *loader = gdk_pixbuf_loader_new();
+    gdk_pixbuf_loader_set_size(loader, 24 * scale, 24 * scale);
+    const bool ok = gdk_pixbuf_loader_write(loader, reinterpret_cast<const guchar *>(svg.data()), svg.size(), nullptr) &&
+                    gdk_pixbuf_loader_close(loader, nullptr);
+    if (GdkPixbuf *pix = ok ? gdk_pixbuf_loader_get_pixbuf(loader) : nullptr) {
+        cairo_surface_t *surface = gdk_cairo_surface_create_from_pixbuf(pix, scale, nullptr);
+        gtk_image_set_from_surface(GTK_IMAGE(gtk_button_get_image(GTK_BUTTON(bug))), surface);
+        cairo_surface_destroy(surface);
+    }
+    if (!ok)
+        gdk_pixbuf_loader_close(loader, nullptr);
+    g_object_unref(loader);
+}
+
 void rockcat_window_set_debug(GtkWidget *window, bool on)
 {
     auto *s = static_cast<app_state *>(g_object_get_data(G_OBJECT(window), "rockcat-state"));
     if (!s || !on || !s->header)
         return;
     GtkWidget *bug = gtk_menu_button_new();
-    gtk_button_set_image(GTK_BUTTON(bug), gtk_image_new_from_resource("/org/rockcat/swarm/rc-bug.svg"));
+    gtk_button_set_image(GTK_BUTTON(bug), gtk_image_new());
     gtk_button_set_relief(GTK_BUTTON(bug), GTK_RELIEF_NONE);
+    g_signal_connect(bug, "style-updated", G_CALLBACK(paint_bug), nullptr);
+    g_signal_connect(bug, "state-flags-changed", G_CALLBACK(+[](GtkWidget *w, GtkStateFlags, gpointer) { paint_bug(w, nullptr); }), nullptr);
     gtk_widget_set_tooltip_text(bug, "Debug: plug in pretend devices");
     gtk_widget_set_valign(bug, GTK_ALIGN_CENTER);
     GtkWidget *menu = gtk_menu_new();
@@ -446,6 +498,7 @@ void rockcat_window_set_debug(GtkWidget *window, bool on)
     gtk_menu_button_set_popup(GTK_MENU_BUTTON(bug), menu);
     gtk_box_pack_end(GTK_BOX(s->header), bug, FALSE, FALSE, 0);
     gtk_widget_show_all(bug);
+    paint_bug(bug, nullptr);
 }
 
 void rockcat_window_pick_key(GtkWidget *window, int input)
