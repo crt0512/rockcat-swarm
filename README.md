@@ -180,19 +180,20 @@ Note : I don't recommend running more than 4 devices with data heavy effects per
 - computer controlled lights for Sova Membrane and Lua are very hacky and finicky.
   - On the lua PWM is used to fake brightness, can cause bandwidth issues at maximum mouse polling rate!
 - firmware updates are not implemented.
-- Issues with Certain AIMO devices
+- Issues with certain AIMO devices
   - Some wont respect the fallback you set when using computer driven effects
   - AIMO Effect selection and visualisation on computer might be wrong/broken.
 - Macro implementation is there but still a bit rough even for the devices that support it.
 - No prebuilt releases
   - Well be created once im done drawing em devices well enough
 - No Support for any of the audio gear (dont have any)
+- Probably many many typos in docs.
 
 
 ## Transparency
 
 
-Upstream Codebase (rossat-swarm) which this project is originally based on was made using Claude, this Fork (rockcat-swarm) also uses quit a bit of assistance by Agentic LLMs since my C++ skills only cover writing/modifying code for embedded network devices and properly learning everything used in this side-project that got out of hand is not in my time budget.
+Upstream Codebase (rossat-swarm) which this project is originally based on was made using Claude, this Fork (rockcat-swarm) also uses quiet a bit of assistance by Agentic LLMs since my C++ skills only cover writing/modifying code for embedded network devices and properly learning everything used in this side-project that got out of hand is not in my time budget.
 
 To give you a better perspective heres a rundown of my dedication in regards to this project :
 - Purchasing alot of different models of whatever Roccat peripherals I am able to find
