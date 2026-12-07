@@ -95,6 +95,9 @@ struct family_ops {
     bool (*type_is_function)(uint8_t type) = nullptr;
     // its own sensor calibration. nullptr = the Kone AIMO one, if the caps say there is calibration at all
     const calibration_ops *calibration = nullptr;
+    // ROCKCAT_HAS_BLUETOOTH
+    int (*bluetooth_get)(rockcat_device *dev, int *state) = nullptr;
+    int (*bluetooth_pair)(rockcat_device *dev, bool on) = nullptr;
 };
 
 struct device_desc {

@@ -1,28 +1,33 @@
 # Protocols
 
+
 One file per protocol family. A family is a bunch of devices that talk the same way and only differ in sizes and tables, so one implementation in `src/lib/families/` covers all of them.
 
-| family | devices | doc | state |
-|---|---|---|---|
-| kone-aimo | Kone AIMO Remastered (and the original Kone AIMO with a shorter settings report) | [kone-aimo.md](kone-aimo.md) | implemented, written by upstream from the decompiled Swarm module |
-| kova | Kova 2016 gray / white / black | [kova.md](kova.md) | implemented, tested on a real gray one (firmware 1.18). white and black untested |
-| ryos | Ryos MK FX, MK, MK Glow, MK Pro, TKL, TKL Pro | [ryos.md](ryos.md) | implemented. MK FX tested (firmware 1.31), MK Pro tested (firmware 1.26), the rest from roccat-tools |
-| sova | Sova membrane, Sova MK | [sova.md](sova.md) | implemented, membrane tested (firmware 1.27), MK untested and without its per key light |
-| lua | Lua | [lua.md](lua.md) | implemented from roccat-tools, write only. commands accepted by a real one |
-| classic | Nyth, Tyon, Kiro, Savu, Kone EMP, Kone Pure Owl-Eye, Leadr, Kova AIMO (one table per mouse, Kova 2016 style reports) | [classic.md](classic.md) | implemented from roccat-tools (the first four) and from the Swarm monitor and modules (the rest), never seen on hardware |
-| isku | Isku, Isku FX | [isku.md](isku.md) | implemented from roccat-tools, the Isku tested on hardware (fw 1.25), the FX not |
-| skeltr | Skeltr, Isku+ Force FX | [skeltr.md](skeltr.md) | implemented, the Skeltr from roccat-tools, the Force FX from the Swarm monitor and module (no light). never seen on hardware |
-| isku-plus | Isku+ | [isku-plus.md](isku-plus.md) | implemented from the Swarm monitor and module, never seen on hardware, no light |
-| kone-plus | Kone[+], Kone XTD, XTD Optical, Kone Pure, Pure Optical, Pure Military, Pure Optical Black | [kone-plus.md](kone-plus.md) | implemented from roccat-tools only, never seen on hardware |
-| vulcan | Vulcan 100 AIMO, Vulcan 120/121/122 AIMO, Vulcan TKL AIMO, Vulcan 80, Horde, Horde AIMO | [vulcan.md](vulcan.md) | implemented from the firmware and Swarm, never seen a real one |
-| suora | Suora, Suora FX | [suora.md](suora.md) | from roccat-tools, output reports on the vendor interface, never seen a real one |
-| vulcan-pro | Vulcan Pro, Vulcan TKL Pro, Vulcan II, II Max, II Mini, Pyro, Magma, Magma Mini | [vulcan-pro.md](vulcan-pro.md) | implemented from the Swarm monitor and modules (encrypted firmware), never seen a real one |
-| kone-aimo-original | Kone AIMO (2e27) | [kone-aimo-original.md](kone-aimo-original.md) | implemented from the Swarm module, never seen a real one |
-| swarm-ident | 63 product ids of Swarm era devices | [swarm-ident.md](swarm-ident.md) | name only, nothing gets sent |
+| family                                      | devices                                                     | from                | tested on             |
+|---------------------------------------------|-------------------------------------------------------------|---------------------|-----------------------|
+| [kone-aimo](kone-aimo.md)                   | Kone AIMO Remastered                                        | Swarm               | Remastered            |
+| [kone-aimo-original](kone-aimo-original.md) | Kone AIMO                                                   | Swarm               | nothing               |
+| [kone-plus](kone-plus.md)                   | Kone[+], Kone XTD, Kone Pure and their variants             | roccat-tools        | nothing               |
+| [kova](kova.md)                             | Kova 2016                                                   | roccat-tools        | gray                  |
+| [classic](classic.md)                       | Nyth, Tyon, Kiro, Savu, Kone EMP, Owl-Eye, Leadr, Kova AIMO | roccat-tools, Swarm | Nyth, Tyon, Kova AIMO |
+| [lua](lua.md)                               | Lua                                                         | roccat-tools        | Lua                   |
+| [ryos](ryos.md)                             | Ryos MK FX, MK, MK Glow, MK Pro, TKL, TKL Pro               | roccat-tools        | MK FX, MK Pro         |
+| [isku](isku.md)                             | Isku, Isku FX                                               | roccat-tools        | Isku                  |
+| [isku-plus](isku-plus.md)                   | Isku+                                                       | Swarm, firmware     | nothing               |
+| [skeltr](skeltr.md)                         | Skeltr, Isku+ Force FX                                      | roccat-tools, Swarm | Skeltr                |
+| [sova](sova.md)                             | Sova membrane, Sova MK                                      | roccat-tools        | both (MK: no writes)  |
+| [suora](suora.md)                           | Suora, Suora FX                                             | roccat-tools, Swarm | nothing               |
+| [vulcan](vulcan.md)                         | Vulcan 100, 120, TKL AIMO, Vulcan 80, Horde, Horde AIMO     | Swarm, firmware     | Vulcan 120 AIMO       |
+| [vulcan-pro](vulcan-pro.md)                 | Vulcan Pro, TKL Pro, II, II Max, II Mini, Pyro, Magmas      | Swarm               | nothing               |
+| [swarm-ident](swarm-ident.md)               | the rest of the Swarm era, nothing gets sent                | Swarm               | name only             |
+
+"nothing" means nobody here ever had one, so the doc could be wrong in fun ways. Whats missing or a guess is in the doc of each family.
+
+No code yet, only a doc: [kone](kone.md) (the first one) and [valo](valo.md), from the vendor drivers and firmware.
 
 What all of them have in common (the code for it is `src/lib/reports.cpp`):
 
-- everything goes through HID feature reports, first byte is the report id
+- everything goes through HID feature reports, first byte is the report id (except the Valo and the og Kone)
 - report `04` is the control report. Writing `[04 a b]` selects what the next read returns, usually `a` = profile and `b` = which kind of data
 - after every write you read `04` until byte 1 stops being `3`. `1` = done, `2` = the device didnt like what you sent, `3` = still busy
 - most data reports end in a 16 bit checksum, the plain sum of all bytes before it, little endian

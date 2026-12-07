@@ -41,6 +41,7 @@ void usage(FILE *f)
         "        polling=125|250|500|1000\n"
         "        angle-snapping=on|off  debounce=MS\n"
         "        color-flow=on|off  left-handed=on|off   (Kova)\n"
+        "        color-flow=off|on|up|down|left|right  led=keys|top-left|bottom-left|top-right|bottom-right:#RRGGBB   (Skeltr)\n"
         "        sensitivity=N | sensitivity=XxY   -5 to 5 on top of the dpi (Tyon)\n"
         "        effect=NAME|NUM        off, fully-lit, blinking, breathing, heartbeat, color-cycle,\n"
         "                               snake, breathing-2, heartbeat-2, aimo, colorwave\n"
@@ -77,6 +78,7 @@ void usage(FILE *f)
         "  dump [-p N]                  hex dump of the raw settings and button reports\n"
         "  shift-light [-p N] [on|off] [#RRGGBB[@ALPHA]] [solid|pulse]\n"
         "                               lighting while Easy-Shift[+] is held (needs the engine)\n"
+        "  bluetooth [pair|stop]        is a phone connected to the keyboard, start or stop pairing (Skeltr)\n"
         "  calibrate                    TDCU sensor calibration for your mousepad\n"
         "  calibrate off                forget it, back to the factory tracking (Nyth, Tyon)\n"
         "  tdcu                         show the stored sensor calibration\n"
@@ -227,7 +229,16 @@ std::vector<int> led_selection(const std::string &s, const rockcat_caps *caps)
         size_t comma = s.find(',', pos);
         std::string part = s.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
         // on a keyboard a led is a key, and nobody knows that Esc is number 2
-        int key = is_keyboard(caps) ? key_by_name(caps, part, led_count) : -1;
+        // (unless it has a few big lights, those have names of their own: top-left)
+        const bool zones = rockcat_keyboard_light_outline(caps, 0, nullptr, 0) >= 0;
+        int key = is_keyboard(caps) && !zones ? key_by_name(caps, part, led_count) : -1;
+        if (zones) {
+            std::string name = part;
+            std::replace(name.begin(), name.end(), '-', ' ');
+            for (int i = 0; i < led_count; ++i)
+                if (same_text(name, rockcat_led_label(caps, i)))
+                    key = i;
+        }
         if (key >= 0) {
             v.push_back(key);
         } else {
@@ -289,7 +300,10 @@ void print_profile(rockcat_device *dev, const rockcat_profile *p)
                         by_engine ? ", drawn by the pc (needs the gui or 'rockcat-cli engine' running)" : "");
     }
     if (rockcat_profile_get_int(p, ROCKCAT_SET_COLOR_FLOW, &v) == ROCKCAT_OK)
-        std::printf("  Colour flow:     %s\n", v ? "on" : "off");
+    {
+        const char *const ways[] = {"off", "on", "up", "down", "left", "right"};
+        std::printf("  Colour flow:     %s\n", v >= 0 && v < 6 ? ways[v] : "on");
+    }
     if (rockcat_profile_get_int(p, ROCKCAT_SET_LEFT_HANDED, &v) == ROCKCAT_OK)
         std::printf("  Left handed:     %s\n", v ? "yes" : "no");
     int sy = 0;
@@ -345,13 +359,14 @@ void print_profile(rockcat_device *dev, const rockcat_profile *p)
                 g = groups.insert(groups.end(), {what, {}});
             g->second.push_back(i);
         }
-        std::printf("  Key colours:\n");
+        const bool zones = rockcat_keyboard_light_outline(caps, 0, nullptr, 0) >= 0;
+        std::printf(zones ? "  Light colours:\n" : "  Key colours:\n");
         for (const auto &g : groups) {
-            std::printf("    %-8s %3zu keys", g.first.c_str(), g.second.size());
+            std::printf("    %-8s %3zu %s", g.first.c_str(), g.second.size(), zones ? "lights" : "keys");
             if (groups.size() > 1) {
                 std::printf(": ");
                 for (int i : g.second)
-                    std::printf(" %s", rockcat_led_label(caps, i));
+                    std::printf(zones && i != g.second.front() ? ", %s" : " %s", rockcat_led_label(caps, i));
             }
             std::printf("\n");
         }
@@ -924,7 +939,12 @@ void apply_setting(rockcat_device *dev, rockcat_profile *p, const std::string &k
     } else if (key == "angle-snapping") {
         set_int(ROCKCAT_SET_ANGLE_SNAPPING, parse_bool(val) ? 1 : 0);
     } else if (key == "color-flow") {
-        set_int(ROCKCAT_SET_COLOR_FLOW, parse_bool(val) ? 1 : 0);
+        const char *const ways[] = {"up", "down", "left", "right"};
+        int way = -1;
+        for (int i = 0; i < 4; ++i)
+            if (val == ways[i])
+                way = ROCKCAT_FLOW_UP + i;
+        set_int(ROCKCAT_SET_COLOR_FLOW, way >= 0 ? way : parse_bool(val) ? 1 : 0);
     } else if (key == "left-handed") {
         set_int(ROCKCAT_SET_LEFT_HANDED, parse_bool(val) ? 1 : 0);
     } else if (key == "sensitivity") {
@@ -1576,6 +1596,24 @@ int cmd_lift_off(const options &o)
     return 0;
 }
 
+int cmd_bluetooth(const options &o)
+{
+    static const char *const names[] = {"nobody connected", "pairing, look for the keyboard on the phone", "phone connected"};
+    rockcat_device *dev = open_device(o);
+    if (!o.args.empty()) {
+        if (o.args[0] != "pair" && o.args[0] != "stop")
+            fail("bluetooth takes pair or stop");
+        check(rockcat_bluetooth_pair(dev, o.args[0] == "pair"), o.args[0] == "pair" ? "start pairing" : "stop pairing");
+        // the keyboard passes it on to its bluetooth chip, that takes a moment to show
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    }
+    int state = 0;
+    check(rockcat_bluetooth_get(dev, &state), "read the bluetooth state");
+    std::printf("Bluetooth: %s\n", state >= 0 && state < 3 ? names[state] : "?");
+    rockcat_close(dev);
+    return 0;
+}
+
 int cmd_paddle(const options &o)
 {
     rockcat_device *dev = open_device(o);
@@ -1774,6 +1812,7 @@ int main(int argc, char **argv)
     else if (cmd == "tdcu") rc = cmd_tdcu(o);
     else if (cmd == "shift-light") rc = cmd_shift_light(o);
     else if (cmd == "lift-off") rc = cmd_lift_off(o);
+    else if (cmd == "bluetooth") rc = cmd_bluetooth(o);
     else if (cmd == "fx") rc = cmd_fx(o);
     else if (cmd == "paddle") rc = cmd_paddle(o);
     else if (cmd == "engine") rc = cmd_engine(o);

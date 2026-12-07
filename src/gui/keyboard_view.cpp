@@ -38,7 +38,8 @@ struct keyboard_art {
 
 namespace {
 
-// box = gets the part of the picture that isnt see through (left, top, right, bottom in pixels), for finding the board on it
+// box = gets the part of the picture that isnt see through (left, top, right, bottom in pixels), for finding the board on it.
+// the cable sticking out at the top doesnt count, that is not worth the room it takes: the board starts where a row is wide
 cairo_surface_t *load(int pid, const char *name, int *box = nullptr)
 {
     char path[128];
@@ -50,14 +51,18 @@ cairo_surface_t *load(int pid, const char *name, int *box = nullptr)
         int w = gdk_pixbuf_get_width(pix), h = gdk_pixbuf_get_height(pix), stride = gdk_pixbuf_get_rowstride(pix);
         const guchar *px = gdk_pixbuf_read_pixels(pix);
         box[0] = w, box[1] = h, box[2] = 0, box[3] = 0;
-        for (int y = 0; y < h; ++y)
+        for (int y = 0; y < h; ++y) {
+            int filled = 0;
             for (int x = 0; x < w; ++x)
                 if (px[y * stride + x * 4 + 3] > 24) {
+                    ++filled;
                     box[0] = std::min(box[0], x);
-                    box[1] = std::min(box[1], y);
                     box[2] = std::max(box[2], x + 1);
                     box[3] = std::max(box[3], y + 1);
                 }
+            if (filled > w / 5)
+                box[1] = std::min(box[1], y);
+        }
     }
     cairo_surface_t *surface = gdk_cairo_surface_create_from_pixbuf(pix, 1, nullptr);
     g_object_unref(pix);
@@ -81,8 +86,7 @@ void pick_region(app_state *s, int region)
     double pad = 26;
     if (k->board[2] > k->board[0]) {
         x0 = std::min(x0, k->board[0]);
-        // (the picture has the cable sticking out at the top, that part is not worth the room it takes)
-        y0 = std::max(k->board[1], y0 - 30);
+        y0 = std::min(y0, k->board[1]);
         x1 = std::max(x1, k->board[2]);
         y1 = std::max(y1, k->board[3]);
         pad = 6;
@@ -203,9 +207,71 @@ const rockcat_key *key_at(app_state *s, GtkWidget *w, double px, double py)
 }
 
 
+// which light a key has: its own, or the one under all the keys on a board with a few big ones. the thumb keys of the Skeltr
+// (T1 to T3, 255 to 257) have none, -1
+int light_of(const app_state *s, const rockcat_key &key)
+{
+    return !light_zones(s) ? key.led : key.led >= 255 && key.led <= 257 ? -1 : 0;
+}
+
 bool has_light(const app_state *s, const rockcat_key &key)
 {
-    return key.led >= 0 && key.led < s->caps->led_count;
+    const int led = light_of(s, key);
+    return led >= 0 && led < s->caps->led_count;
+}
+
+// the outline of one of the big lights, with that much more around it. false = it has none (the keys) or is no such light
+bool zone_points(const app_state *s, int led, std::vector<double> *xy)
+{
+    int raw[16];
+    const int n = std::min(rockcat_keyboard_light_outline(s->caps, led, raw, 8), 8);
+    if (n < 3)
+        return false;
+    xy->assign(raw, raw + 2 * n);
+    return true;
+}
+
+// the big light next to the keys at that spot (key table coordinates), -1 = none. they are narrow, so close by counts too
+int zone_at(const app_state *s, double x0, double y0, double x1, double y1, double reach)
+{
+    std::vector<double> xy;
+    for (int led = 0; light_zones(s) && led < s->caps->led_count; ++led) {
+        if (!zone_points(s, led, &xy))
+            continue;
+        double left = 1e9, top = 1e9, right = -1e9, bottom = -1e9;
+        for (size_t i = 0; i < xy.size(); i += 2) {
+            left = std::min(left, xy[i]);
+            right = std::max(right, xy[i]);
+            top = std::min(top, xy[i + 1]);
+            bottom = std::max(bottom, xy[i + 1]);
+        }
+        if (x1 >= left - reach && x0 <= right + reach && y1 >= top - 4 && y0 <= bottom + 4)
+            return led;
+    }
+    return -1;
+}
+
+void zone_path(cairo_t *cr, const std::vector<double> &xy)
+{
+    cairo_new_path(cr);
+    for (size_t i = 0; i < xy.size(); i += 2)
+        cairo_line_to(cr, xy[i], xy[i + 1]);
+    cairo_close_path(cr);
+}
+
+// the light at a spot on the widget, by key or by big light. -1 = nothing there
+int light_at(app_state *s, GtkWidget *w, double px, double py, const char **name = nullptr)
+{
+    const rockcat_key *key = key_at(s, w, px, py);
+    int led = key && has_light(s, *key) ? light_of(s, *key) : -1;
+    if (led < 0) {
+        double x = 0, y = 0;
+        to_keys(s->kb, w, px, py, &x, &y);
+        led = zone_at(s, x, y, x, y, 16);
+    }
+    if (name)
+        *name = light_zones(s) ? (led >= 0 ? rockcat_led_label(s->caps, led) : nullptr) : key ? key->name : nullptr;
+    return led;
 }
 
 int picked_count(const keyboard_art *k)
@@ -223,7 +289,16 @@ void say_picked(app_state *s)
     }
     int n = picked_count(s->kb);
     char text[160];
-    if (n == 0)
+    if (light_zones(s)) {
+        std::string names;
+        for (size_t i = 0; i < s->kb->picked.size(); ++i)
+            if (s->kb->picked[i])
+                names += (names.empty() ? "" : ", ") + std::string(rockcat_led_label(s->caps, static_cast<int>(i)));
+        if (n == 0)
+            std::snprintf(text, sizeof text, "Nothing picked: a colour goes onto all lights. Click the keys or a light on the sides to pick it.");
+        else
+            std::snprintf(text, sizeof text, "Picked: %s", names.c_str());
+    } else if (n == 0)
         std::snprintf(text, sizeof text, "No key picked: a colour goes onto all keys. Click keys to pick them, drag over several, or hold shift and drag a box.");
     else
         std::snprintf(text, sizeof text, "%d key%s picked: a colour goes onto %s.", n, n == 1 ? "" : "s", n == 1 ? "it" : "them");
@@ -296,6 +371,9 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
     if (whole)
         for (int i = 0; i < k->key_count; ++i)
             leds = std::max(leds, k->keys[i].led + 1);
+    // (a board with a few big lights: all keys show light 0)
+    const bool zones = light_zones(s);
+    auto lamp = [s](const rockcat_key &key) { return light_of(s, key); };
 
     // what every key shows right now. the library knows how blinking, breathing and heartbeat go, anything else stands still
     std::vector<rockcat_color> frame(static_cast<size_t>(leds), rockcat_color{255, 0, 0, 0});
@@ -335,6 +413,28 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
         rockcat_profile_get_led(s->profile, i, nullptr, &en);
         on[static_cast<size_t>(i)] = en && (frame[static_cast<size_t>(i)].r || frame[static_cast<size_t>(i)].g || frame[static_cast<size_t>(i)].b);
     }
+    // colour flow: the keyboard wanders through the colours in place of its own, how bright they are follows the effect.
+    // the speed is a guess
+    if (const int way = s->flow_way && !engine_draws(s) ? combo_type(s->flow_way) : 0; way > 0 && effect != ROCKCAT_EFFECT_OFF)
+        for (int i = 0; i < leds; ++i) {
+            rockcat_color &c = frame[static_cast<size_t>(i)];
+            rockcat_color own{};
+            rockcat_profile_get_led(s->profile, i, &own, nullptr);
+            const double full = std::max({own.r, own.g, own.b}) / 255.0, now = std::max({c.r, c.g, c.b}) / 255.0;
+            std::vector<double> xy;
+            double x = 0.5, y = 0.5;
+            if (zone_points(s, i, &xy)) {
+                x = xy[0] < k->space_w / 2.0 ? 0 : 1;
+                y = xy[1] < 145 ? 0 : 1;
+            }
+            const double shift = way == ROCKCAT_FLOW_UP ? y : way == ROCKCAT_FLOW_DOWN ? -y : way == ROCKCAT_FLOW_LEFT ? x : way == ROCKCAT_FLOW_RIGHT ? -x : 0;
+            double h = s->preview_t * 0.12 + shift * 0.3;
+            GdkRGBA rgb{0, 0, 0, 1};
+            gtk_hsv_to_rgb(h - std::floor(h), 1, 1, &rgb.red, &rgb.green, &rgb.blue);
+            const double f = full > 0 ? std::min(1.0, now / full) : 1;
+            c = rockcat_color{255, static_cast<uint8_t>(rgb.red * f * 255), static_cast<uint8_t>(rgb.green * f * 255), static_cast<uint8_t>(rgb.blue * f * 255)};
+            on[static_cast<size_t>(i)] = f > 0.02;
+        }
     // an effect the engine draws: when the profile showing is the one thats active, the picture simply shows what the
     // engine is sending to the keyboard right now. for another profile (or before APPLY) it stays the plain colours
     if (!whole && engine_draws(s)) {
@@ -393,11 +493,11 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
     // light under the keys
     for (int i = 0; i < k->key_count; ++i) {
         const rockcat_key &key = k->keys[i];
-        if (!(key.led >= 0 && key.led < leds) || !on[static_cast<size_t>(key.led)])
+        if (!(lamp(key) >= 0 && lamp(key) < leds) || !on[static_cast<size_t>(lamp(key))])
             continue;
         // light adds up: the hue of the key at full, as strong as the key is bright. a key fading out fades into the
         // picture this way, a dark colour painted over it would make it darker than an unlit key and flicker at the edge
-        const rockcat_color &c = frame[static_cast<size_t>(key.led)];
+        const rockcat_color &c = frame[static_cast<size_t>(lamp(key))];
         const double top = std::max({c.r, c.g, c.b});
         if (top <= 0)
             continue;
@@ -409,12 +509,12 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
     // then the name of the key gets written on it
     for (int i = 0; i < k->key_count; ++i) {
         const rockcat_key &key = k->keys[i];
-        bool lit = (key.led >= 0 && key.led < leds) && on[static_cast<size_t>(key.led)];
+        bool lit = (lamp(key) >= 0 && lamp(key) < leds) && on[static_cast<size_t>(lamp(key))];
         double r = 0.33, g = 0.34, b = 0.36;
         if (lit) {
             // from the grey print of an unlit key to the colour of the key, by how bright the key is. without the grey
             // part a key just above off prints nearly black and the next frame grey again (the edge of a wave flickered)
-            const rockcat_color &c = frame[static_cast<size_t>(key.led)];
+            const rockcat_color &c = frame[static_cast<size_t>(lamp(key))];
             double a = level * c.a / 255.0;
             const double bright = std::max({c.r, c.g, c.b}) / 255.0 * c.a / 255.0;
             r = r * (1 - bright) + c.r / 255.0 * a;
@@ -424,12 +524,41 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
         cairo_set_source_rgb(cr, r, g, b);
         fast_print(k, w, cr, base, k->legends[set], key);
     }
+    // the big lights next to the keys: a bright core and a glow around it
+    for (int led = 0; zones && led < leds; ++led) {
+        std::vector<double> xy;
+        if (!zone_points(s, led, &xy))
+            continue;
+        const rockcat_color &c = frame[static_cast<size_t>(led)];
+        const double top = std::max({c.r, c.g, c.b});
+        const double a = on[static_cast<size_t>(led)] && top > 0 ? level * top / 255.0 * c.a / 255.0 : 0;
+        cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+        if (a > 0) {
+            for (double wide : {26.0, 20.0, 14.0, 9.0, 5.0}) {
+                zone_path(cr, xy);
+                cairo_set_source_rgba(cr, c.r / top, c.g / top, c.b / top, 0.11 * a);
+                cairo_set_line_width(cr, wide);
+                cairo_stroke_preserve(cr);
+                cairo_fill(cr);
+            }
+            zone_path(cr, xy);
+            cairo_set_source_rgba(cr, c.r / top, c.g / top, c.b / top, 0.9 * a);
+            cairo_fill(cr);
+        }
+        const bool picked = k->picked[static_cast<size_t>(led)];
+        if (picked || s->kb_hover == led) {
+            zone_path(cr, xy);
+            cairo_set_line_width(cr, picked ? 1.8 : 1.2);
+            cairo_set_source_rgba(cr, 1, 1, 1, picked ? 0.95 : 0.55);
+            cairo_stroke(cr);
+        }
+    }
     // the keys that are picked, and the one under the pointer
     for (int i = 0; i < k->key_count; ++i) {
         const rockcat_key &key = k->keys[i];
         // (on a board with one light, leds runs up to the highest key number and picked has just the one entry)
-        bool picked = key.led >= 0 && key.led < static_cast<int>(k->picked.size()) && k->picked[static_cast<size_t>(key.led)];
-        bool hover = s->kb_hover == key.led;
+        bool picked = lamp(key) >= 0 && lamp(key) < static_cast<int>(k->picked.size()) && k->picked[static_cast<size_t>(lamp(key))];
+        bool hover = lamp(key) >= 0 && s->kb_hover == lamp(key);
         if (!picked && !hover)
             continue;
         key_path(s->caps, k->region, cr, key, 0.75);
@@ -533,7 +662,7 @@ void update_keyboard_preview(app_state *s)
     int effect = s->effect ? static_cast<int>(current_effect(s)) : static_cast<int>(ROCKCAT_EFFECT_FULLY_LIT);
     bool moving = effect == ROCKCAT_EFFECT_BLINKING || effect == ROCKCAT_EFFECT_BREATHING || effect == ROCKCAT_EFFECT_HEARTBEAT ||
                   effect == ROCKCAT_EFFECT_IMPULSE;
-    moving = moving || s->idle_preview_t0 >= 0 || engine_draws(s);
+    moving = moving || s->idle_preview_t0 >= 0 || engine_draws(s) || (s->flow_way && combo_type(s->flow_way) > 0 && effect != ROCKCAT_EFFECT_OFF);
     if (moving && !s->preview_source)
         s->preview_source = g_timeout_add(40, preview_tick, s);
     else if (!moving && s->preview_source) {
@@ -553,8 +682,10 @@ static void box_pick(app_state *s)
     for (int i = 0; i < k->key_count; ++i) {
         const rockcat_key &key = k->keys[i];
         if (has_light(s, key) && key.x < x1 && key.x + key.w > x0 && key.y < y1 && key.y + key.h > y0)
-            k->picked[static_cast<size_t>(key.led)] = 1;
+            k->picked[static_cast<size_t>(light_of(s, key))] = 1;
     }
+    if (int led = zone_at(s, x0, y0, x1, y1, 0); led >= 0)
+        k->picked[static_cast<size_t>(led)] = 1;
 }
 
 gboolean on_keyboard_press(GtkWidget *w, GdkEventButton *e, gpointer data)
@@ -576,9 +707,9 @@ gboolean on_keyboard_press(GtkWidget *w, GdkEventButton *e, gpointer data)
         gtk_widget_queue_draw(w);
         return TRUE;
     }
-    const rockcat_key *key = key_at(s, w, e->x, e->y);
-    if (key && has_light(s, *key)) {
-        char &p = s->kb->picked[static_cast<size_t>(key->led)];
+    const int led = light_at(s, w, e->x, e->y);
+    if (led >= 0) {
+        char &p = s->kb->picked[static_cast<size_t>(led)];
         p = !p;
         // dragging on from here does to the other keys what this click did to the first one
         s->kb_drag = p ? 1 : 0;
@@ -615,8 +746,8 @@ gboolean on_keyboard_motion(GtkWidget *w, GdkEventMotion *e, gpointer data)
         gtk_widget_queue_draw(w);
         return FALSE;
     }
-    const rockcat_key *key = key_at(s, w, e->x, e->y);
-    int hover = key && has_light(s, *key) ? key->led : -1;
+    const char *name = nullptr;
+    int hover = light_at(s, w, e->x, e->y, &name);
     bool changed = hover != s->kb_hover;
     s->kb_hover = hover;
     if (hover >= 0 && s->kb_drag >= 0 && (e->state & GDK_BUTTON1_MASK) && s->kb->picked[static_cast<size_t>(hover)] != s->kb_drag) {
@@ -625,7 +756,7 @@ gboolean on_keyboard_motion(GtkWidget *w, GdkEventMotion *e, gpointer data)
         say_picked(s);
     }
     if (changed) {
-        gtk_widget_set_tooltip_text(w, key ? key->name : nullptr);
+        gtk_widget_set_tooltip_text(w, name);
         gtk_widget_queue_draw(w);
     }
     return FALSE;
@@ -724,7 +855,9 @@ void on_keyboard_pick_all(GtkButton *, gpointer data)
         std::fill(s->kb->picked.begin(), s->kb->picked.end(), 0);
         for (int i = 0; i < s->kb->key_count; ++i)
             if (has_light(s, s->kb->keys[i]))
-                s->kb->picked[static_cast<size_t>(s->kb->keys[i].led)] = 1;
+                s->kb->picked[static_cast<size_t>(light_of(s, s->kb->keys[i]))] = 1;
+        if (light_zones(s))
+            std::fill(s->kb->picked.begin(), s->kb->picked.end(), 1);
     }
     say_picked(s);
     gtk_widget_queue_draw(s->kb_view);
@@ -912,13 +1045,13 @@ GtkWidget *build_keyboard_view(app_state *s)
         } else {
             s->all_color = gtk_color_button_new();
             add_class(s->all_color, "rc-swatch");
-            gtk_widget_set_tooltip_text(s->all_color, "Colour for the picked keys (all keys if none is picked)");
+            gtk_widget_set_tooltip_text(s->all_color, light_zones(s) ? "Colour for the picked lights (all of them if none is picked)" : "Colour for the picked keys (all keys if none is picked)");
             g_signal_connect(s->all_color, "color-set", G_CALLBACK(on_keyboard_colour), s);
             gtk_box_pack_start(GTK_BOX(paint), label("COLOUR"), FALSE, FALSE, 0);
             gtk_box_pack_start(GTK_BOX(paint), s->all_color, FALSE, FALSE, 0);
         }
         GtkWidget *dark = gtk_button_new_with_label("LIGHT OFF");
-        gtk_widget_set_tooltip_text(dark, "Switch the light of the picked keys off (all keys if none is picked)");
+        gtk_widget_set_tooltip_text(dark, light_zones(s) ? "Switch the picked lights off (all of them if none is picked)" : "Switch the light of the picked keys off (all keys if none is picked)");
         g_signal_connect(dark, "clicked", G_CALLBACK(on_keyboard_dark), s);
         gtk_box_pack_start(GTK_BOX(paint), dark, FALSE, FALSE, 0);
         GtkWidget *all = gtk_button_new_with_label("PICK ALL / NONE");

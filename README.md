@@ -6,24 +6,19 @@ ROCCAT Swarm, but open source and on linux, because Turtle Beach kinda killed Sw
 
 ![alt text](docs/images/screenshot.png)
 
-This is a fork of [rossat-swarm](https://github.com/TheElevatedOne/rossat-swarm) by TheElevatedOne, who reverse engineered Swarm 1.9482 to get his Kone AIMO Remastered working and then (fair enough) called it a day. The goal here is bigger: every device Swarm supported plus the older ones it never did, in a gui that doesnt make you want to throw the mouse.
+This is a fork of [rossat-swarm](https://github.com/TheElevatedOne/rossat-swarm) by TheElevatedOne, who reverse engineered Swarm 1.9482 to get his Kone AIMO Remastered (mostly) working and then (fair enough) called it a day. 
 
-It comes in three parts:
-
-- `rockcat-swarm`, the GTK3 window. settings, button / key assignment, illumination, profiles, tray icon, one tab per plugged in device
-- `rockcat-cli`, same thing for terminals and scripts
-- `librockcat.so` + `include/rockcat/rockcat.h`, if you want to build your own thing in C or C++
+The goal here is bigger: every device Swarm supported plus older ones it never did, in a UI that doesn't make you want to throw the mouse then bash your keyboard.
 
 <br>
 
-> Note : on windows? you dont need this, the original Swarm and Ryos Software still work fine there. Installers and modules are archived at [512mb Archive/Software/Roccat](https://dsl.512mb.net/Software/Roccat/).
+**On Windows?**
 
-> Note : The docs and code comments are partially kept by an llm, sorry im too lazy for that and documenting everything plus I tend to swear way too much in docs/comments. I do put alot of real human effort into this project wherever I can though, as an example see [Handdrawn Icon Showcase](assets/free/SHOWCASE.md) which serve as drop in replacements incase Roccats new owner (Turtlebeach) doesnt want me using them or to let this package ever ship on true libre oui oui free free distributions.
-
+You don't need this, this is for Linux, the original drivers still work fine (up to a certain version). Working versions of drivers and Swarm can be found here : [512mb Archive/Software/Roccat](https://dsl.512mb.net/Software/Roccat/).
 
 ## What works
 
-TLDR: 56 devices, 11 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into tested and working, assumed to work (siblings of tested ones), might work, basics might work and todo.
+TLDR: 56 devices, 13 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into tested and working, assumed to work (siblings of tested ones), might work, basics might work and todo.
 
 Tested on a real hardware:
 
@@ -37,6 +32,7 @@ Tested on a real hardware:
 - **ROCCAT Lua** (`1e7d:2c2e`)
 - **ROCCAT Nyth** black (`1e7d:2e7c`)
 - **ROCCAT Isku** (`1e7d:319c`)
+- **ROCCAT Skeltr** (`1e7d:2fc6`)
 - **ROCCAT Kone AIMO Remastered** (`1e7d:2e2c`) -> Makros were slightly Broken in Upstream (fixed here)
 - **ROCCAT Tyon** black (`1e7d:2e4a`)
 
@@ -48,7 +44,6 @@ Soon to be tested/supported hardware (I made bad financial decissions) :
 - Keyboards
     - Horde Aimo (French Layout)
     - Suora FX
-    - Skeltr
     - Valo (their first 2009 Keyboard)
 
 Nolonger on the list due to various reasons (overbid, arrived broken, seller didnt ship etc.)
@@ -193,35 +188,28 @@ Note : I don't recommend running more than 4 devices with data heavy effects per
 - Macro implementation is there but still a bit rough even for the devices that support it.
 
 
+## Transparency
+For context : "me" reffers to crt0512 on Github
+
+Upstream Codebase (rossat-swarm) this project is based on was made using Claude, this Fork (rockcat-swarm) also uses alot of assistance by Agentic LLMs since my C++ skills only cover writing/modifying code for embedded network devices and properly learning everything used in this side-project that got out of hand is not in my time budget.
+
+To give you a better perspective heres a rundown of my dedication in regards to this project :
+- Purchasing alot of different models of whatever Roccat peripherals I am able to find
+  - I don't want to ship garbage, I dont trust my own spaghetti code and trust generated one even less, hence why I put great effort into testing against real hardware. (see list below)
+- Sanity checking new code and changes (both mine and generated ones)
+  - Reading a language you dont know doesnt bring the ability to understand it, since I do have some prior experience coding in C++ I would consider myself capable of judgine new code and changes fairly well. I try my best at making sure code doesnt look trash before commiting with the usual occasional exceptions that I might only skimp over briefly: 
+    - 3 AM Bug fix Commits that drove me insane
+    - Things directly tested against hardware
+    - Basic repepetitive work that was automated
+- Handdrawing Replacements for the none GPL Roccat device Icon/Image Assets
+  - All assets in assets/free (around 135 unique ones in the end) are fully hand drawn by me 
+  - Once they cover all devices somewhat decently the Roccat assets will be removed from the project
+
+I hope this gives 
+
 ## Credits and legal stuff
 
 - [TheElevatedOne](https://github.com/TheElevatedOne/rossat-swarm) wrote rossat-swarm, which this is forked from. The whole Kone AIMO Remastered protocol work is his (with exception of some fixes by my in regards to Macros)
 - Not affiliated with ROCCAT or Turtle Beach in any way. No ROCCAT code is in here, the Swarm layout is rebuilt in GTK and the app icon is an original drawing.
 - The device pictures in `assets/roccat/` ARE ROCCATs, taken from Swarm, and they are not under the GPL like the rest. Where each one came from and how to build without them (`-DROCKCAT_ROCCAT_ASSETS=OFF`) is in [assets/roccat/ATTRIBUTION.md](assets/roccat/ATTRIBUTION.md). Rights holder and unhappy about it? Open an issue, they get removed.
 - License: [GPL-3.0-only](LICENSE) for everything except `assets/roccat/`.
-
-## Whats where
-
-```
-include/rockcat/rockcat.h   public C API
-src/lib/                    protocol + HID transport (hidapi)
-src/cli/                    rockcat-cli
-src/gui/                    rockcat-swarm (GTK3)
-data/                       icon, css, udev rule, desktop file, user service, pkg-config template
-assets/roccat/              device pictures out of Swarm, not mine, read the ATTRIBUTION.md in there
-assets/free/                my own stand ins with the same names, for builds without the above
-tools/dev/                  gui-shot.sh, takes a picture of the gui without a screen
-tools/assets/               the scripts that fill those two folders (extract.py for icons, mouse-view.py for the mouse pictures with markers and lights), plus dump-swarm.sh and sort-swarm.py if you want ALL the artwork out of your own Swarm install, sorted per device
-docs/protocol/              what I know about how the devices talk, one file per family (README.md in there is the part all of them share)
-docs/CAPTURES.md            how recordings work
-tools/re/                   scripts used for the reverse engineering
-tools/capture/              read only scripts that record what a device has stored
-tests/                      offline tests (no device needed)
-tests/captures/             the recordings the tests replay
-aur/                        PKGBUILDs
-.github/workflows/          build + test and a .deb on every push, release tarball per tag
-Makefile                    make, make test, make install, make deb, make arch
-packaging/                  what make deb and make arch need (postinst, PKGBUILD template)
-MODULES.md                  every Swarm device module plus the older devices, what works and what was tested
-icon.svg                    icon source drawing (data/rockcat-swarm.svg adds the accent colours)
-```

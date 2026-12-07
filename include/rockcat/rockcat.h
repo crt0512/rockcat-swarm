@@ -411,6 +411,18 @@ typedef enum rockcat_lift_off {
 ROCKCAT_API int rockcat_get_lift_off(rockcat_device *dev, int *level);
 ROCKCAT_API int rockcat_set_lift_off(rockcat_device *dev, int level);
 
+/* Bluetooth of the keyboard itself (Skeltr, ROCKCAT_HAS_BLUETOOTH): a phone or tablet pairs with the keyboard, the pc is not
+ * part of that. it can look how things are and start or stop pairing. where the typing and the sound go is up to the buttons
+ * on the keyboard, the firmware has no way to ask or switch that from here */
+typedef enum rockcat_bluetooth_state {
+    ROCKCAT_BLUETOOTH_IDLE      = 0, /* nobody connected */
+    ROCKCAT_BLUETOOTH_PAIRING   = 1, /* phones can find it. gives up by itself after a while */
+    ROCKCAT_BLUETOOTH_CONNECTED = 2
+} rockcat_bluetooth_state;
+ROCKCAT_API int rockcat_bluetooth_get(rockcat_device *dev, int *state);
+/* on = 1 start pairing, 0 stop it. asking for what it already does is fine and sends nothing */
+ROCKCAT_API int rockcat_bluetooth_pair(rockcat_device *dev, int on);
+
 /* The analog thumb paddle of the Tyon (X-Celerator, ROCKCAT_HAS_PADDLE): the mouse wants to be told where the paddle
  * rests and how far it goes each way. start, then poll a few times a second and tell the user what the phase says,
  * until it is ROCKCAT_PADDLE_DONE. finish(dev, 1) stores the three positions in the mouse, finish(dev, 0) leaves what
@@ -465,6 +477,8 @@ ROCKCAT_API void rockcat_engine_stop(rockcat_engine *engine);
 ROCKCAT_API void rockcat_engine_get_status(rockcat_engine *engine, rockcat_engine_status *out);
 /* the frame the engine sent last, for any number of leds. writes up to max colours, returns how many leds there are */
 ROCKCAT_API int rockcat_engine_get_frame(rockcat_engine *engine, rockcat_color *out, int max);
+/* how often a key that is set to "open driver" was pressed since the last time somebody asked (keyboards) */
+ROCKCAT_API int rockcat_engine_driver_key(rockcat_engine *engine);
 /* Ask the engine to re-read the active profile (e.g. after writing settings). */
 ROCKCAT_API void rockcat_engine_reload(rockcat_engine *engine);
 
@@ -524,7 +538,8 @@ enum { /* rockcat_caps.features */
     ROCKCAT_HAS_LIFT_OFF       = 1 << 10, /* rockcat_get_lift_off / rockcat_set_lift_off */
     ROCKCAT_HAS_CALIBRATION_OFF = 1 << 11, /* rockcat_calibration_off: back to the factory tracking */
     ROCKCAT_HAS_SENSITIVITY    = 1 << 12, /* ROCKCAT_SET_SENSITIVITY_X / _Y */
-    ROCKCAT_HAS_PADDLE         = 1 << 13  /* an analog paddle that can be calibrated: rockcat_paddle_calibration_* */
+    ROCKCAT_HAS_PADDLE         = 1 << 13, /* an analog paddle that can be calibrated: rockcat_paddle_calibration_* */
+    ROCKCAT_HAS_BLUETOOTH      = 1 << 14  /* pairs with a phone: rockcat_bluetooth_* */
 };
 
 typedef struct rockcat_caps {
@@ -587,6 +602,10 @@ ROCKCAT_API int rockcat_keyboard_keys(const rockcat_caps *caps, int region, cons
  * outline into xy, in the same space as x/y/w/h (its box is the box around them), and returns how many points it has.
  * 0 for a key that is just its box. never more than 12 */
 ROCKCAT_API int rockcat_keyboard_key_outline(const rockcat_caps *caps, int region, const char *name, int *xy, int max_points);
+/* a keyboard with a few big lights instead of one per key (Skeltr: the keys and four corners): where light `led` sits on
+ * the picture, as an outline in the coordinates of the keys. xy gets up to max_points pairs and may be NULL. returns how many
+ * points it has, 0 = the light under all the keys, ROCKCAT_ERR_UNSUPPORTED = not that kind of keyboard */
+ROCKCAT_API int rockcat_keyboard_light_outline(const rockcat_caps *caps, int led, int *xy, int max_points);
 
 /* A profile is read from the device, changed through the calls below and written back. It keeps the raw reports
  * inside, so whatever we dont understand yet goes back to the device exactly as it came. */
@@ -601,7 +620,8 @@ typedef enum rockcat_setting {
     ROCKCAT_SET_EFFECT_SPEED,
     ROCKCAT_SET_BRIGHTNESS,     /* 0-255 */
     ROCKCAT_SET_COLOR_THEME,    /* AIMO theme, from 0 */
-    ROCKCAT_SET_COLOR_FLOW,     /* 0 / 1, the lights wander through the colours by themselves */
+    ROCKCAT_SET_COLOR_FLOW,     /* 0 / 1, the lights wander through the colours by themselves. a Skeltr has ways to do it:
+                                 * rockcat_color_flow. a device without them keeps any of those as 1 */
     ROCKCAT_SET_LEFT_HANDED,    /* 0 / 1, swaps what the device thinks is the left side */
     /* keyboards: what the lights do when nobody has touched a key for a while */
     ROCKCAT_SET_IDLE_MINUTES,   /* after how many minutes, 1 to 255 (0 upsets a Ryos MK FX, so it is refused) */
@@ -613,6 +633,15 @@ typedef enum rockcat_setting {
     ROCKCAT_SET_SENSITIVITY_X,
     ROCKCAT_SET_SENSITIVITY_Y
 } rockcat_setting;
+
+typedef enum rockcat_color_flow {
+    ROCKCAT_FLOW_OFF      = 0,
+    ROCKCAT_FLOW_TOGETHER = 1, /* every light the same colour */
+    ROCKCAT_FLOW_UP       = 2, /* the colours travel across the lights */
+    ROCKCAT_FLOW_DOWN     = 3,
+    ROCKCAT_FLOW_LEFT     = 4,
+    ROCKCAT_FLOW_RIGHT    = 5
+} rockcat_color_flow;
 
 typedef enum rockcat_idle_style {
     ROCKCAT_IDLE_DIM         = 0, /* go down to the idle brightness */

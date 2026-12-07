@@ -576,6 +576,12 @@ void on_effect_changed(GtkComboBox *, gpointer data)
 void on_flow_toggled(GtkToggleButton *, gpointer data)
 {
     update_view_preview(static_cast<app_state *>(data));
+    update_keyboard_preview(static_cast<app_state *>(data));
+}
+
+static void on_flow_way(GtkComboBox *, gpointer data)
+{
+    update_keyboard_preview(static_cast<app_state *>(data));
 }
 
 void on_theme_changed(GtkComboBox *, gpointer data)
@@ -651,6 +657,13 @@ gboolean engine_tick(gpointer data)
     if (!s->engine && ++s->engine_retry % 10 == 0)
         start_engine(s);
     set_engine_label(s);
+    // a key set to "open driver" on any keyboard: thats us
+    bool open = false;
+    for (auto &kb : s->kb_engines)
+        open = rockcat_engine_driver_key(kb.second) > 0 || open;
+    if (open)
+        show_window(s);
+    update_bluetooth(s);
     return G_SOURCE_CONTINUE;
 }
 
@@ -794,9 +807,30 @@ GtkWidget *build_illumination_page(app_state *s)
         gtk_grid_attach(GTK_GRID(eg), label("BRIGHTNESS"), 0, row, 1, 1);
         gtk_grid_attach(GTK_GRID(eg), s->brightness, 1, row++, 1, 1);
     }
-    if (has_setting(s, ROCKCAT_SET_COLOR_FLOW)) {
-        s->color_flow = gtk_check_button_new_with_label("The mouse steps through the colours by itself");
-        gtk_widget_set_tooltip_text(s->color_flow, "Done by the mouse, in visible steps. The effect \"Colour flow, smooth\" does the same without the steps, drawn by rockcat");
+    // a device that knows more than on and off keeps the last way there is, any other makes a plain "on" of it
+    int way_kept = 0;
+    if (has_setting(s, ROCKCAT_SET_COLOR_FLOW))
+        if (rockcat_profile *probe = rockcat_profile_clone(s->profile)) {
+            rockcat_profile_set_int(probe, ROCKCAT_SET_COLOR_FLOW, ROCKCAT_FLOW_RIGHT);
+            rockcat_profile_get_int(probe, ROCKCAT_SET_COLOR_FLOW, &way_kept);
+            rockcat_profile_free(probe);
+        }
+    if (way_kept == ROCKCAT_FLOW_RIGHT) {
+        s->flow_way = gtk_combo_box_text_new();
+        const char *const ways[] = {"Off", "All lights together", "Upwards", "Downwards", "To the left", "To the right"};
+        for (int i = 0; i < 6; ++i) {
+            char id[8];
+            std::snprintf(id, sizeof id, "%d", i);
+            gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->flow_way), id, ways[i]);
+        }
+        gtk_widget_set_tooltip_text(s->flow_way, "The keyboard wanders through the colours by itself, in place of the colours picked for its lights");
+        g_signal_connect(s->flow_way, "changed", G_CALLBACK(on_flow_way), s);
+        gtk_grid_attach(GTK_GRID(eg), label("COLOUR FLOW"), 0, row, 1, 1);
+        gtk_grid_attach(GTK_GRID(eg), s->flow_way, 1, row++, 1, 1);
+    } else if (has_setting(s, ROCKCAT_SET_COLOR_FLOW)) {
+        s->color_flow = gtk_check_button_new_with_label(is_keyboard(s) ? "The keyboard steps through the colours by itself"
+                                                                       : "The mouse steps through the colours by itself");
+        gtk_widget_set_tooltip_text(s->color_flow, "Done by the device, in visible steps. The effect \"Colour flow, smooth\" does the same without the steps, drawn by rockcat");
         g_signal_connect(s->color_flow, "toggled", G_CALLBACK(on_flow_toggled), s);
         gtk_grid_attach(GTK_GRID(eg), label("COLOUR FLOW"), 0, row, 1, 1);
         gtk_grid_attach(GTK_GRID(eg), s->color_flow, 1, row++, 1, 1);
@@ -935,6 +969,8 @@ GtkWidget *build_illumination_page(app_state *s)
         // one light for the whole board, nothing to paint. a keyboard still gets its picture, every key in the one glow
         if (is_keyboard(s) && s->kb)
             s->colors_panel = box_panel("BACKLIGHT", build_keyboard_view(s));
+    } else if (is_keyboard(s) && s->kb && light_zones(s)) {
+        s->colors_panel = box_panel("LIGHT COLOURS", build_keyboard_view(s));
     } else if (is_keyboard(s) && s->kb && caps->led_count >= 64) {
         // the keyboard with every key in its colour, click keys and choose a colour. sits on top of everything else on this page
         s->colors_panel = box_panel(one_colour(s) ? "KEY LIGHTS" : "KEY COLOURS", build_keyboard_view(s));
@@ -999,25 +1035,31 @@ GtkWidget *build_illumination_page(app_state *s)
         GtkWidget *mb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
         gtk_box_pack_start(GTK_BOX(mb), s->idle_minutes, FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(mb), label("minutes", "rc-hint"), FALSE, FALSE, 0);
-        s->idle_style = gtk_combo_box_text_new();
-        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->idle_style), "0", "Dim");
-        // the Isku can only dim
-        if (has_setting(s, ROCKCAT_SET_IDLE_STYLE)) {
-            gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->idle_style), "1", "Starlit sky");
-            gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->idle_style), "3", "Fall asleep");
-        }
-        s->idle_brightness = brightness_scale(s, ROCKCAT_SET_IDLE_BRIGHTNESS);
         gtk_grid_attach(GTK_GRID(ig), label("AFTER"), 0, 0, 1, 1);
         gtk_grid_attach(GTK_GRID(ig), mb, 1, 0, 1, 1);
-        gtk_grid_attach(GTK_GRID(ig), label("THEN"), 0, 1, 1, 1);
-        gtk_grid_attach(GTK_GRID(ig), s->idle_style, 1, 1, 1, 1);
-        gtk_grid_attach(GTK_GRID(ig), label("DIM TO"), 0, 2, 1, 1);
-        gtk_grid_attach(GTK_GRID(ig), s->idle_brightness, 1, 2, 1, 1);
+        // one that has no say in how (Skeltr) just goes to sleep
+        const bool says_how = has_setting(s, ROCKCAT_SET_IDLE_STYLE) || has_setting(s, ROCKCAT_SET_IDLE_BRIGHTNESS);
+        if (!says_how)
+            gtk_grid_attach(GTK_GRID(ig), label("the lights go to sleep, a key wakes them up", "rc-hint"), 1, 1, 1, 1);
+        if (says_how) {
+            s->idle_style = gtk_combo_box_text_new();
+            gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->idle_style), "0", "Dim");
+            // the Isku can only dim
+            if (has_setting(s, ROCKCAT_SET_IDLE_STYLE)) {
+                gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->idle_style), "1", "Starlit sky");
+                gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->idle_style), "3", "Fall asleep");
+            }
+            s->idle_brightness = brightness_scale(s, ROCKCAT_SET_IDLE_BRIGHTNESS);
+            gtk_grid_attach(GTK_GRID(ig), label("THEN"), 0, 1, 1, 1);
+            gtk_grid_attach(GTK_GRID(ig), s->idle_style, 1, 1, 1, 1);
+            gtk_grid_attach(GTK_GRID(ig), label("DIM TO"), 0, 2, 1, 1);
+            gtk_grid_attach(GTK_GRID(ig), s->idle_brightness, 1, 2, 1, 1);
+        }
         if (has_setting(s, ROCKCAT_SET_MACRO_FEEDBACK)) {
             s->macro_feedback = gtk_check_button_new_with_label("Light show while a macro runs");
             gtk_grid_attach(GTK_GRID(ig), s->macro_feedback, 1, 3, 1, 1);
         }
-        if (s->kb_view) {
+        if (s->kb_view && s->idle_style) {
             GtkWidget *play = gtk_button_new_with_label("PREVIEW");
             gtk_widget_set_tooltip_text(play, "Play it on the picture above for a few seconds. Nothing is sent to the keyboard");
             gtk_widget_set_halign(play, GTK_ALIGN_START);

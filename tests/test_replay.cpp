@@ -942,7 +942,7 @@ struct own_config {
     ~own_config()
     {
         std::string inner = dir + "/rockcat";
-        for (const char *name : {"/2e2c.ini", "/2cee.ini", "/2fda.ini", "/2c2e.ini", "/2e2c.ini.tmp", "/2cee.ini.tmp", "/2fda.ini.tmp", "/2c2e.ini.tmp"})
+        for (const char *name : {"/2e2c.ini", "/2cee.ini", "/2fda.ini", "/2c2e.ini", "/2fc6.ini", "/2fc6.ini.tmp", "/2e2c.ini.tmp", "/2cee.ini.tmp", "/2fda.ini.tmp", "/2c2e.ini.tmp"})
             unlink((inner + name).c_str());
         rmdir(inner.c_str());
         rmdir(dir.c_str());
@@ -1920,11 +1920,37 @@ static int isku_checks()
 }
 
 // the pretend Skeltr: keys by Swarm number, macros on the Easy-Shift side, five light zones and frames for them
-static int skeltr_checks()
+// first a real one: profile 2 has a wrong size byte in its thumb key report, profiles 4 and 5 were never used
+static int skeltr_checks(const char *file)
 {
     int failures = 0;
+    rockcat_device_info info;
+    std::unique_ptr<transport> rep = transport_replay(file, &info);
+    if (!rep)
+        return fail("cant read the recording");
+    rockcat_device *dev = device_from_transport(std::move(rep), info);
+    rockcat_profile *real[5] = {};
+    for (int i = 0; i < 5; ++i)
+        CHECK(rockcat_profile_read(dev, i, &real[i]) == ROCKCAT_OK && real[i]);
+    CHECK(rockcat_replay_verdict(dev, 1) == ROCKCAT_OK);
+    rockcat_assignment ra{};
+    rockcat_color rc{};
+    if (real[1]) {
+        CHECK(rockcat_profile_get_input(real[1], 0, 257, &ra) == ROCKCAT_OK && ra.type == 0xb1); // T3
+        CHECK(rockcat_profile_get_led(real[1], 0, &rc, nullptr) == ROCKCAT_OK && rc.r == 0 && rc.g == 0x48 && rc.b == 0xff);
+    }
+    if (real[4])
+        CHECK(rockcat_profile_get_input(real[4], 0, 120, &ra) == ROCKCAT_OK && ra.type == 0x14); // blank = factory, Q is Q
+    for (rockcat_profile *x : real)
+        rockcat_profile_free(x);
+    rockcat_close(dev);
+
+    // the engine lock goes in here, a rockcat that runs on a real one right now has the other
+    std::string runtime = "/tmp/rockcat-test-" + std::to_string(getpid());
+    mkdir(runtime.c_str(), 0700);
+    setenv("XDG_RUNTIME_DIR", runtime.c_str(), 1);
     setenv("ROCKCAT_SIM", "skeltr", 1);
-    rockcat_device *dev = nullptr;
+    dev = nullptr;
     CHECK(rockcat_open(nullptr, &dev) == ROCKCAT_OK && dev);
     if (!dev)
         return 1;
@@ -1961,13 +1987,183 @@ static int skeltr_checks()
     CHECK(rockcat_profile_get_led(p, 3, &c, nullptr) == ROCKCAT_OK && c.g == 255 && c.r == 0);
     int v = -1;
     CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_FADE);
+    // switching to a slot nobody used has to leave a keyboard that can type, in every slot its own profile keys can reach now
+    CHECK(rockcat_set_active_profile(dev, 4) == ROCKCAT_OK);
+    for (uint8_t slot : {3, 4}) {
+        const uint8_t sel[3] = {0x04, slot, 0x40};
+        uint8_t keys[149] = {0x06};
+        CHECK(dev->io->set_feature(sel, 3) == ROCKCAT_OK && dev->io->get_feature(keys, sizeof keys) == 149);
+        CHECK(keys[2] == slot && keys[3 + 120] == 0x14);
+    }
+    uint8_t prof[4] = {0x05};
+    CHECK(dev->io->get_feature(prof, 4) == 4 && prof[2] == 4 && prof[3] == 5);
     CHECK(std::strcmp(rockcat_led_label(rockcat_get_caps(dev), 1), "Top left") == 0); // a zone, not the key with led number 1
+    // keys say what they are from the factory, whatever they are set to (recorded on a real one: Q, numpad 5, Caps Lock)
+    const device_desc *desc = device_find(0x1e7d, 0x2fc6);
+    auto event = [&](std::vector<uint8_t> in) {
+        rockcat_event ev{ROCKCAT_EVENT_NONE, -1, 0};
+        CHECK(desc->family->decode_event(in.data(), static_cast<int>(in.size()), &ev));
+        return ev;
+    };
+    rockcat_event ev = event({0x03, 0x00, 0x09, 0x14, 0x00});
+    CHECK(ev.type == ROCKCAT_EVENT_KEY && ev.value == 120 && ev.pressed);
+    ev = event({0x03, 0x00, 0x09, 0x14, 0x01});
+    CHECK(ev.type == ROCKCAT_EVENT_KEY && ev.value == 120 && !ev.pressed);
+    CHECK(event({0x03, 0x00, 0x0a, 0x39, 0x00}).type == ROCKCAT_EVENT_NONE); // Caps Lock that is Caps Lock
+    ev = event({0x03, 0x00, 0x0a, 0xff, 0x00});
+    CHECK(ev.type == ROCKCAT_EVENT_EASYSHIFT && ev.pressed);
+    CHECK(event({0x03, 0x00, 0xe0, 0x00, 0x00}).type == ROCKCAT_EVENT_NONE); // every five seconds
+    ev = event({0x03, 0x00, 0x10, 0x01, 0x00});
+    CHECK(ev.type == ROCKCAT_EVENT_HOST_ACTION && ev.value == 0x10 && ev.pressed); // "open driver"
+    // bluetooth: one and the same report starts and stops pairing, so asking twice must not undo it
+    int bt = -1;
+    CHECK(rockcat_bluetooth_get(dev, &bt) == ROCKCAT_OK && bt == ROCKCAT_BLUETOOTH_IDLE);
+    CHECK(rockcat_bluetooth_pair(dev, 0) == ROCKCAT_OK && rockcat_bluetooth_get(dev, &bt) == ROCKCAT_OK && bt == ROCKCAT_BLUETOOTH_IDLE);
+    for (int i = 0; i < 2; ++i)
+        CHECK(rockcat_bluetooth_pair(dev, 1) == ROCKCAT_OK && rockcat_bluetooth_get(dev, &bt) == ROCKCAT_OK && bt == ROCKCAT_BLUETOOTH_PAIRING);
+    CHECK(rockcat_bluetooth_pair(dev, 0) == ROCKCAT_OK && rockcat_bluetooth_get(dev, &bt) == ROCKCAT_OK && bt == ROCKCAT_BLUETOOTH_IDLE);
+    // which way the colours flow, and a light that is off
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_COLOR_FLOW, ROCKCAT_FLOW_LEFT) == ROCKCAT_OK);
+    CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_COLOR_FLOW, &v) == ROCKCAT_OK && v == ROCKCAT_FLOW_LEFT);
+    int lit = -1;
+    CHECK(rockcat_profile_set_led(p, 2, rockcat_color{255, 9, 9, 9}, 0) == ROCKCAT_OK);
+    CHECK(rockcat_profile_get_led(p, 2, nullptr, &lit) == ROCKCAT_OK && lit == 0);
+    CHECK(rockcat_keyboard_light_outline(rockcat_get_caps(dev), 0, nullptr, 0) == 0 && rockcat_keyboard_light_outline(rockcat_get_caps(dev), 1, nullptr, 0) >= 3);
+    // the engine: a wave is not the same colour left and right, and the effect of the keyboard stays stored under it
+    CHECK(rockcat_set_active_profile(dev, 2) == ROCKCAT_OK);
+    CHECK(rockcat_profile_select_effect(p, ROCKCAT_EFFECT_WAVE, 1) == ROCKCAT_OK && rockcat_profile_write(dev, p) == ROCKCAT_OK);
+    CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_FADE);
+    rockcat_device_info where;
+    rockcat_get_info(dev, &where);
+    rockcat_engine *engine = nullptr;
+    CHECK(rockcat_engine_start(where.path, ROCKCAT_ENGINE_AUTO, &engine) == ROCKCAT_OK && engine);
+    if (engine) {
+        rockcat_color shown[5] = {};
+        bool drawing = false;
+        for (int i = 0; i < 200 && !drawing; ++i) {
+            rockcat_engine_status st;
+            rockcat_engine_get_status(engine, &st);
+            drawing = st.rendering && st.effect == ROCKCAT_EFFECT_WAVE && rockcat_engine_get_frame(engine, shown, 5) == 5;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(drawing);
+        CHECK(shown[1].r != shown[3].r || shown[1].g != shown[3].g || shown[1].b != shown[3].b);
+        rockcat_engine_stop(engine);
+    }
+    // a ripple: the light under the keys answers at once, the ring gets to the near side before the far one
+    {
+        kb_board board;
+        board.leds = 3;
+        board.x = {0.5, 0, 1};
+        board.y = {0.5, 0.5, 0.5};
+        board.base.assign(3, rockcat_color{255, 0, 0, 0});
+        board.key_x = {-1, 0.2};
+        board.key_y = {-1, 0.5};
+        kb_fx *fx = kb_fx_new();
+        kb_fx_setup(fx, ROCKCAT_EFFECT_RIPPLE, kb_fx_options(0x2fc6, 4, ROCKCAT_EFFECT_RIPPLE));
+        rockcat_color out[3];
+        auto bright = [&](int i) { return std::max({out[i].r, out[i].g, out[i].b}); };
+        kb_fx_render(fx, board, 0, 0.03, out);
+        CHECK(bright(0) == 0);
+        kb_fx_key(fx, board, 1, true, 1.0);
+        kb_fx_render(fx, board, 1.01, 0.03, out);
+        CHECK(bright(0) > 150 && bright(2) < 20);
+        int near_side = 0, far_side = 0;
+        for (double t = 1.02; t < 1.8; t += 0.02) {
+            kb_fx_render(fx, board, t, 0.02, out);
+            near_side = std::max<int>(near_side, bright(1));
+            far_side = std::max<int>(far_side, bright(2));
+        }
+        CHECK(near_side > 80 && far_side < near_side);
+        kb_fx_free(fx);
+    }
+    // the equalizer as a bar: the lower side lights fill up first, then the upper ones, and all of them move. the light
+    // under the keys goes along, keeps its colour or is off
+    {
+        const rockcat_effect_option *o = nullptr;
+        const int n = rockcat_effect_options_for(rockcat_get_caps(dev), ROCKCAT_EFFECT_EQUALIZER, &o);
+        bool keys_option = false;
+        for (int i = 0; i < n; ++i)
+            keys_option = keys_option || std::strcmp(o[i].key, "m_keys") == 0;
+        CHECK(keys_option);
+        kb_board board;
+        board.leds = 5;
+        board.mouse = true;
+        board.x = {0.5, 0, 0, 1, 1};
+        board.y = {0.5, 0.1, 0.3, 0.1, 0.3};
+        board.base.assign(5, rockcat_color{255, 1, 2, 200});
+        board.key_x = {-1, 0.2};
+        board.key_y = {-1, 0.5};
+        std::map<std::string, int> opt = kb_fx_options(0x2fc6, 4, ROCKCAT_EFFECT_EQUALIZER);
+        opt["m_quiet"] = opt["m_loud"] = 0xff0000;
+        opt["m_floor"] = 0;
+        opt["m_split"] = 30;
+        rockcat_color out[5];
+        auto play = [&](int style, int keys, double level) {
+            opt["m_style"] = style;
+            opt["m_keys"] = keys;
+            kb_fx *fx = kb_fx_new();
+            kb_fx_pretend_sound(fx, level);
+            kb_fx_setup(fx, ROCKCAT_EFFECT_EQUALIZER, opt);
+            for (int i = 0; i < 300; ++i)
+                kb_fx_render(fx, board, i * 0.03, 0.03, out);
+            kb_fx_free(fx);
+        };
+        for (int style : {3, 4}) {
+            play(style, 0, 0);
+            CHECK(out[0].r == 0 && out[1].r == 0 && out[2].r == 0);
+            play(style, 0, 0.2);
+            CHECK(out[0].r > 20 && out[2].r > 50 && out[2].r < 200 && out[1].r == 0);
+            play(style, 0, 0.45);
+            CHECK(out[2].r > out[1].r && out[1].r > 50 && out[1].r < 250);
+            CHECK(out[1].r == out[3].r && out[2].r == out[4].r);
+            play(style, 0, 1);
+            CHECK(out[0].r == 255 && out[1].r == 255 && out[2].r == 255);
+        }
+        // the distance: none = all the same, half = the upper ones wait until the lower ones are full, all of it = a gap
+        opt["m_split"] = 0;
+        play(3, 0, 0.3);
+        CHECK(out[1].r == out[2].r && out[1].r > 50);
+        opt["m_split"] = 50;
+        play(3, 0, 0.37); // just under half
+        CHECK(out[1].r == 0 && out[2].r > 200);
+        play(3, 0, 0.55);
+        CHECK(out[1].r > 50 && out[1].r < 200 && out[2].r == 255);
+        opt["m_split"] = 100;
+        play(3, 0, 0.2);
+        CHECK(out[1].r == 0 && out[2].r > 50 && out[2].r < 200);
+        for (double level : {0.4, 0.55}) {
+            play(3, 0, level);
+            CHECK(out[1].r == 0 && out[2].r == 255);
+        }
+        // (the lower ones get to the loud colour by themselves, the upper ones are still quiet then)
+        opt["m_quiet"] = 0x0000ff;
+        opt["m_floor"] = 50;
+        play(3, 0, 0.45);
+        CHECK(out[2].r == 255 && out[2].b == 0 && out[1].r == 0 && out[1].b > 100 && out[1].b < 140);
+        opt["m_quiet"] = 0xff0000;
+        opt["m_floor"] = 0;
+        play(3, 0, 1);
+        CHECK(out[1].r == 255 && out[2].r == 255);
+        const rockcat_caps *sc_caps = rockcat_get_caps(dev);
+        CHECK(rockcat_effect_option_applies(sc_caps, 0x2fc6, 4, ROCKCAT_EFFECT_EQUALIZER, "m_split") == 1);
+        CHECK(rockcat_effect_option_set(0x2fc6, 4, ROCKCAT_EFFECT_EQUALIZER, "m_style", 2) == ROCKCAT_OK);
+        CHECK(rockcat_effect_option_applies(sc_caps, 0x2fc6, 4, ROCKCAT_EFFECT_EQUALIZER, "m_split") == 0);
+        for (int style = 0; style < 5; ++style) {
+            play(style, 1, 0.3);
+            CHECK(out[0].r == 1 && out[0].g == 2 && out[0].b == 200);
+            play(style, 2, 0.3);
+            CHECK(out[0].r == 0 && out[0].g == 0 && out[0].b == 0);
+        }
+    }
     CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK);
     std::vector<rockcat_color> frame(5, rockcat_color{255, 10, 20, 30});
     CHECK(rockcat_direct_frame(dev, frame.data(), 5) == ROCKCAT_OK);
     CHECK(rockcat_direct_end(dev) == ROCKCAT_OK);
     rockcat_profile_free(p);
     rockcat_close(dev);
+    unlink((runtime + "/rockcat-engine-2fc6.lock").c_str());
+    rmdir(runtime.c_str());
     return failures ? 1 : 0;
 }
 
@@ -2334,7 +2530,7 @@ int main(int argc, char **argv)
     if (mode == "suora")
         return suora_checks();
     if (mode == "skeltr")
-        return skeltr_checks();
+        return argc > 2 ? skeltr_checks(argv[2]) : fail("skeltr needs the recording");
     if (mode == "isku")
         return isku_checks();
     if (mode == "classic")

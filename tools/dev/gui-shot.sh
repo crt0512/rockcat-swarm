@@ -1,4 +1,7 @@
 #!/bin/sh
+# Ohnoes stuff for LLM models for when I dont feel like checking every view manually myself (Shocked Emoji) Now the entire project is AI SLOP (Atleast to some people)
+# If you read this, a) Congrats on actually checking out the codebase and not trusting it blindly and b) Please dont assume that I submit any generated fixes or code without at a minimum testing it on real hardware.
+# 
 # takes a picture of the gui without putting a window on anybodys screen: the gui runs on gtks broadway backend (a display
 # that only exists as a web page nobody opens) and draws its own window into a png (the hidden --shot option)
 # for checking gui changes from a terminal, or by a machine
@@ -35,6 +38,9 @@ trap 'kill $BW 2>/dev/null; rm -rf "$WORK"' EXIT
 sleep 0.5
 [ "$SIM" = none ] || export ROCKCAT_SIM="$SIM"
 rm -f "$OUT"
+# no tray icon: the tray is the real one even when the window isnt, a row of pictures looked like a program crashing in a loop
+mkdir -p "$WORK/rockcat"
+printf '[gui]\ntray_icon=false\n' >"$WORK/rockcat/gui.ini"
 GDK_BACKEND=broadway BROADWAY_DISPLAY=":$N" XDG_CONFIG_HOME="$WORK" timeout 30 "$GUI" --page "$PAGE" \
     ${4:+--profile "$4"} ${5:+--device "$5"} ${PRESS:+--press "$PRESS"} ${EFFECT:+--pick-effect "$EFFECT"} ${SIZE:+--shot-size "$SIZE"} ${KEY:+--pick-key "$KEY"} ${PLUG:+--plug "$PLUG"} ${DEBUG:+--debug} --shot "$OUT" --shot-delay "${SHOT_DELAY:-1500}" >"$WORK/log" 2>&1
 [ -s "$WORK/log" ] && cat "$WORK/log" >&2

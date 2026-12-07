@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(rockcat-swarm VERSION 2.5.2 LANGUAGES C CXX)
+project(rockcat-swarm VERSION 2.5.4 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -208,7 +208,7 @@ if(ROCKCAT_BUILD_TESTS)
   add_test(NAME real-mice COMMAND rockcat-test-replay real-mice ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/kone-aimo-remastered-readonly.cap
            ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/tyon-black-readonly.cap)
   add_test(NAME isku COMMAND rockcat-test-replay isku)
-  add_test(NAME skeltr COMMAND rockcat-test-replay skeltr)
+  add_test(NAME skeltr COMMAND rockcat-test-replay skeltr ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/skeltr-readonly.cap)
   add_test(NAME isku-plus COMMAND rockcat-test-replay isku-plus)
   add_test(NAME vulcan COMMAND rockcat-test-replay vulcan)
   add_test(NAME vulcan-pro COMMAND rockcat-test-replay vulcan-pro)

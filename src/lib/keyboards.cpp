@@ -55,6 +55,19 @@ int rockcat_keyboard_keys(const rockcat_caps *caps, int region, const rockcat_ke
     return 0;
 }
 
+int rockcat_keyboard_light_outline(const rockcat_caps *caps, int led, int *xy, int max_points)
+{
+    const device_desc *d = device_of(caps);
+    if (!d || !d->keyboard || !d->keyboard->zones)
+        return ROCKCAT_ERR_UNSUPPORTED;
+    if (led < 0 || led >= d->keyboard->zone_count)
+        return ROCKCAT_ERR_ARGUMENT;
+    const light_zone &z = d->keyboard->zones[led];
+    if (xy)
+        std::copy_n(z.xy, 2 * std::max(0, std::min(z.points, max_points)), xy);
+    return z.points;
+}
+
 int rockcat_keyboard_key_outline(const rockcat_caps *caps, int region, const char *name, int *xy, int max_points)
 {
     const device_desc *d = device_of(caps);

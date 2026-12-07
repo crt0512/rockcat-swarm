@@ -426,7 +426,20 @@ const R MOUSE_EQ_MANY[] = {
     MOUSE_EQ_RAINBOW,
     // with enough lights the rainbow can also lie along the mouse: the back has the colour of the volume, the front the
     // ones further around the wheel
-    {"m_rainbow_way", "Rainbow as", ROCKCAT_OPTION_CHOICE, 0, 0, 0, "Fade: the whole mouse one colour|Spread: back to front"},
+    {"m_rainbow_way", "Rainbow as", ROCKCAT_OPTION_CHOICE, 0, 0, 0, "Fade: all lights one colour|Spread: back to front"},
+    MOUSE_EQ_COMMON,
+};
+// a keyboard with a few big lights (Skeltr): the same, but the bars are made of the lights at its sides, and the one under
+// the keys can stay out of it
+const R ZONES_EQ[] = {
+    {"m_style", "Shows the volume as", ROCKCAT_OPTION_CHOICE, 0, 0, 3, "Brightness|Colour fade|Both|One bar, bottom to top|Two bars, lows left and highs right"},
+    {"m_keys", "Light under the keys", ROCKCAT_OPTION_CHOICE, 0, 0, 0, "Follows the music|Keeps its own colour|Off"},
+    // how far the lights on top of each other are apart on the way up: 0 = they fill up together, 50 = the upper one starts
+    // when the lower one is full, above that there is a gap and the upper one is for the loud hits only
+    {"m_split", "Distance bottom to top (0 = none)", ROCKCAT_OPTION_RANGE, 0, 100, 50, nullptr},
+    MOUSE_EQ_FADE,
+    MOUSE_EQ_RAINBOW,
+    {"m_rainbow_way", "Rainbow as", ROCKCAT_OPTION_CHOICE, 0, 0, 0, "Fade: all lights one colour|Spread: bottom to top"},
     MOUSE_EQ_COMMON,
 };
 #undef MOUSE_EQ_COMMON
@@ -590,7 +603,7 @@ std::string stored_key(int effect, const char *key)
 // what a mouse has on top of the effects own (they are kept next to them, under keys of their own)
 const std::vector<R> &mouse_extra(int effect)
 {
-    static const std::vector<R> eq = list(MOUSE_EQ_MANY), none;
+    static const std::vector<R> eq = list(ZONES_EQ), none; // (has everything the ones for mice have)
     return effect == ROCKCAT_EFFECT_EQUALIZER ? eq : none;
 }
 
@@ -662,6 +675,8 @@ bool applies(int effect, const std::string &key, bool mouse, const std::function
             return style != 1;
         if (k == "hue" || k == "range" || k == "reverse")
             return rainbow;
+        if (k == "split")
+            return style >= 3;
         if (k == "rainbow_way")
             return rainbow && style <= 2;
         return true;
@@ -710,11 +725,11 @@ bool applies(int effect, const std::string &key, bool mouse, const std::function
 
 } // namespace
 
-// a mouse, or a keyboard with one backlight and no lights of its own (Sova membrane): the engine draws them the same way
+// a mouse, or a keyboard with one backlight and no lights of its own (Sova membrane) or with a few big ones (Skeltr): the engine draws them the same way
 // (board.mouse in engine.cpp), so they get the same settings
 static bool drawn_like_a_mouse(const rockcat_caps *caps)
 {
-    return caps && (caps->kind != ROCKCAT_KIND_KEYBOARD || caps->led_count == 0);
+    return caps && (caps->kind != ROCKCAT_KIND_KEYBOARD || caps->led_count == 0 || rockcat_keyboard_light_outline(caps, 0, nullptr, 0) >= 0);
 }
 
 // one light without colours (Sova membrane, Lua): only how bright it is counts. no colours to pick, no rainbow, and
@@ -787,8 +802,8 @@ extern "C" int rockcat_audio_set_min_db(int db)
 extern "C" int rockcat_effect_options_for(const struct rockcat_caps *caps, int effect, const rockcat_effect_option **out)
 {
     if (drawn_like_a_mouse(caps) && effect == ROCKCAT_EFFECT_EQUALIZER) {
-        static const std::vector<R> few = list(MOUSE_EQ_FEW), many = list(MOUSE_EQ_MANY);
-        const std::vector<R> &o = caps->led_count >= 4 ? many : few;
+        static const std::vector<R> few = list(MOUSE_EQ_FEW), many = list(MOUSE_EQ_MANY), zones = list(ZONES_EQ);
+        const std::vector<R> &o = rockcat_keyboard_light_outline(caps, 0, nullptr, 0) >= 0 ? zones : caps->led_count >= 4 ? many : few;
         if (out)
             *out = o.data();
         return static_cast<int>(o.size());
@@ -969,6 +984,7 @@ struct kb_fx {
     double heard[BANDS] = {}; // equalizer: the bands as last heard, and the bars on their way there
     double bars[BANDS] = {};
     unsigned heard_chunk = 0;
+    double pretend = -1;      // the tests: every band is this loud, nobody listens to the real thing
     std::vector<double> lit;  // equalizer: how much of each key is bar (1) and how much background (0), on its way there
     std::vector<rgb> lit_as;  // and the colour the bar last had on it, to fade out from
     // idle and wake
@@ -1115,7 +1131,8 @@ void kb_fx_setup(kb_fx *fx, int effect, const std::map<std::string, int> &option
         fx->ears->low = pick("low", EQ_LOW, std::size(EQ_LOW), 3);
         fx->ears->high = pick("high", EQ_HIGH, std::size(EQ_HIGH), 15);
         fx->ears->tilt = fx->opt.count("tilt") ? fx->o("tilt") / 100.0 : 0.18;
-        fx->ears->start();
+        if (fx->pretend < 0)
+            fx->ears->start();
     } else if (fx->ears && effect != ROCKCAT_EFFECT_LUA) {
         // nobody listens to what you play longer than the effect that needs it is on (a script that asked for it
         // keeps its ears, see the lua part of kb_fx_render)
@@ -1158,6 +1175,11 @@ void grow(kb_fx *fx, const kb_board &b)
 bool hear(kb_fx *fx, double *loud)
 {
     *loud = 0;
+    if (fx->pretend >= 0) {
+        std::fill(fx->heard, fx->heard + BANDS, fx->pretend);
+        *loud = fx->pretend;
+        return true;
+    }
     if (!fx->ears || !fx->ears->works) {
         std::fill(fx->heard, fx->heard + BANDS, 0);
         return false;
@@ -1181,12 +1203,30 @@ rgb base_of(const kb_fx *fx, const kb_board &b, size_t k)
 
 } // namespace
 
+void kb_fx_pretend_sound(kb_fx *fx, double level)
+{
+    fx->pretend = level;
+}
+
 void kb_fx_key(kb_fx *fx, const kb_board &b, int led, bool down, double t)
 {
     grow(fx, b);
+    // few big lights: the key is somewhere, but the light it lights is the one under all keys
+    double at_x = -1, at_y = -1;
+    if (!b.key_x.empty()) {
+        if (led < 0 || led >= static_cast<int>(b.key_x.size()))
+            return;
+        at_x = b.key_x[static_cast<size_t>(led)];
+        at_y = b.key_y[static_cast<size_t>(led)];
+        led = 0;
+    }
     if (led < 0 || led >= b.leds)
         return;
     size_t k = static_cast<size_t>(led);
+    if (b.key_x.empty()) {
+        at_x = b.x[k];
+        at_y = b.y[k];
+    }
     fx->held[k] = down;
     if (fx->effect == ROCKCAT_EFFECT_LUA)
         kb_lua_key(fx->lua, led, down, t);
@@ -1200,11 +1240,11 @@ void kb_fx_key(kb_fx *fx, const kb_board &b, int led, bool down, double t)
     }
     fx->heat[k] += 1;
     fx->pressed[k] = t;
-    if (b.x[k] < 0)
+    if (at_x < 0)
         return;
     // (each effect only looks at its own list, the others would just pile up)
     if (fx->effect == ROCKCAT_EFFECT_RIPPLE || fx->effect == ROCKCAT_EFFECT_LASER)
-        fx->rings.push_back({b.x[k], b.y[k], t, led});
+        fx->rings.push_back({at_x, at_y, t, led});
     if (fx->effect == ROCKCAT_EFFECT_DRIP) {
         fx->drops.push_back({b.x[k], b.y[k], 0.15});
         fx->dripped[k] = t;
@@ -1268,6 +1308,10 @@ void kb_fx_render(kb_fx *fx, const kb_board &b, double t, double dt, rockcat_col
                 double age = t - r.born, radius = age * 0.42 * speed;
                 double off = (std::hypot(b.x[k] - r.x, (b.y[k] - r.y) * b.aspect) - radius) / width;
                 double v = std::exp(-off * off) * clamp01(1 - age / life);
+                // one light under all the keys: the ring starts on it, so it flashes at once and dies down while the
+                // ring runs on to the lights on the sides
+                if (k == 0 && !b.key_x.empty())
+                    v = std::exp(-age * 4 * std::max(0.3, speed));
                 if (v > lift) {
                     lift = v;
                     when = r.born;
@@ -1445,10 +1489,22 @@ void kb_fx_render(kb_fx *fx, const kb_board &b, double t, double dt, rockcat_col
             auto colour_at = [&](double v, double up) {
                 return rainbow ? hue(hue0 + span * clamp01(v + (spread ? up / 3 : 0))) : mix(quiet, loud_c, v);
             };
+            // a keyboard with a few big lights: at which heights its side lights sit, from the bottom up. thats the steps a
+            // bar has there. the light under the keys is none of them, it would be the lowest one and never go out
+            const bool zoned = !b.key_x.empty();
+            std::vector<double> steps;
+            for (size_t k = 1; zoned && k < b.y.size(); ++k)
+                if (b.x[k] >= 0 && std::none_of(steps.begin(), steps.end(), [&](double y) { return std::fabs(y - b.y[k]) < 0.02; }))
+                    steps.push_back(b.y[k]);
+            std::sort(steps.rbegin(), steps.rend());
             for (int i = 0; i < b.leds; ++i) {
                 size_t k = static_cast<size_t>(i);
                 if (b.x[k] < 0)
                     continue;
+                if (zoned && i == 0 && fx->o("m_keys")) {
+                    px[k] = fx->o("m_keys") == 1 ? from_color(b.base[k]) : rgb{0, 0, 0};
+                    continue;
+                }
                 // up = how far up the mouse this light sits, from the back to the front. lights level with each other
                 // (the two side strips of a Kone AIMO) count the same
                 const double up = y1 - y0 > 0.01 ? (y1 - b.y[k]) / (y1 - y0) : (b.leds > 1 ? static_cast<double>(i) / (b.leds - 1) : 1);
@@ -1467,8 +1523,35 @@ void kb_fx_render(kb_fx *fx, const kb_board &b, double t, double dt, rockcat_col
                     // a bar: two bars each go up their own side, what sits in the middle (the wheel) is the top of both
                     const bool two = mstyle == 4;
                     const double mine = !two ? level : b.x[k] < 0.4 ? lows : b.x[k] > 0.6 ? highs : std::max(lows, highs);
-                    const bool on = mine > 0.02 && up <= mine;
                     double &lit = fx->lit[k];
+                    if (zoned) {
+                        // two lights on top of each other are too few to go on and off as the bar passes: each one fills
+                        // up over its part of the volume. m_split says how much the parts overlap or how far they are apart.
+                        // music jumps from quiet to loud in no time, without a gap both mostly move at once.
+                        // the light under the keys goes along with the whole volume
+                        double from = 0, part = 1;
+                        if (i > 0 && steps.size() > 1) {
+                            size_t step_no = 0;
+                            while (step_no + 1 < steps.size() && std::fabs(steps[step_no] - b.y[k]) >= 0.02)
+                                ++step_no;
+                            const double apart = clamp01(fx->o("m_split") / 100.0) * 2, share = 1 / static_cast<double>(steps.size());
+                            part = 1 - std::min(1.0, apart) * (1 - share);
+                            from = (1 - part) * static_cast<double>(step_no) / static_cast<double>(steps.size() - 1);
+                            // the gap: the ones further up start later. the lowest keeps its part, with less it would be
+                            // full from the first note on and just stand there
+                            if (apart > 1 && step_no > 0) {
+                                const double later = share * 0.6 * (apart - 1);
+                                from += later;
+                                part -= later;
+                            }
+                        }
+                        lit += (clamp01((mine - from) / part) - lit) * (fade_s > 0 ? 1 - std::exp(-dt / fade_s) : 1.0);
+                        // every light goes all the way from quiet to loud while it fills up. by its place in the bar the lower
+                        // ones would only turn from a dim quiet colour to a bright one, next to the upper ones nobody sees that
+                        px[k] = mix(scaled(rainbow ? hue(hue0) : quiet, floor_level), rainbow ? hue(hue0 + span * lit) : mix(quiet, loud_c, lit), lit);
+                        continue;
+                    }
+                    const bool on = mine > 0.02 && up <= mine;
                     lit = on ? std::min(1.0, lit + step) : std::max(0.0, lit - step);
                     // (along a bar the colour already runs from the back to the front, spread or not)
                     c = mix(scaled(rainbow ? hue(hue0) : quiet, floor_level), rainbow ? hue(hue0 + span * up) : mix(quiet, loud_c, up), lit);

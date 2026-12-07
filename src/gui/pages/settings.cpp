@@ -2,6 +2,7 @@
 
 #include "../app.h"
 
+#include <memory>
 #include <utility>
 
 namespace gui {
@@ -85,7 +86,10 @@ GtkWidget *device_panel(app_state *s)
             keys = std::max(keys, rockcat_keyboard_keys(caps, ids[i], nullptr));
         std::snprintf(text, sizeof text, "%d, on %d layers", keys, caps->layer_count);
         fact("KEYS", text);
-        std::snprintf(text, sizeof text, "one per key%s", caps->features & ROCKCAT_HAS_RGB ? ", any colour" : "");
+        if (light_zones(s))
+            std::snprintf(text, sizeof text, "%d, the keys are one of them%s", caps->led_count, caps->features & ROCKCAT_HAS_RGB ? ", any colour" : "");
+        else
+            std::snprintf(text, sizeof text, "one per key%s", caps->features & ROCKCAT_HAS_RGB ? ", any colour" : "");
         fact("LIGHTS", text);
     } else {
         std::snprintf(text, sizeof text, "%d, on %d layers", caps->input_count, caps->layer_count);
@@ -100,7 +104,8 @@ GtkWidget *device_panel(app_state *s)
     std::string can;
     for (auto &f : {std::pair<uint32_t, const char *>{ROCKCAT_HAS_MACROS, "macros"}, {ROCKCAT_HAS_EASYSHIFT, "Easy-Shift[+]"},
                     {ROCKCAT_HAS_DIRECT_LIGHT, "lights from the pc"}, {ROCKCAT_HAS_CALIBRATION, "sensor calibration"}, {ROCKCAT_HAS_LIFT_OFF, "lift-off distance"},
-                    {ROCKCAT_HAS_SENSITIVITY, "sensitivity"}, {ROCKCAT_HAS_PADDLE, "paddle calibration"}})
+                    {ROCKCAT_HAS_SENSITIVITY, "sensitivity"}, {ROCKCAT_HAS_PADDLE, "paddle calibration"},
+                    {ROCKCAT_HAS_BLUETOOTH, "bluetooth"}})
         if (caps->features & f.first)
             can += (can.empty() ? "" : ", ") + std::string(f.second);
     if (!can.empty())
@@ -114,6 +119,95 @@ GtkWidget *device_panel(app_state *s)
     fact("CONNECTED AS", s->info.path);
     gtk_box_pack_start(GTK_BOX(row), grid, TRUE, TRUE, 0);
     return box_panel("DEVICE", row);
+}
+
+static void show_bluetooth(app_state *s)
+{
+    const char *text = s->bt_state == ROCKCAT_BLUETOOTH_CONNECTED ? "A phone is connected"
+                       : s->bt_state == ROCKCAT_BLUETOOTH_PAIRING ? "Pairing: pick the keyboard in the bluetooth settings of the phone"
+                       : s->bt_state == ROCKCAT_BLUETOOTH_IDLE    ? "No phone connected"
+                                                                  : "Could not read the bluetooth state";
+    gtk_label_set_text(GTK_LABEL(s->bt_label), text);
+    gtk_button_set_label(GTK_BUTTON(s->bt_button), s->bt_state == ROCKCAT_BLUETOOTH_PAIRING ? "STOP PAIRING" : "PAIR A PHONE");
+    gtk_widget_set_sensitive(s->bt_button, s->bt_state >= 0);
+}
+
+// asks the keyboard how its bluetooth is doing. runs off the half second tick, and only while somebody can see the answer
+void update_bluetooth(app_state *s)
+{
+    if (!s->dev || !s->bt_label || s->bt_asking || !gtk_widget_get_mapped(s->bt_label))
+        return;
+    rockcat_device *dev = s->dev;
+    const int gen = s->dev_gen;
+    auto state = std::make_shared<int>(-1);
+    s->bt_asking = true;
+    device_job(s, [dev, state] {
+        if (rockcat_bluetooth_get(dev, state.get()) != ROCKCAT_OK)
+            *state = -1;
+    }, [s, gen, state] {
+        s->bt_asking = false;
+        if (gen != s->dev_gen || !s->bt_label)
+            return;
+        s->bt_state = *state;
+        show_bluetooth(s);
+    }, false);
+}
+
+static void on_bluetooth_pair(GtkButton *, gpointer data)
+{
+    auto *s = static_cast<app_state *>(data);
+    if (!s->dev)
+        return;
+    rockcat_device *dev = s->dev;
+    const int on = s->bt_state != ROCKCAT_BLUETOOTH_PAIRING;
+    auto r = std::make_shared<int>(ROCKCAT_OK);
+    device_job(s, [dev, on, r] { *r = rockcat_bluetooth_pair(dev, on); }, [s, on, r] {
+        if (*r != ROCKCAT_OK)
+            report_error(s, on ? "Start pairing" : "Stop pairing", *r);
+        update_bluetooth(s);
+    });
+}
+
+// the phone side of the Skeltr. pairing can be started from here, everything else is up to the four buttons at the top of the
+// keyboard: the firmware does those by itself and takes no orders about them
+static GtkWidget *bluetooth_panel(app_state *s)
+{
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10), *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    s->bt_button = gtk_button_new_with_label("PAIR A PHONE");
+    gtk_widget_set_sensitive(s->bt_button, FALSE);
+    g_signal_connect(s->bt_button, "clicked", G_CALLBACK(on_bluetooth_pair), s);
+    s->bt_label = label("...");
+    gtk_label_set_line_wrap(GTK_LABEL(s->bt_label), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(s->bt_label), 0);
+    gtk_box_pack_start(GTK_BOX(row), s->bt_button, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), s->bt_label, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    GtkWidget *grid = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 14);
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
+    const char *const buttons[][2] = {
+        {"TOP LEFT, HANDSET", "Take a call or hang up. The headset goes to the phone and comes back after"},
+        {"TOP LEFT, SOUND", "Headset on the phone or on the pc"},
+        {"TOP RIGHT, KEYBOARD", "Type on the phone or on the pc. Hold it for two seconds to pair"},
+        {"TOP RIGHT, LAST ONE", "Opens this window"},
+    };
+    int line = 0;
+    for (auto &b : buttons) {
+        GtkWidget *name = label(b[0], "rc-hint"), *what = label(b[1]);
+        gtk_widget_set_valign(name, GTK_ALIGN_START);
+        gtk_label_set_line_wrap(GTK_LABEL(what), TRUE);
+        gtk_label_set_xalign(GTK_LABEL(what), 0);
+        gtk_label_set_max_width_chars(GTK_LABEL(what), 60);
+        gtk_grid_attach(GTK_GRID(grid), name, 0, line, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), what, 1, line++, 1, 1);
+    }
+    gtk_box_pack_start(GTK_BOX(box), grid, FALSE, FALSE, 0);
+    GtkWidget *hint = label("Bluetooth only carries the typing. For calls and sound the phone has to be plugged into the audio jack at the back of "
+                            "the keyboard, and the headset into the keyboard.", "rc-hint");
+    gtk_label_set_line_wrap(GTK_LABEL(hint), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(hint), 0);
+    gtk_box_pack_start(GTK_BOX(box), hint, FALSE, FALSE, 0);
+    return box_panel("PHONE (BLUETOOTH)", box);
 }
 
 GtkWidget *build_settings_page(app_state *s)
@@ -218,6 +312,8 @@ GtkWidget *build_settings_page(app_state *s)
             gtk_widget_set_valign(fp, GTK_ALIGN_START);
             gtk_grid_attach(GTK_GRID(page), dp, 0, 0, 1, 1);
             gtk_grid_attach(GTK_GRID(page), fp, 1, 0, 1, 1);
+            if (caps->features & ROCKCAT_HAS_BLUETOOTH)
+                gtk_grid_attach(GTK_GRID(page), bluetooth_panel(s), 0, 1, 2, 1);
             gtk_widget_destroy(left);
             gtk_widget_destroy(right);
         }

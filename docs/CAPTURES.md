@@ -67,4 +67,5 @@ All bytes are hex, everything else is decimal. One transfer per line no matter h
 - `kone-aimo-remastered-readonly.cap`: a real Kone AIMO Remastered, firmware 1.05, made with `rockcat-cli capture FILE --device 2e2c backup FILE.rswb`
 - `kova2016-gray-readonly.cap`: a real Kova 2016 Gray, firmware 1.18, made with `tools/capture/kova2016.sh`
 - `ryos-mk-fx-readonly.cap`: a real Ryos MK FX (swiss layout), made with `tools/capture/ryos-mk-fx.sh`
+- `skeltr-readonly.cap`: a real Skeltr, firmware 1.25, made with `rockcat-cli capture FILE --device 2fc6 backup FILE.rswb`
 - `tyon-black-readonly.cap`: a real Tyon (black), firmware 1.33, made with `rockcat-cli capture FILE --device 2e4a backup FILE.rswb`

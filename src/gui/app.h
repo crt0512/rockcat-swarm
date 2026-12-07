@@ -93,6 +93,7 @@ struct app_state {
     std::vector<GtkWidget *> led_color, led_enable; // per led. empty on a keyboard, 120 colour buttons help nobody
     GtkWidget *all_color = nullptr;  // keyboards: the colour that goes onto the picked keys
     GtkWidget *color_flow = nullptr;
+    GtkWidget *flow_way = nullptr; // in place of color_flow where the device knows more than on and off (Skeltr)
     GtkWidget *idle_minutes = nullptr, *idle_style = nullptr, *idle_brightness = nullptr, *macro_feedback = nullptr;
     GtkWidget *group_color = nullptr;
     GtkWidget *theme = nullptr;
@@ -135,6 +136,9 @@ struct app_state {
     GtkWidget *tdcu_label = nullptr;
     GtkWidget *calib_button = nullptr;
     GtkWidget *calib_off = nullptr;  // back to the factory tracking, only shown while calibrated (Nyth)
+    GtkWidget *bt_label = nullptr, *bt_button = nullptr; // is a phone connected, start or stop pairing (Skeltr)
+    int bt_state = -1;               // the last rockcat_bluetooth_state, -1 = not read yet
+    bool bt_asking = false;          // a read is on its way, no need for a second one
     GtkWidget *lift_off = nullptr;   // the lift-off distance chooser (Nyth)
     GtkWidget *sens_x = nullptr, *sens_y = nullptr, *sens_split = nullptr; // sensitivity sliders and "y on its own" (Tyon)
 
@@ -229,6 +233,8 @@ inline bool two_effect_choices(const app_state *s)
 inline bool is_keyboard(const app_state *s) { return s->caps && s->caps->kind == ROCKCAT_KIND_KEYBOARD; }
 // leds that are on or off and have the one colour they were born with (Ryos MK Pro, TKL Pro). no colour pickers for those
 inline bool one_colour(const app_state *s) { return s->caps && s->caps->led_count > 0 && !(s->caps->features & ROCKCAT_HAS_RGB); }
+// a keyboard with a few big lights and not one per key (Skeltr): light 0 is under all the keys, the others have an outline
+inline bool light_zones(const app_state *s) { return s->caps && rockcat_keyboard_light_outline(s->caps, 0, nullptr, 0) >= 0; }
 // "mouse" or "keyboard", for sentences
 // how many profiles the device has, the footer has buttons for up to N_PROFILES of them
 inline int n_profiles(const app_state *s)
@@ -339,6 +345,7 @@ gboolean engine_tick(gpointer data);
 void on_shift_toggled(GObject *, GParamSpec *, gpointer data);
 GtkWidget *build_illumination_page(app_state *s);
 void update_tdcu_label(app_state *s);
+void update_bluetooth(app_state *s);
 void calib_set_text(calib_state *c, const char *t);
 gboolean calib_tick(gpointer data);
 void on_calib_start(GtkButton *, gpointer data);

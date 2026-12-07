@@ -16,6 +16,9 @@ struct kb_board {
     double mid_x = 0.5, mid_y = 0.45;
     std::vector<rockcat_color> base; // the colours the profile has for the keys, black where a key is off
     double level = 1;                // brightness of the profile, 0 to 1
+    // a keyboard with a few big lights (Skeltr): light 0 is under all the keys. key presses come by the number of the key,
+    // this is where each key sits. empty on every board where a led is a key
+    std::vector<double> key_x, key_y;
     bool mouse = false;              // a handful of lights on a mouse: some effects draw themselves another way there
     bool silent = false;             // the device says nothing when it is used (a mouse): it never goes idle, nothing would wake it
     bool grey = false;               // one colour with levels (Sova MK): only how bright counts, so ramps go by brightness
@@ -38,6 +41,8 @@ void kb_fx_setup(kb_fx *fx, int effect, const std::map<std::string, int> &option
 void kb_fx_key(kb_fx *fx, const kb_board &board, int led, bool down, double t);
 // writes board.leds colours. t in seconds since the engine started, dt since the frame before
 void kb_fx_render(kb_fx *fx, const kb_board &board, double t, double dt, rockcat_color *out);
+// for the tests: from now on every band of the equalizer is that loud (0 to 1), whatever is playing
+void kb_fx_pretend_sound(kb_fx *fx, double level);
 // every option of that effect as it is stored for this device and profile
 std::map<std::string, int> kb_fx_options(uint16_t pid, uint8_t profile, int effect);
 std::map<std::string, std::string> kb_fx_texts(uint16_t pid, uint8_t profile, int effect);

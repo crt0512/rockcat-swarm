@@ -530,6 +530,25 @@ int rockcat_poll_event(rockcat_device *dev, rockcat_event *ev, int timeout_ms)
     return 1;
 }
 
+static bool has_bluetooth(const rockcat_device *dev)
+{
+    return dev && dev->desc && (dev->desc->caps.features & ROCKCAT_HAS_BLUETOOTH) && dev->desc->family->bluetooth_get;
+}
+
+int rockcat_bluetooth_get(rockcat_device *dev, int *state)
+{
+    if (!dev || !state)
+        return ROCKCAT_ERR_ARGUMENT;
+    return has_bluetooth(dev) ? dev->desc->family->bluetooth_get(dev, state) : ROCKCAT_ERR_UNSUPPORTED;
+}
+
+int rockcat_bluetooth_pair(rockcat_device *dev, int on)
+{
+    if (!dev)
+        return ROCKCAT_ERR_ARGUMENT;
+    return has_bluetooth(dev) ? dev->desc->family->bluetooth_pair(dev, on != 0) : ROCKCAT_ERR_UNSUPPORTED;
+}
+
 int rockcat_direct_begin(rockcat_device *dev)
 {
     if (!dev)

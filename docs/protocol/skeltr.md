@@ -1,40 +1,154 @@
 # Skeltr
 
-`1e7d:2fc6`, the one with the phone holder. Out of roccat-tools 5.9.1 (`skeltr/libroccatskeltr/`), never on hardware. Code: `src/lib/families/skeltr.cpp`, tables in `skeltr_tables.inc`, pretend one `skeltr`.
+`1e7d:2fc6`, the one with the phone holder.
 
-Ryos conversation (select `[04 profile request]`, read, poll `04` after writes), byte sum at the end of every report.
+- Code: `src/lib/families/skeltr.cpp`, tables in `skeltr_tables.inc`, pretend one `skeltr`
+- From roccat-tools 5.9.1 (`skeltr/libroccatskeltr/`), checked on a real one (firmware 1.25)
 
-| id | select | bytes | what |
-|---|---|---|---|
-| `05` | | 4 | `[05 04 active count]` |
-| `06` | `40` | 149 | primary: a byte per slot, 144 slots |
-| `07` | `50` | 6 | game mode key mask |
-| `08` | `60` | 95 | F1 to Pause, 3 bytes each, 15 plain then 15 with Fn |
-| `09` | `b0` | 65 | the 20 Easy-Shift keys (1-5, Q-T, A-G, Z-B), 3 bytes each |
-| `0a` | `90` | 8 | Caps Lock, Fn |
-| `0b` | `d0` | 23 | T1 to T3, then with Easy-Shift |
-| `0d` | `a0` | 35 | M1 to M5, then with Easy-Shift |
-| `0e` | profile, slot | 2002 | one macro, the Sova layout |
-| `0f` | | 8 | firmware in byte 2 |
-| `10` | `70` | 36 | light, below |
-| `13` | | 8 | `[13 08 mode]`, 1 = the pc owns the light |
-| `18` | | 17 | `[18 11 rgb x 5]`, the five zones from the pc |
-| `17` | `c0` | | bluetooth, not touched |
+## Reports
 
-Inputs are Swarms key numbers, which are the slots of `06` (roccat-tools default `06` has the usage of every key in the slot Swarm gives it). T1 to T3 are 255 to 257 and Caps Lock 258, like in Swarms table. Esc and Fn cant be set. Macros: M keys 0 to 9, thumb keys 10 to 15, the Easy-Shift side of the zone keys 16 to 35.
+Ryos conversation: select `[04 profile request]`, read, poll `04` after writes. Byte sum at the end of every report.
 
-Light: `[10 24 profile mode preset speed start sleep wake switch flow (index r g b) x 5 brightness ? minutes sum]`. mode 1 = the zones show their own rgb. preset 0 off, 1 fully lit, 2 blinking, 4 breathing, 5 pulsing (no name for it in rockcat, survives untouched), 6 heartbeat, 7 fade fx, 8 heatmap. speed 0 to 2, brightness 0 to 5. The zones are the keys, top left, bottom left, top right, bottom right: five leds, not one per key.
+| id   | select        | bytes | what                                      |
+|------|---------------|-------|-------------------------------------------|
+| `05` |               | 4     | `[05 04 active count]`                    |
+| `06` | `40`          | 149   | primary, a byte per slot, 144 slots       |
+| `07` | `50`          | 6     | game mode key mask                        |
+| `08` | `60`          | 95    | F1 to Pause, 15 plain then 15 with Fn     |
+| `09` | `b0`          | 65    | Easy-Shift zone, 20 keys                  |
+| `0a` | `90`          | 8     | Caps Lock, Fn                             |
+| `0b` | `d0`          | 23    | T1 to T3, then with Easy-Shift            |
+| `0d` | `a0`          | 35    | M1 to M5, then with Easy-Shift            |
+| `0e` | profile, slot | 2002  | one macro, the Sova layout                |
+| `0f` |               | 8     | firmware in byte 2                        |
+| `10` | `70`          | 36    | light                                     |
+| `13` |               | 8     | `[13 08 mode]`, 1 = the pc owns the light |
+| `17` |               | 5     | [bluetooth](#phone-and-bluetooth)         |
+| `18` |               | 17    | `[18 11 rgb x 5]`, the zones from the pc  |
 
-Not sure: how long the keyboard needs after a frame on `18`. roccat-tools waits 160 ms before asking, rockcat asks after 20 so frames dont crawl.
+- `08` and `09` have 3 bytes per key
+- Easy-Shift zone: 1 to 5, Q to T, A to G, Z to B
+- Inputs are Swarms key numbers = the slots of `06`
+  - T1 to T3 255 to 257, Caps Lock 258
+  - Esc and Fn cant be set
+- Macro slots
+  - M keys 0 to 9
+  - thumb keys 10 to 15
+  - Easy-Shift zone 16 to 35
+
+## Light
+
+`[10 24 profile mode preset speed start sleep wake switch flow (index r g b) x 5 brightness ? minutes sum]`
+
+- mode: 1 = the zones show their own rgb
+- preset
+  - 0 off, 1 fully lit, 2 blinking, 4 breathing
+  - 5 pulsing (`ROCKCAT_EFFECT_IMPULSE`), 6 heartbeat, 7 fade fx, 8 heatmap
+- speed 0 to 2, brightness 0 to 5
+- flow: 0 off, 1 all together, 2 up, 3 down, 4 left, 5 right
+- start, sleep, wake, switch: effects for those moments, kept, no setting for them yet
+- index: place in Swarms palette, 30 = own colour
+- zones: keys, top left, bottom left, top right, bottom right
+  - five leds, NOT one per key
+  - the thumb keys have no light
+- Frames from the pc (`18`)
+  - 40 a second went through, none refused
+  - asking after 20 ms is fine, roccat-tools waits 160
+
+## Events
+
+5 bytes on the control interface, recorded while the pc had the light:
+
+| bytes                   | what                         |
+|-------------------------|------------------------------|
+| `03 00 09 usage 00/01`  | key down / up                |
+| `03 00 09 e0..e3 00/01` | phone buttons, left to right |
+| `03 00 0a 39/ff 00/01`  | Caps Lock                    |
+| `03 00 10 01/00 00`     | "open driver"                |
+| `03 00 e0 00/01 00`     | phone connected or not       |
+| `03 13 fa 01 00`        | after key presses, ignored   |
+
+- the usage is the factory one, whatever the key is set to
+- Caps Lock comes on top of its `09` event
+  - `ff` = its Easy-Shift, from roccat-tools, only `39` was seen
+- "open driver" is the last phone button and T2 out of the box, same as on the Ryos
+- phone connected (`01`) or not (`00`) comes every 5 seconds
+- Not seen yet, only in the firmware: phone connected `01`, the four phone buttons
+
+## Phone and bluetooth
+
+The keyboard has its own bluetooth chip, the pc never talks to the phone.
+
+- Where it comes from
+  - firmware `Skeltr_V1.25.bin` from the Swarm module (not encrypted, ARM Thumb, loads at 0)
+  - the Swarm module, `bluetooth_setting_ctrl_fm_c`
+- Reading `17`: `[17 04 state auto 00]` (`0x6694`)
+  - state 2 nobody there, 3 pairing, 6 connected
+- Writing `17` with a 1 in the last byte (`0x8b7a`) = holding the pair button
+  - starts pairing, or stops it if its already on
+- Byte 3 should be "auto connect"
+  - the firmware compares it with the old value, then saves the old value, so that box in Swarm never did anything lol
+- Select `c0` makes it ask the chip right now, it does that by itself anyway
+- The four buttons are all firmware (`0x3bbc`, `0x8ea8`)
+  - answer / hang up, a pulse on the headset line, sound goes over too
+  - sound on phone or pc
+  - typing on phone or pc, hold 2 seconds to pair
+  - "open driver"
+- Sound is analog through the jacks, no usb sound device
+- No report says or switches where typing and sound go
+- Tried with an android phone and an iphone
+  - bluetooth works
+  - without the audio cable the call button does nothing much, which fits
+  - with the cable: not tried yet
+
+## Effects engine
+
+Wave, ripple, equalizer, fire, colour flow and lua on five lights. The keyboards own effect stays stored under it.
+
+- a key press counts where the key is, but always lights the one under the keys
+- side light positions are `SKELTR_ZONES`, drawn after the openings in the frame
+- Equalizer
+  - the side lights are the bars, lower pair fills first, then the upper
+  - `m_split`: how far apart those are
+  - `m_keys`: light under the keys follows the music, keeps its colour or is off
+- Works on the real one with fully lit stored (2026-12-07)
+- NOT known
+  - if it works over the other stored effects
+  - if the keyboard dims frames by its own brightness, rockcat thinks it doesnt (`dims_frames`)
+  - if its own effect comes back by itself after `13 08 00`
+
+## On a real one
+
+Firmware 1.25 (`tests/captures/skeltr-readonly.cap`), written, read back and restored byte for byte on 2026-12-07. What roccat-tools doesnt tell:
+
+- **mode 1 in `10` ignores the colours**
+  - it keeps the old colours but stores the new checksum, which then doesnt fit
+  - after that select `70` answers status `4` for that profile
+  - with mode 0 the colours get stored
+  - so rockcat writes the light twice, mode 0 first, then the real one
+  - a light report with a bad checksum gets read anyway and fixed at the next save
+- **the size byte isnt checked**
+  - profile 2 of this one had `0b 26` instead of `0b 17` with the keys shifted, whoever wrote that
+  - rockcat ignores it when reading
+- **the last byte of `05` is how many of the five slots are used**, 3 here
+  - the other two were blank (`06`, `09`, `0a`, `10` all 0), so no key does anything
+  - rockcat shows a blank slot as factory profile and writes that before switching there
 
 ## Isku+ Force FX
 
-`1e7d:3214`, the second model in `skeltr.cpp`, pretend one `isku-plus-force-fx`. NOT in roccat-tools, out of ROCCATs Swarm: the monitor class `isku_plus_force_device_c` (vtable `0x8d5188`) reads a profile in `FUN_004bdc00` with the Skeltr selects (`60`, `90`, `d0`, `b0`, `a0`, `40`), and the module default (`isku+_force_fx.dll`) has the Skeltr report ids (`06`, `08`, `0a`, `0b`, `0d`) and the same key numbers. Differences:
+`1e7d:3214`, second model in `skeltr.cpp`, pretend one `isku-plus-force-fx`. NOT in roccat-tools, never seen a real one.
 
-- the Easy-Shift report is `0b` and not `09`: the shared read `FUN_004eaac0` puts `09` in front only for one product type (the Skeltr) and `0b` for every other. That makes two reports with id `0b` on this keyboard, Easy-Shift (select `b0`, 65 bytes) and thumb keys (select `d0`, 23 bytes). Reading goes by the select, writing has only the size to tell them apart. GUESS that the firmware does it that way
-- no key mask report is read
-- the light is three reports: `10` with 20 bytes on select `70` (in the module default), and two more on `c1` (23 bytes) and `c2` (103 bytes) whose ids are not known. The 20 bytes are read and written back untouched, nothing in them is decoded, the other two are not touched at all. So: no light settings for this one yet
-
-The module default keeps the Easy-Shift report as Swarms own 294 byte buffer, the factory one here is the first 20 entries of it (which are the 20 zone keys in order).
-
-The Isku+ (`isku-plus.md`) has the same key numbers but the Ryos selects and report ids, the Skeltr ones are only shared with the Force FX.
+- Where it comes from
+  - monitor `isku_plus_force_device_c` (vtable `0x8d5188`), `FUN_004bdc00` reads a profile with the Skeltr selects (`60 90 d0 b0 a0 40`)
+  - `isku+_force_fx.dll`, its default has the Skeltr report ids (`06 08 0a 0b 0d`) and key numbers
+- Easy-Shift is `0b`, not `09` (shared read `FUN_004eaac0`)
+  - so theres two reports with id `0b`
+    - Easy-Shift, select `b0`, 65 bytes
+    - thumb keys, select `d0`, 23 bytes
+  - writing can only tell them apart by size, GUESS that the firmware does that
+- No key mask report
+- Light is three reports, so no light settings yet
+  - `10`, select `70`, 20 bytes, goes back untouched
+  - select `c1` (23 bytes) and `c2` (103 bytes), ids unknown, not touched
+- The factory Easy-Shift report is the first 20 entries of Swarms 294 byte buffer
+- Note : the [Isku+](isku-plus.md) has the same key numbers but Ryos selects and ids

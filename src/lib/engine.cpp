@@ -283,6 +283,7 @@ struct rockcat_engine {
     rockcat_engine_status status{};
     std::vector<rockcat_color> frame; // last one sent, same lock as status
     bool keyboard = false;            // which of the two workers this one is
+    std::atomic<int> driver_key{0};   // presses of "open driver" nobody asked about yet
 };
 
 namespace {
@@ -692,7 +693,7 @@ void run_keyboard(rockcat_engine *e)
         }
         // a couple of lights in a row are no place for flames that climb: the fire is the flicker of its lowest row
         // (the equalizer knows about mice by itself, board.mouse)
-        if (!dev->desc->keyboard && which == ROCKCAT_EFFECT_FIRE)
+        if ((!dev->desc->keyboard || dev->desc->keyboard->zones) && which == ROCKCAT_EFFECT_FIRE)
             o["height"] = 12;
         return o;
     };
@@ -742,7 +743,9 @@ void run_keyboard(rockcat_engine *e)
             mono = single || one_colour(dev->desc->caps);
             grey = single || grey_levels(dev->desc->caps);
             board.grey = grey;
-            board.mouse = !dev->desc->keyboard || single;
+            // (a keyboard with a few big lights shows music the way a mouse does, it has no keys to build bars from)
+            const light_zone *zones = dev->desc->keyboard ? dev->desc->keyboard->zones : nullptr;
+            board.mouse = !dev->desc->keyboard || single || zones;
             board.silent = !dev->desc->keyboard;
             lit.assign(static_cast<size_t>(board.leds), 0);
             board.x.assign(static_cast<size_t>(board.leds), -1);
@@ -755,7 +758,51 @@ void run_keyboard(rockcat_engine *e)
             }
             if (single)
                 board.mid_x = board.mid_y = 0.5;
-            if (const keyboard_layout *kb = single ? nullptr : dev->desc->keyboard) {
+            if (zones) {
+                // 0 to 1 is from the leftmost light or key to the rightmost. the light under the keys sits in their middle
+                const keyboard_layout *kb = dev->desc->keyboard;
+                std::vector<double> lx(static_cast<size_t>(board.leds)), ly(static_cast<size_t>(board.leds));
+                double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+                auto reach = [&](double x, double y) {
+                    x0 = std::min(x0, x);
+                    x1 = std::max(x1, x);
+                    y0 = std::min(y0, y);
+                    y1 = std::max(y1, y);
+                };
+                for (int r2 = 0; r2 < kb->region_count; ++r2)
+                    for (int i = 0; i < kb->regions[r2].count; ++i)
+                        reach(kb->regions[r2].keys[i].x + kb->regions[r2].keys[i].w / 2.0, kb->regions[r2].keys[i].y + kb->regions[r2].keys[i].h / 2.0);
+                const double keys_x = (x0 + x1) / 2, keys_y = (y0 + y1) / 2;
+                for (int i = 0; i < board.leds; ++i) {
+                    const size_t k = static_cast<size_t>(i);
+                    const int n = i < kb->zone_count ? zones[i].points : 0;
+                    lx[k] = n ? 0 : keys_x;
+                    ly[k] = n ? 0 : keys_y;
+                    for (int p = 0; p < n; ++p) {
+                        lx[k] += zones[i].xy[2 * p] / static_cast<double>(n);
+                        ly[k] += zones[i].xy[2 * p + 1] / static_cast<double>(n);
+                    }
+                    reach(lx[k], ly[k]);
+                }
+                const double w = std::max(1.0, x1 - x0), h = std::max(1.0, y1 - y0);
+                for (size_t k = 0; k < lx.size(); ++k) {
+                    board.x[k] = (lx[k] - x0) / w;
+                    board.y[k] = (ly[k] - y0) / h;
+                }
+                board.aspect = h / w;
+                board.mid_x = board.x[0];
+                board.mid_y = board.y[0];
+                board.key_x.assign(static_cast<size_t>(dev->desc->caps.input_count), -1);
+                board.key_y = board.key_x;
+                for (int r2 = 0; r2 < kb->region_count; ++r2)
+                    for (int i = 0; i < kb->regions[r2].count; ++i) {
+                        const rockcat_key &key = kb->regions[r2].keys[i];
+                        if (key.led < 0 || key.led >= dev->desc->caps.input_count || board.key_x[static_cast<size_t>(key.led)] >= 0)
+                            continue;
+                        board.key_x[static_cast<size_t>(key.led)] = (key.x + key.w / 2.0 - x0) / w;
+                        board.key_y[static_cast<size_t>(key.led)] = (key.y + key.h / 2.0 - y0) / h;
+                    }
+            } else if (const keyboard_layout *kb = single ? nullptr : dev->desc->keyboard) {
                 // every layout the tables have, so a key that only exists on one of them has its place too.
                 // 0 to 1 is from the leftmost key to the rightmost and from the top row to the bottom one
                 double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
@@ -920,6 +967,8 @@ void run_keyboard(rockcat_engine *e)
             }
             else if (ev.type == ROCKCAT_EVENT_EASYSHIFT)
                 shift_down = ev.pressed != 0;
+            else if (ev.type == ROCKCAT_EVENT_HOST_ACTION && ev.value == 0x10 && ev.pressed)
+                ++e->driver_key;
             else if (ev.type == ROCKCAT_EVENT_CHANGED)
                 e->reload = true;
             got = rockcat_poll_event(dev, &ev, 1);
@@ -1086,6 +1135,11 @@ extern "C" int rockcat_engine_get_frame(rockcat_engine *e, rockcat_color *out, i
     for (size_t i = 0; i < e->frame.size() && static_cast<int>(i) < max; ++i)
         out[i] = e->frame[i];
     return static_cast<int>(e->frame.size());
+}
+
+extern "C" int rockcat_engine_driver_key(rockcat_engine *e)
+{
+    return e ? e->driver_key.exchange(0) : 0;
 }
 
 extern "C" void rockcat_engine_reload(rockcat_engine *e)

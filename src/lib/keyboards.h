@@ -20,11 +20,21 @@ struct keyboard_region {
     int outline_count = 0;
 };
 
+// a light of a board that has a few big ones and not one per key (Skeltr): its outline on the picture, in the coordinates of
+// the keys. 0 points = the light under all the keys
+struct light_zone {
+    int points;
+    int xy[2 * 8];
+};
+
 struct keyboard_layout {
     const keyboard_region *regions;
     int region_count;
     // the coordinate space the key positions live in (the size of Swarms smallest picture set, 1024x768/). any keyboard picture gets stretched onto it
     int picture_width, picture_height;
+    // one per led, nullptr on every board where a led is a key (or where there is none)
+    const light_zone *zones = nullptr;
+    int zone_count = 0;
 };
 
 extern const keyboard_layout RYOS_MK_FX_KEYBOARD;

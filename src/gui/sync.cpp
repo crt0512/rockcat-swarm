@@ -67,6 +67,8 @@ void collect(app_state *s)
         rockcat_profile_set_int(p, ROCKCAT_SET_BRIGHTNESS, static_cast<uint8_t>(gtk_range_get_value(GTK_RANGE(s->brightness))));
     if (s->color_flow)
         rockcat_profile_set_int(p, ROCKCAT_SET_COLOR_FLOW, gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(s->color_flow)));
+    if (s->flow_way && combo_type(s->flow_way) >= 0)
+        rockcat_profile_set_int(p, ROCKCAT_SET_COLOR_FLOW, combo_type(s->flow_way));
     for (size_t i = 0; i < s->led_color.size(); ++i) {
         GdkRGBA rgba;
         gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(s->led_color[i]), &rgba);
@@ -75,10 +77,11 @@ void collect(app_state *s)
     // (key colours of a keyboard are not collected: picking a colour on the keyboard view writes them into the profile right there)
     if (s->idle_minutes) {
         rockcat_profile_set_int(p, ROCKCAT_SET_IDLE_MINUTES, gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(s->idle_minutes)));
-        int style = combo_type(s->idle_style);
+        int style = s->idle_style ? combo_type(s->idle_style) : -1;
         if (style >= 0)
             rockcat_profile_set_int(p, ROCKCAT_SET_IDLE_STYLE, style);
-        rockcat_profile_set_int(p, ROCKCAT_SET_IDLE_BRIGHTNESS, static_cast<int>(gtk_range_get_value(GTK_RANGE(s->idle_brightness))));
+        if (s->idle_brightness)
+            rockcat_profile_set_int(p, ROCKCAT_SET_IDLE_BRIGHTNESS, static_cast<int>(gtk_range_get_value(GTK_RANGE(s->idle_brightness))));
     }
     if (s->macro_feedback)
         rockcat_profile_set_int(p, ROCKCAT_SET_MACRO_FEEDBACK, gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(s->macro_feedback)));
@@ -235,6 +238,11 @@ void fill(app_state *s)
         gtk_range_set_value(GTK_RANGE(s->brightness), get(ROCKCAT_SET_BRIGHTNESS));
     if (s->color_flow)
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(s->color_flow), get(ROCKCAT_SET_COLOR_FLOW) != 0);
+    if (s->flow_way) {
+        char way[8];
+        std::snprintf(way, sizeof way, "%d", get(ROCKCAT_SET_COLOR_FLOW));
+        gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->flow_way), way);
+    }
     for (size_t i = 0; i < s->led_color.size(); ++i) {
         rockcat_color c{};
         int en = 0;
@@ -254,8 +262,10 @@ void fill(app_state *s)
         gtk_spin_button_set_value(GTK_SPIN_BUTTON(s->idle_minutes), get(ROCKCAT_SET_IDLE_MINUTES));
         char id[8];
         std::snprintf(id, sizeof id, "%d", get(ROCKCAT_SET_IDLE_STYLE));
-        gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->idle_style), id);
-        gtk_range_set_value(GTK_RANGE(s->idle_brightness), get(ROCKCAT_SET_IDLE_BRIGHTNESS));
+        if (s->idle_style)
+            gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->idle_style), id);
+        if (s->idle_brightness)
+            gtk_range_set_value(GTK_RANGE(s->idle_brightness), get(ROCKCAT_SET_IDLE_BRIGHTNESS));
     }
     if (s->macro_feedback)
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(s->macro_feedback), get(ROCKCAT_SET_MACRO_FEEDBACK) != 0);

@@ -32,6 +32,7 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 - [x] **Vulcan 120/121/122 AIMO** - `1E7D:3098`, module `VULCAN` v1.0036 (6.1 MB) - tested, firmware 1.31 (a 120). per key colours and pc effects work too.
 - [x] **Sova MK** - `1E7D:2F94`, module `SOVA_MECHANICAL` v1.1128 (4.9 MB) - tested, firmware 1.23. per key light with a brightness per key, the effects drawn by the pc work.
 - [x] **Isku** - `1E7D:319C`, no Swarm module - tested, firmware 1.25 (no talk fx yet obviously)
+- [x] **Skeltr** - `1E7D:2FC6`, module `SKELTR` v1.2128 (6.1 MB) - tested, firmware 1.25. keys, macros, lights and yes even the silly bluetooth and smart communications stuff. (Detection for calls might be possible not known yet)
 
 ## Assumed to Work
 
@@ -77,7 +78,6 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 - [x] **Magma** - `1E7D:3124`, module `MAGMA` v1.0009 (5.1 MB) - untested, from the Swarm monitor and module (the Vulcan Pro family): 5 profiles, keys on three layers, the 5 colour zones (which key is in which zone is a guess), effects
 - [x] **Magma Mini** - `1E7D:69A0`, module `MAGMA_MINI` v1.0000 (2.3 MB) - untested, from the Swarm monitor and module (the Vulcan Pro family): 5 profiles, keys on three layers, the 5 colour zones (which key is in which zone is a guess), effects
 - [x] **Pyro** - `1E7D:314C`, module `PYRO` v1.0009 (5.1 MB) - untested, from the Swarm monitor and module (the Vulcan Pro family): 5 profiles, keys on three layers, per key colour, effects. no macros, no light from the pc
-- [x] **Skeltr** - `1E7D:2FC6`, module `SKELTR` v1.2128 (6.1 MB) - untested
 - [x] **Suora** - `1E7D:2FA8`, module `SUORA` v1.3124 (6.2 MB) - untested, from roccat-tools: keys (one layer), the backlight and its effects. no macros
 - [x] **Vulcan TKL AIMO** - `1E7D:2FEE`, module `VULCAN` v1.0012 (5.6 MB) - untested, keys and stored lights like the 100 / 120, no light from the pc yet
 - [x] **Vulcan 80** - `1E7D:305C`, module `VULCAN_80` v1.0027 (4.7 MB) - untested, from the Swarm module and firmware: keys, the blue light per key, its five effects. no effects from the pc
@@ -102,14 +102,16 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 
 ### Mouse
 - [ ] **Kone** (the first one) - `1E7D:2CED`, no Swarm module -> roccat-tools talks to it through a kernel driver with usb control requests, hidraw cant send those, can be worked around though if they werent so hard to find for cheap :(
+    - Protocol is in [docs/protocol/kone.md](docs/protocol/kone.md), untested. The kernel driver can do all of it, so rockcat would only have to use its sysfs files
 - [ ] **Kova[+]** - `1E7D:2D50`, no Swarm module, The Kova but without any of the features the Kova series has lol
 - [ ] **Pyra** - `1E7D:2C24` (wired), `1E7D:2CF6` (wireless), no Swarm module, Will buy if I find a cheap one for auction just to be able to test what it can do.
 
 ### Keyboard
 - [ ] **Arvo** - `1E7D:30D4`, no Swarm module
     - The cheap tiny one, Might buy but tbh who uses one of those as their main keyboard os of today.
-- [ ] **Valo** - `????:????`, no Swarm module
+- [ ] **Valo** - `1E7D:3201`, no Swarm module
     - The one with the LCD Screen, kinda rare and strange layout choices ahoi. Ordered one.
+    - Protocol is in [docs/protocol/valo.md](docs/protocol/valo.md), untested. Settings and events should work without a kernel driver, the LCD wont
 
 ### Headsets and Mics
 - [ ] **Khan AIMO** - `1E7D:39D0`, module `KHAN_AIMO` v1.0052 (13.5 MB)
