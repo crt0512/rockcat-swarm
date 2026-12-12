@@ -23,6 +23,7 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 - [x] **Lua** - `1E7D:2C2E`, no Swarm module - settings get through on a real one, the mouse cant be read afaik, does what it should when configured from PC though.
 - [x] **Nyth** - `1E7D:2E7C`, module `NYTH` v1.7124 (6.2 MB) - tested, firmware 1.38 (black)
 - [x] **Tyon** - `1E7D:2E4A`, no Swarm module - tested, firmware 1.33 (black)
+- [x] **Kone Pure Military** - `1E7D:2DBF`, no Swarm module - tested, firmware 1.12. (green)
 
 ### Keyboard
 
@@ -45,6 +46,9 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 - [x] **Kone AIMO** - `1E7D:2E27`, module `KONE_AIMO` v1.0135 (3.5 MB) - untested, the original of the Remastered
 - [x] **Nyth** - `1E7D:2E7D`, module `NYTH` v1.7124 (6.2 MB) - untested, same mouse as the tested black one in white
 - [x] **Tyon** - `1E7D:2E4B`, no Swarm module - untested, same mouse as the tested black one in white
+- [x] **Kone Pure** - `1E7D:2DBE`, no Swarm module - untested, sibling of the tested Military, same reports (only the settings layout is shuffled a bit). the Kone Pure Color is this one in other colours, same id
+- [x] **Kone Pure Optical** - `1E7D:2DB4`, no Swarm module - untested, same reports as the tested Military, the dpi is seven fixed steps
+- [x] **Kone Pure Optical Black** - `1E7D:2DC2`, no Swarm module - untested, roccat-tools runs it with the Military code so its the tested one as far as the reports go
 
 ### Keyboard
 
@@ -67,10 +71,6 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 - [x] **Kone[+]** - `1E7D:2D51`, no Swarm module - untested
 - [x] **Kone XTD** - `1E7D:2E22`, no Swarm module - untested
 - [x] **Kone XTD Optical** - `1E7D:2E23`, no Swarm module - untested
-- [x] **Kone Pure** - `1E7D:2DBE`, no Swarm module - untested
-- [x] **Kone Pure Optical** - `1E7D:2DB4`, no Swarm module - untested
-- [x] **Kone Pure Military** - `1E7D:2DBF`, no Swarm module - untested
-- [x] **Kone Pure Optical Black** - `1E7D:2DC2`, no Swarm module - untested
 - [x] **Savu** - `1E7D:2D5A`, no Swarm module - untested, no macros yet
 
 ### Keyboard

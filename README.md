@@ -19,7 +19,7 @@ You don't need this most likely, this is for Linux, the original drivers still w
 
 ## What works
 
-TLDR: 56 devices, 13 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into tested and working, assumed to work (siblings of tested ones), might work, basics might work and todo.
+TLDR: 56 devices, 14 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into tested and working, assumed to work (siblings of tested ones), might work, basics might work and todo.
 
 **Tested on a real hardware :**
 
@@ -36,12 +36,12 @@ TLDR: 56 devices, 13 of them tried on real hardware here so far. The full list i
 - Skeltr (`1e7d:2fc6`)
 - Kone AIMO Remastered (`1e7d:2e2c`) -> Makros were slightly Broken in Upstream (fixed here)
 - Tyon, black (`1e7d:2e4a`)
+- Kone Pure Military (`1e7d:2dbf`) -> the Kone Pure, Pure Color and Pure Optical (and Optical Black) talk the same, so they probably work too
 
 **Soon to be tested/supported** (I made bad financial decissions) **:**
 - Mice
     - Kain 120 Aimo
     - Kone EMP
-    - Kone Pure (Military)
 - Keyboards
     - Horde Aimo
     - Suora FX

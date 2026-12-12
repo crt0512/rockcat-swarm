@@ -1,6 +1,6 @@
 # Kone[+] and friends
 
-The Kone line between the original Kone and the Kone AIMO, all talking the same way. NOBODY HERE EVER HELD ONE.
+The Kone line between the original Kone and the Kone AIMO, all talking the same way. A Kone Pure Military (firmware 1.12) was on the desk here, nobody has held any of the others. The Kone Pure Color is the Kone Pure in other colours, same id.
 
 | mouse                   | usb id      | sim                     | buttons | lights |
 |-------------------------|-------------|-------------------------|---------|--------|
@@ -230,6 +230,8 @@ One report, 2082 bytes, select `[04 profile button]`. Button is its index in `07
   - the three `ff` leave Easy-Shift, its lock and Easy-Aim alone
   - state 1, zone 1, effect 1, speed 1 and the colour twice, like roccat-tools does it
   - one colour for the whole mouse
+  - the Pures have one light anyway, so the effects engine draws on them (equalizer, fire, lua, strobe), the profile keeps "fully lit" stored meanwhile so the mouse shows its own colour once the engine is gone
+  - a real Military (firmware 1.12) took 166 of these a second without complaining
   - off: state 0 and zeros after the `ff`
 - Kone XTD: `[10 10 02 effect rgb rgb rgb rgb]`
   - mode 2 = "gfx", effect 1 on, 2 blink, a colour per light

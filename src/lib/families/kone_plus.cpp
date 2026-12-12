@@ -1,7 +1,7 @@
 // the Kone[+] and the mice that grew out of it: Kone XTD, Kone XTD Optical, Kone Pure, Kone Pure Optical, Kone Pure Military
 // and Kone Pure Optical Black. all of them talk the same way (select on 04, settings 06, buttons 07, one big macro report 08,
 // info 09, Talk FX 10), what differs is the settings report and how many buttons there are. docs/protocol/kone-plus.md has it all
-// every number in here is from roccat-tools 5.9.1 (koneplus, konextd, konextdoptical, konepure*), nobody here has held one of these
+// every number in here is from roccat-tools 5.9.1 (koneplus, konextd, konextdoptical, konepure*), only a Kone Pure Military was ever on the desk here
 
 #include "../internal.h"
 
@@ -323,6 +323,9 @@ struct kone_plus_profile final : rockcat_profile {
         case ROCKCAT_SET_EFFECT: {
             if (value < 0 || value > 31 || !(c.effects & (1u << value)))
                 return ROCKCAT_ERR_ARGUMENT;
+            // one the pc draws: no number for it in the mouse, whoever asked stores the carrier instead (profile.cpp)
+            if (c.software_effects & (1u << value))
+                return ROCKCAT_ERR_UNSUPPORTED;
             int raw = value;
             if (v.effects == EFFECTS_PURE)
                 raw = value == ROCKCAT_EFFECT_BREATHING ? 2 : value;
@@ -707,10 +710,15 @@ constexpr uint32_t EFFECTS_4 = bit(ROCKCAT_EFFECT_OFF) | bit(ROCKCAT_EFFECT_FULL
 constexpr uint32_t EFFECTS_1 = bit(ROCKCAT_EFFECT_OFF) | bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BREATHING);
 constexpr uint32_t BASE = ROCKCAT_HAS_DPI | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT | ROCKCAT_HAS_RGB | ROCKCAT_HAS_DIRECT_LIGHT;
 
-// 5 profiles, two layers, speed 1-3, no effect the pc has to draw. nobody has tried any of them, so tested = no
+// 5 profiles, two layers, speed 1-3, no effect the pc has to draw. nobody has tried a Kone[+] or XTD, so tested = no
 #define KONE_PLUS_CAPS(family, features, inputs, leds, dmin, dmax, dstep, effects)                                    \
     {ROCKCAT_KIND_MOUSE, family, ROCKCAT_TESTED_NO, "", features, 5, inputs, 2, leds, 5, dmin, dmax, dstep,           \
      {125, 250, 500, 1000, 0}, effects, 0, 1, 3, -1}
+// the Pures: one light the pc sets through Talk FX, so the engine draws the effects that make sense on a single light
+// (MOUSE_MORE_EFFECTS). the mouse has "fully lit" stored meanwhile, so without the engine it simply shows its colour
+#define KONE_PURE_CAPS(family, tested, firmware, features, dmin, dmax, dstep)                                         \
+    {ROCKCAT_KIND_MOUSE, family, tested, firmware, features, 5, 9, 2, 1, 5, dmin, dmax, dstep,                       \
+     {125, 250, 500, 1000, 0}, EFFECTS_1 | MOUSE_MORE_EFFECTS, MOUSE_MORE_EFFECTS, 1, 3, ROCKCAT_EFFECT_FULLY_LIT}
 
 const device_desc KONE_PLUS_DEVICES[] = {
     {0x2d51, "ROCCAT Kone[+]", &KONE_PLUS_FAMILY, nullptr, 0x06, KONE_PLUS_CAPS("kone-plus", BASE, 12, 4, 100, 6000, 100, EFFECTS_4)},
@@ -718,15 +726,17 @@ const device_desc KONE_PLUS_DEVICES[] = {
     {0x2e22, "ROCCAT Kone XTD", &KONE_XTD_FAMILY, nullptr, 0x06, KONE_PLUS_CAPS("kone-xtd", BASE, 12, 4, 200, 8200, 200, EFFECTS_4)},
     {0x2e23, "ROCCAT Kone XTD Optical", &KONE_PLUS_FAMILY, nullptr, 0x06,
      KONE_PLUS_CAPS("kone-xtd-optical", BASE | ROCKCAT_HAS_DPI_XY | ROCKCAT_HAS_ANGLE_SNAP, 12, 4, 100, 6400, 100, EFFECTS_4)},
-    {0x2dbe, "ROCCAT Kone Pure", &KONE_PURE_FAMILY, nullptr, 0x06, KONE_PLUS_CAPS("kone-pure", BASE, 9, 1, 200, 8200, 200, EFFECTS_1)},
+    // the Kone Pure Color is this one in other shells, same id, ROCCAT shipped it with the Kone Pure driver
+    {0x2dbe, "ROCCAT Kone Pure", &KONE_PURE_FAMILY, nullptr, 0x06, KONE_PURE_CAPS("kone-pure", ROCKCAT_TESTED_NO, "", BASE, 200, 8200, 200)},
     // seven fixed steps between 400 and 4000, all multiples of 400 (but not every multiple is one of them)
     {0x2db4, "ROCCAT Kone Pure Optical", &KONE_PURE_FAMILY, nullptr, 0x06,
-     KONE_PLUS_CAPS("kone-pure-optical", BASE, 9, 1, 400, 4000, 400, EFFECTS_1)},
+     KONE_PURE_CAPS("kone-pure-optical", ROCKCAT_TESTED_NO, "", BASE, 400, 4000, 400)},
+    // one was here (firmware 1.12): settings read back, the light from the pc took a frame and a 166 fps rainbow without a peep
     {0x2dbf, "ROCCAT Kone Pure Military", &KONE_PURE_FAMILY, nullptr, 0x06,
-     KONE_PLUS_CAPS("kone-pure-military", BASE | ROCKCAT_HAS_DPI_XY | ROCKCAT_HAS_ANGLE_SNAP, 9, 1, 100, 5000, 100, EFFECTS_1)},
+     KONE_PURE_CAPS("kone-pure-military", ROCKCAT_TESTED_HARDWARE, "1.12", BASE | ROCKCAT_HAS_DPI_XY | ROCKCAT_HAS_ANGLE_SNAP, 100, 5000, 100)},
     // roccat-tools drives it with the Military code, same reports
     {0x2dc2, "ROCCAT Kone Pure Optical Black", &KONE_PURE_FAMILY, nullptr, 0x06,
-     KONE_PLUS_CAPS("kone-pure-military", BASE | ROCKCAT_HAS_DPI_XY | ROCKCAT_HAS_ANGLE_SNAP, 9, 1, 100, 5000, 100, EFFECTS_1)},
+     KONE_PURE_CAPS("kone-pure-military", ROCKCAT_TESTED_NO, "", BASE | ROCKCAT_HAS_DPI_XY | ROCKCAT_HAS_ANGLE_SNAP, 100, 5000, 100)},
 };
 
 const device_registration reg(KONE_PLUS_DEVICES, sizeof KONE_PLUS_DEVICES / sizeof KONE_PLUS_DEVICES[0]);

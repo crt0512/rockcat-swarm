@@ -7,7 +7,7 @@ One file per protocol family. A family is a bunch of devices that talk the same 
 |---------------------------------------------|-------------------------------------------------------------|---------------------|-----------------------|
 | [kone-aimo](kone-aimo.md)                   | Kone AIMO Remastered                                        | Swarm               | Remastered            |
 | [kone-aimo-original](kone-aimo-original.md) | Kone AIMO                                                   | Swarm               | nothing               |
-| [kone-plus](kone-plus.md)                   | Kone[+], Kone XTD, Kone Pure and their variants             | roccat-tools        | nothing               |
+| [kone-plus](kone-plus.md)                   | Kone[+], Kone XTD, Kone Pure and their variants             | roccat-tools        | Kone Pure Military    |
 | [kova](kova.md)                             | Kova 2016                                                   | roccat-tools        | gray                  |
 | [classic](classic.md)                       | Nyth, Tyon, Kiro, Savu, Kone EMP, Owl-Eye, Leadr, Kova AIMO | roccat-tools, Swarm | Nyth, Tyon, Kova AIMO |
 | [lua](lua.md)                               | Lua                                                         | roccat-tools        | Lua                   |
