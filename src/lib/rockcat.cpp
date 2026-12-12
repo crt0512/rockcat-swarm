@@ -447,6 +447,8 @@ const char *rockcat_effect_name(uint8_t effect)
     case ROCKCAT_EFFECT_GIF:         return "GIF";
     case ROCKCAT_EFFECT_LUA:         return "Lua script";
     case ROCKCAT_EFFECT_SPOTLIGHT:   return "Spotlight";
+    case ROCKCAT_EFFECT_STROBE:      return "Strobe";
+    case ROCKCAT_EFFECT_BANNER:      return "Text banner";
     default:                        return nullptr;
     }
 }

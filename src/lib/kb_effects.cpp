@@ -3,6 +3,7 @@
 
 #include "internal.h"
 #include "kb_effects.h"
+#include "kb_font.h"
 #include "kb_gif.h"
 #include "kb_lua.h"
 
@@ -485,6 +486,30 @@ const R SPOT_OPTIONS[] = {
     {"base_colour", "Background colour", ROCKCAT_OPTION_COLOR, 0, 0, 0x101018, nullptr},
     {"base_level", "Background brightness", ROCKCAT_OPTION_RANGE, 0, 100, 15, nullptr},
 };
+const R STROBE_OPTIONS[] = {
+    {"colour1", "Colour 1", ROCKCAT_OPTION_COLOR, 0, 0, 0xffffff, nullptr},
+    {"colour2", "Colour 2", ROCKCAT_OPTION_COLOR, 0, 0, 0x000000, nullptr},
+    // (starts out slow on purpose, nobody should get the rave by just picking the effect)
+    {"rate", "Flashes a second (more than 3 can trigger seizures)", ROCKCAT_OPTION_RANGE, 1, 50, 2, nullptr},
+};
+const R BANNER_OPTIONS[] = {
+    {"text", "Text", ROCKCAT_OPTION_TEXT, 0, 0, 0, "ROCKCAT SWARM"},
+    {"move", "Moves", ROCKCAT_OPTION_CHOICE, 0, 0, 0, "Runs through|Back and forth|Word by word"},
+    {"speed", "Speed", ROCKCAT_OPTION_RANGE, 1, 40, 10, nullptr},
+    {"random", "Another angle every time", ROCKCAT_OPTION_TOGGLE, 0, 1, 0, nullptr},
+    {"angle", "Reads towards (0 = right, 90 = down)", ROCKCAT_OPTION_RANGE, 0, 359, 0, nullptr},
+    {"turn", "Letters turn with the line (quarter turns)", ROCKCAT_OPTION_TOGGLE, 0, 1, 0, nullptr},
+    {"style", "Letters", ROCKCAT_OPTION_CHOICE, 0, 0, 0, "Keep still|Bounce|Ride a wave|Shake|Pulse|Turn like coins|Rock as one line"},
+    {"strength", "How wild", ROCKCAT_OPTION_RANGE, 1, 20, 8, nullptr},
+    {"font", "Font", ROCKCAT_OPTION_CHOICE, 0, 0, 0, "Tiny, 4 rows|Taller, 5 rows"},
+    {"top", "Top row of the text (0 = F keys)", ROCKCAT_OPTION_RANGE, 0, 5, 1, nullptr},
+    {"colours", "Colours", ROCKCAT_OPTION_CHOICE, 0, 0, 0, "One colour|Two colours, taking turns|Rainbow|Key colours, brighter"},
+    {"colour", "Text colour", ROCKCAT_OPTION_COLOR, 0, 0, 0xffffff, nullptr},
+    {"colour2", "Second colour", ROCKCAT_OPTION_COLOR, 0, 0, 0xff0040, nullptr},
+    {"base", "Background", ROCKCAT_OPTION_CHOICE, 0, 0, 1, "Key colours|One colour"},
+    {"base_colour", "Background colour", ROCKCAT_OPTION_COLOR, 0, 0, 0x000000, nullptr},
+    {"base_level", "Background brightness", ROCKCAT_OPTION_RANGE, 0, 100, 15, nullptr},
+};
 const R WATER_OPTIONS[] = {
     {"water_colour", "Water colour", ROCKCAT_OPTION_COLOR, 0, 0, 0x0050ff, nullptr},
     {"foam_colour", "Foam colour", ROCKCAT_OPTION_COLOR, 0, 0, 0xc0f0ff, nullptr},
@@ -565,6 +590,7 @@ const std::vector<R> &options_of(int effect)
                                 flow = list(FLOW_OPTIONS), idle = list(IDLE_OPTIONS), laser = list(LASER_OPTIONS),
                                 ferro = list(FERRO_OPTIONS), water = list(WATER_OPTIONS), rain = list(RAIN_OPTIONS),
                                 crt = list(CRT_OPTIONS), gif = list(GIF_OPTIONS), lua = list(LUA_OPTIONS), spot = list(SPOT_OPTIONS),
+                                strobe = list(STROBE_OPTIONS), banner = list(BANNER_OPTIONS),
                                 lit = list(LIT_OPTIONS), pulse = list(PULSE_OPTIONS), fade = list(FADE_OPTIONS), none;
     switch (effect) {
     case ROCKCAT_EFFECT_OPTIONS_IDLE: return idle;
@@ -589,6 +615,8 @@ const std::vector<R> &options_of(int effect)
     case ROCKCAT_EFFECT_GIF:        return gif;
     case ROCKCAT_EFFECT_LUA:        return lua;
     case ROCKCAT_EFFECT_SPOTLIGHT:  return spot;
+    case ROCKCAT_EFFECT_STROBE:     return strobe;
+    case ROCKCAT_EFFECT_BANNER:     return banner;
     default:                        return none;
     }
 }
@@ -638,7 +666,8 @@ int in_range(const R &o, long v)
     case ROCKCAT_OPTION_RANGE:  return static_cast<int>(std::min<long>(std::max<long>(v, o.min), o.max));
     case ROCKCAT_OPTION_COLOR:  return static_cast<int>(v & 0xffffff);
     case ROCKCAT_OPTION_TOGGLE: return v ? 1 : 0;
-    case ROCKCAT_OPTION_FILE:   return 0;
+    case ROCKCAT_OPTION_FILE:
+    case ROCKCAT_OPTION_TEXT:   return 0;
     default: {
         int n = 1;
         for (const char *c = o.choices; c && *c; ++c)
@@ -706,6 +735,17 @@ bool applies(int effect, const std::string &key, bool mouse, const std::function
     case ROCKCAT_EFFECT_FIRE:    return key != "colour" || get("colours") == 4;
     case ROCKCAT_EFFECT_LASER:   return key != "beam_colour" || get("beam") == 0;
     case ROCKCAT_EFFECT_SPOTLIGHT: return key != "colour" || get("spot_colour") == 0;
+    case ROCKCAT_EFFECT_BANNER:
+        // back and forth never starts over, so there is no "every time"
+        if (key == "random")
+            return get("move") != 1;
+        if (key == "angle")
+            return get("move") == 1 || get("random") == 0;
+        if (key == "strength")
+            return get("style") != 0;
+        if (key == "colour")
+            return get("colours") <= 1;
+        return key != "colour2" || get("colours") == 1;
     case ROCKCAT_EFFECT_EQUALIZER: {
         if (mouse)
             return key.compare(0, 2, "m_") != 0 || volume("m_");
@@ -891,15 +931,22 @@ extern "C" int rockcat_effect_option_set(uint16_t pid, uint8_t profile, int effe
     return config_set(pid, profile, stored_key(effect, key), std::to_string(in_range(*o, value))) ? ROCKCAT_OK : ROCKCAT_ERR_IO;
 }
 
+static bool is_text(const R *o)
+{
+    return o && (o->kind == ROCKCAT_OPTION_FILE || o->kind == ROCKCAT_OPTION_TEXT);
+}
+
 // text options. "error" is not in any list: the engine writes it for whichever effect has a file, people only read it
 extern "C" int rockcat_effect_text_get(uint16_t pid, uint8_t profile, int effect, const char *key, char *buf, size_t len)
 {
     if (!key || !buf || len == 0)
         return ROCKCAT_ERR_ARGUMENT;
     const R *o = find(effect, key);
-    if (std::strcmp(key, "error") != 0 && (!o || o->kind != ROCKCAT_OPTION_FILE))
+    if (std::strcmp(key, "error") != 0 && !is_text(o))
         return ROCKCAT_ERR_ARGUMENT;
-    const std::string v = config_get(pid, profile, stored_key(effect, key));
+    std::string v = config_get(pid, profile, stored_key(effect, key));
+    if (v.empty() && o && o->kind == ROCKCAT_OPTION_TEXT && o->choices)
+        v = o->choices;
     std::snprintf(buf, len, "%s", v.c_str());
     return static_cast<int>(v.size());
 }
@@ -907,7 +954,7 @@ extern "C" int rockcat_effect_text_get(uint16_t pid, uint8_t profile, int effect
 extern "C" int rockcat_effect_text_set(uint16_t pid, uint8_t profile, int effect, const char *key, const char *value)
 {
     const R *o = key ? find(effect, key) : nullptr;
-    if (!o || o->kind != ROCKCAT_OPTION_FILE || !value || std::strpbrk(value, "\r\n"))
+    if (!is_text(o) || !value || std::strpbrk(value, "\r\n"))
         return ROCKCAT_ERR_ARGUMENT;
     return config_set(pid, profile, stored_key(effect, key), value) ? ROCKCAT_OK : ROCKCAT_ERR_IO;
 }
@@ -940,7 +987,7 @@ std::map<std::string, std::string> kb_fx_texts(uint16_t pid, uint8_t profile, in
 {
     std::map<std::string, std::string> all;
     for (const R &o : options_of(effect))
-        if (o.kind == ROCKCAT_OPTION_FILE)
+        if (is_text(&o))
             all[o.key] = config_get(pid, profile, stored_key(effect, o.key));
     return all;
 }
@@ -1017,6 +1064,22 @@ struct kb_fx {
     double flake_due = 0, flash = 0, flash_due = -1;
     // crt: where the beam was the frame before, 0 to 1 through one whole picture (below 0 = not yet anywhere)
     double beam_at = -1;
+    // strobe: which of the two colours is on, when the other one is due (below 0 = not started) and how long that was
+    // away at the last frame
+    bool strobe_second = false;
+    double strobe_due = -1, strobe_left = 0;
+    // banner: how far along it is (in keys, or seconds when it goes word by word), which word, and how often it started
+    // over. the letters are made again when the text is another one
+    double banner_at = 0;
+    size_t banner_word = 0;
+    int banner_round = 0;
+    std::string banner_text;
+    bool banner_tall = false;
+    std::vector<std::vector<kb_glyph>> banner_words; // the whole text first, then word by word
+    // and the keys as a grid of pixels: which column each is in, made for the board with these x
+    std::vector<double> banner_board;
+    std::vector<int> banner_column;
+    double banner_wide = 0, banner_middle = 0; // the whole board in keys, and the column under its middle
     std::minstd_rand dice{12345};
     // the options that are text, and what was made of the files they name
     std::map<std::string, std::string> text;
@@ -1095,6 +1158,11 @@ void kb_fx_setup(kb_fx *fx, int effect, const std::map<std::string, int> &option
         std::fill(fx->wave_h.begin(), fx->wave_h.end(), 0);
         std::fill(fx->wave_v.begin(), fx->wave_v.end(), 0);
         fx->beam_at = -1;
+        fx->strobe_due = -1;
+        fx->strobe_left = 0;
+        fx->banner_at = 0;
+        fx->banner_word = 0;
+        fx->banner_round = 0;
         fx->shake = 0;
         fx->water_level = -1;
         fx->flash = 0;
@@ -1256,6 +1324,234 @@ void kb_fx_key(kb_fx *fx, const kb_board &b, int led, bool down, double t)
         for (double &u : fx->wave_v)
             u += shove;
     }
+}
+
+namespace {
+
+// how far apart two keys next to each other are, in board widths: the gap there is most of. the wide keys and the holes
+// between the blocks would spoil an average
+double key_pitch(const kb_board &b)
+{
+    std::vector<double> gaps;
+    for (size_t i = 0; i < b.x.size(); ++i) {
+        double best = 1;
+        for (size_t j = 0; j < b.x.size() && b.x[i] >= 0; ++j)
+            if (b.x[j] > b.x[i] + 0.005 && row_of(b.y[j]) == row_of(b.y[i]))
+                best = std::min(best, b.x[j] - b.x[i]);
+        if (best < 0.2)
+            gaps.push_back(best);
+    }
+    if (gaps.empty())
+        return 1 / 22.0;
+    std::nth_element(gaps.begin(), gaps.begin() + static_cast<long>(gaps.size() / 2), gaps.end());
+    return gaps[gaps.size() / 2];
+}
+
+// a column for every key, so a letter is whole keys and nothing in between. the rows of a keyboard are shifted by half a
+// key and such, and rounding every key by itself would put two of them in one column and none in the next. so keys
+// that sit side by side get rounded together, as one block. and a column follows the slant the keys have anyway (1 Q A Z,
+// 2 W S X): the letters come out a bit italic but their strokes are straight, going straight down they zigzag.
+// middle = the column under the middle of the board
+std::vector<int> key_columns(const kb_board &b, double pitch, double *middle)
+{
+    struct block {
+        std::vector<size_t> keys;
+        double at; // of its first key
+        int row;
+    };
+    std::vector<block> blocks;
+    for (int r = 0; r < ROWS; ++r) {
+        std::vector<size_t> row;
+        for (size_t k = 0; k < b.x.size(); ++k)
+            if (b.x[k] >= 0 && row_of(b.y[k]) == r)
+                row.push_back(k);
+        std::sort(row.begin(), row.end(), [&](size_t l, size_t o) { return b.x[l] < b.x[o]; });
+        for (size_t i = 0; i < row.size(); ++i) {
+            if (i == 0 || std::fabs((b.x[row[i]] - b.x[row[i - 1]]) / pitch - 1) >= 0.15)
+                blocks.push_back({{}, 0, r});
+            blocks.back().keys.push_back(row[i]);
+        }
+    }
+    // the number row (the longest block in the row under the F keys) sits exactly on the columns, the others go by that one
+    const block *main = nullptr;
+    for (block &bl : blocks) {
+        for (size_t i = 0; i < bl.keys.size(); ++i)
+            bl.at += (b.x[bl.keys[i]] / pitch - static_cast<double>(i)) / static_cast<double>(bl.keys.size());
+        if (bl.row == 1 && (!main || bl.keys.size() > main->keys.size()))
+            main = &bl;
+    }
+    std::vector<int> column(b.x.size(), 0);
+    *middle = b.mid_x / pitch;
+    if (!main)
+        return column;
+    const double offset = main->at - std::floor(main->at + 0.5), end = main->at + static_cast<double>(main->keys.size());
+    // is the row below shifted at all (not on a board that is a plain grid)
+    double lean = 0;
+    for (const block &bl : blocks)
+        if (bl.row == main->row + 1 && bl.keys.size() >= 8 && std::fabs(bl.at - main->at - std::floor(bl.at - main->at) - 0.5) < 0.25)
+            lean = 0.4;
+    *middle -= offset + lean * (row_of(b.mid_y) - main->row);
+    // (half a key to the right, or a word in the middle starts on tab, caps lock and shift)
+    if (lean > 0)
+        *middle += 0.5;
+    for (const block &bl : blocks) {
+        // the arrows, the number pad and the macro keys on the left stand straight
+        const bool straight = bl.at < main->at - 1 || bl.at > end + 1.5;
+        const int at = static_cast<int>(std::floor(bl.at - offset - (straight ? 0 : lean * (bl.row - main->row)) + 0.5));
+        for (size_t i = 0; i < bl.keys.size(); ++i)
+            column[bl.keys[i]] = at + static_cast<int>(i);
+    }
+    return column;
+}
+
+// the text is a row of letters on a line through the board, everything counted in keys. the line can have any angle, the
+// letters on it only ever sit on whole keys and a key is lit or it is not. half lit keys to make it glide were tried,
+// with letters this small that is just mush
+void draw_banner(kb_fx *fx, const kb_board &b, double t, double dt, double speed, std::vector<rgb> &px)
+{
+    auto found = fx->text.find("text");
+    const std::string text = found == fx->text.end() || found->second.empty() ? BANNER_OPTIONS[0].choices : found->second;
+    const bool tall = fx->o("font") == 1;
+    if (text != fx->banner_text || tall != fx->banner_tall || fx->banner_words.empty()) {
+        fx->banner_text = text;
+        fx->banner_tall = tall;
+        fx->banner_words.assign(1, kb_font_text(text, tall));
+        for (size_t at = 0; (at = text.find_first_not_of(" \t", at)) != std::string::npos;) {
+            const size_t end = std::min(text.find_first_of(" \t", at), text.size());
+            fx->banner_words.push_back(kb_font_text(text.substr(at, end - at), tall));
+            at = end;
+        }
+        fx->banner_word = 0;
+    }
+    if (fx->banner_board != b.x) {
+        const double pitch = key_pitch(b);
+        fx->banner_board = b.x;
+        fx->banner_column = key_columns(b, pitch, &fx->banner_middle);
+        fx->banner_wide = 1 / pitch;
+    }
+    const int move = fx->o("move"), style = fx->o("style"), colours = fx->o("colours"), high = tall ? 5 : 4;
+    const bool by_word = move == 2 && fx->banner_words.size() > 1;
+    const double wild = fx->o("strength") / 10.0;
+    // the line goes through the middle people see (between G and H), thats where the letter keys are
+    const double mid_x = fx->banner_middle, mid_y = fx->o("top") + (high - 1) / 2.0;
+    const std::vector<kb_glyph> &word = fx->banner_words[by_word ? 1 + fx->banner_word % (fx->banner_words.size() - 1) : 0];
+
+    double angle = fx->o("angle") * PI / 180;
+    if (fx->o("random") && move != 1) {
+        // mostly leaning a bit, now and then straight down or up. anything else nobody can read
+        const double dice = hash2(fx->banner_round, 17);
+        angle = dice < 0.7 ? (dice / 0.7 - 0.5) * 70 * PI / 180 : dice < 0.85 ? PI / 2 : -PI / 2;
+    }
+    const int quarter = fx->o("turn") ? static_cast<int>(std::lround(angle / (PI / 2))) & 3 : 0;
+    if (style == 6)
+        angle += std::sin(t * 2.6) * wild * 0.22;
+    const double ax = std::cos(angle), ay = std::sin(angle);
+
+    // where every letter sits along the line: as close as they get with a key of space to one side or the other
+    std::vector<double> middle;
+    double length = 0;
+    for (const kb_glyph &g : word) {
+        const int w = quarter & 1 ? g.height : g.width, h = quarter & 1 ? g.width : g.height;
+        const double need = std::min((w + 1) / std::max(1e-3, std::fabs(ax)), (h + 1) / std::max(1e-3, std::fabs(ay)));
+        middle.push_back(length + need / 2);
+        length += need;
+    }
+    // how far the board reaches along the line, before and after its middle
+    const double lo = std::min(-mid_x * ax, (fx->banner_wide - mid_x) * ax) + std::min(-mid_y * ay, (ROWS - 1 - mid_y) * ay) - 0.5;
+    const double hi = std::max(-mid_x * ax, (fx->banner_wide - mid_x) * ax) + std::max(-mid_y * ay, (ROWS - 1 - mid_y) * ay) + 0.5;
+    const double before = lo - 4, after = hi + 4; // a letter is out of sight for sure there
+
+    double start; // where on the line the text begins, 0 = the middle
+    const double step = dt * speed * 5;
+    auto again = [&] {
+        fx->banner_at = 0;
+        ++fx->banner_round;
+    };
+    if (move == 1) {
+        // a text that fits bumps into the edges, a longer one goes from its start to its end and back
+        const double from = lo, to = hi - length, way = std::max(0.5, std::fabs(to - from));
+        fx->banner_at = std::fmod(fx->banner_at + step, 2 * way);
+        start = from + (to - from) * (1 - std::fabs(fx->banner_at / way - 1));
+    } else if (by_word) {
+        // swoops in a bit too far and swings back, waits to be read, leaves. it stops on the letter keys, 13 of them
+        // side by side, and a word too long for those slides past
+        fx->banner_at += dt * speed;
+        const double room_lo = std::max(lo, -6.5), room_hi = std::min(hi, 6.5);
+        const bool fits = length <= room_hi - room_lo + 1;
+        const double stop = fits ? -length / 2 : room_lo, leave = fits ? stop : room_hi - length;
+        const double in = 0.55, stay = fits ? 0.7 + 0.08 * static_cast<double>(word.size()) : 0.4 + (stop - leave) / 5, away = 0.3;
+        const double at = fx->banner_at;
+        if (at < in) {
+            const double f = at / in - 1;
+            start = after + (stop - after) * (1 + 2.2 * f * f * f + 1.2 * f * f);
+        } else if (at < in + stay) {
+            start = stop + (leave - stop) * (at - in) / stay;
+        } else {
+            const double f = clamp01((at - in - stay) / away);
+            start = leave + (before - length - leave) * f * f;
+        }
+        if (at >= in + stay + away) {
+            ++fx->banner_word;
+            again();
+        }
+    } else {
+        fx->banner_at += step;
+        start = after - fx->banner_at;
+        if (start + length < before)
+            again();
+    }
+
+    for (size_t k = 0; k < px.size(); ++k)
+        if (b.x[k] >= 0)
+            px[k] = base_of(fx, b, k);
+    for (size_t i = 0; i < word.size(); ++i) {
+        const kb_glyph &g = word[i];
+        const double along = start + middle[i], n = static_cast<double>(i);
+        if (along < before - 4 || along > after + 4)
+            continue;
+        double lift = 0, shove = 0, squeeze = 1, level = 1;
+        if (style == 1) {
+            // (they land up to a row lower than they would sit, or every hop would cost them their heads)
+            lift = std::fabs(std::sin(PI * (t * 1.5 - n * 0.17))) * wild * 2.5 - std::min(1.0, wild * 1.25);
+        } else if (style == 2) {
+            lift = std::sin(2 * PI * (t * 0.7 - n * 0.13)) * wild * 1.6;
+        } else if (style == 3) {
+            const int tick = static_cast<int>(t * 12), who = static_cast<int>(i) * 2;
+            lift = (hash2(tick, who) - 0.5) * wild * 2;
+            shove = (hash2(tick, who + 1) - 0.5) * wild * 2;
+        } else if (style == 4) {
+            level = 1 - std::min(0.9, wild * 0.8) * (0.5 - 0.5 * std::cos(2 * PI * (t * 1.2 - n * 0.08)));
+        } else if (style == 5) {
+            // seen from the side a coin is a line. it never shows its back, a mirrored letter is no letter
+            squeeze = std::max(0.2, std::fabs(std::cos(PI * (t * wild * 0.6 - n * 0.06))));
+        }
+        const int w = quarter & 1 ? g.height : g.width, h = quarter & 1 ? g.width : g.height;
+        // the key its top left corner is on. (the bit on top is for letters that sit exactly between two keys, they
+        // all have to fall to the same side)
+        const int left = static_cast<int>(std::floor(mid_x + ax * along - (w - 1) / 2.0 + std::lround(shove) + 0.5 + 1e-6));
+        const int top = static_cast<int>(std::floor(mid_y + ay * along - (h - 1) / 2.0 - std::lround(lift) + 0.5 + 1e-6));
+        const rgb own = colours == 1 && i % 2 ? from_int(fx->o("colour2")) : colours == 2 ? hue(n * 0.09 - t * 0.15) : from_int(fx->o("colour"));
+        for (size_t k = 0; k < px.size(); ++k) {
+            const int c = fx->banner_column[k] - left, r = row_of(b.y[k]) - top;
+            if (b.x[k] < 0 || c < 0 || c >= w || r < 0 || r >= h)
+                continue;
+            int u = quarter == 0 ? c : quarter == 1 ? r : quarter == 2 ? w - 1 - c : h - 1 - r;
+            const int v = quarter == 0 ? r : quarter == 1 ? w - 1 - c : quarter == 2 ? h - 1 - r : c;
+            if (squeeze < 1)
+                u = static_cast<int>(std::lround((u - (g.width - 1) / 2.0) / squeeze + (g.width - 1) / 2.0));
+            if (u >= 0 && u < g.width && g.rows[v * g.width + u] == '#')
+                px[k] = scaled(colours == 3 ? mix(from_color(b.base[k]), {1, 1, 1}, 0.35) : own, level);
+        }
+    }
+}
+
+} // namespace
+
+int kb_fx_frame_ms(const kb_fx *fx)
+{
+    if (fx->effect != ROCKCAT_EFFECT_STROBE)
+        return 33;
+    return std::min(33, std::max(1, static_cast<int>(std::ceil(fx->strobe_left * 1000))));
 }
 
 void kb_fx_render(kb_fx *fx, const kb_board &b, double t, double dt, rockcat_color *out)
@@ -1956,6 +2252,28 @@ void kb_fx_render(kb_fx *fx, const kb_board &b, double t, double dt, rockcat_col
             }
             px[k] = c;
         }
+    } else if (effect == ROCKCAT_EFFECT_BANNER) {
+        draw_banner(fx, b, t, dt, speed, px);
+    } else if (effect == ROCKCAT_EFFECT_STROBE) {
+        // flips when its due and never twice in one frame. going by the clock alone would skip flips on a device that
+        // cant keep up and look like random stutter, this way it just flashes as fast as the device lets it
+        const double half = 0.5 / std::min(50, std::max(1, fx->o("rate")));
+        if (fx->strobe_due < 0) {
+            fx->strobe_second = false;
+            fx->strobe_due = t + half;
+        } else if (t >= fx->strobe_due - 0.0005) {
+            fx->strobe_second = !fx->strobe_second;
+            // (a late one is made up for, but the next never comes sooner than 8 ms)
+            fx->strobe_due = std::max(fx->strobe_due + half, t + 0.008);
+        }
+        // somebody turned it up: no waiting for the end of a slow flash. (the millisecond is for flips that came a hair
+        // early, without it each of those would move the next one forward too and 50 becomes 53)
+        fx->strobe_due = std::min(fx->strobe_due, t + half + 0.001);
+        fx->strobe_left = fx->strobe_due - t;
+        const rgb c = from_int(fx->o(fx->strobe_second ? "colour2" : "colour1"));
+        for (int i = 0; i < b.leds; ++i)
+            if (b.x[static_cast<size_t>(i)] >= 0)
+                px[static_cast<size_t>(i)] = c;
     } else if (effect == ROCKCAT_EFFECT_RAIN) {
         const bool snow = fx->o("style") == 1;
         const rgb colour = from_int(fx->o("drop_colour"));

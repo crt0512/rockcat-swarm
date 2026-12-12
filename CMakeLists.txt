@@ -51,6 +51,7 @@ add_library(rockcat-objs OBJECT
   src/lib/backup.cpp
   src/lib/keyboards.cpp
   src/lib/kb_effects.cpp
+  src/lib/kb_font.cpp
   src/lib/kb_gif.cpp
   src/lib/kb_lua.cpp
   ${ROCKCAT_FAMILY_SOURCES})

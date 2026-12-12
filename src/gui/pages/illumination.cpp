@@ -169,6 +169,11 @@ void on_fx_option(GtkWidget *w, gpointer data)
     } else if (GTK_IS_SPIN_BUTTON(w)) {
         // typed in minutes, kept in seconds
         value = static_cast<int>(gtk_spin_button_get_value(GTK_SPIN_BUTTON(w)) * 60 + 0.5);
+    } else if (GTK_IS_ENTRY(w)) {
+        // (a spin button is an entry too, thats why this one comes after it)
+        int slot = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "rc-slot"));
+        rockcat_effect_text_set(s->info.product_id, static_cast<uint8_t>(s->edit_profile | slot), effect, key, gtk_entry_get_text(GTK_ENTRY(w)));
+        return;
     } else if (GTK_IS_RANGE(w)) {
         value = static_cast<int>(gtk_range_get_value(GTK_RANGE(w)) + 0.5);
     } else if (GTK_IS_COMBO_BOX(w)) {
@@ -292,6 +297,18 @@ int fill_options(app_state *s, GtkWidget *box, int effect, int slot = 0, const c
             gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w), value != 0);
             signal = "toggled";
             break;
+        case ROCKCAT_OPTION_TEXT: {
+            char line[1024] = "";
+            rockcat_effect_text_get(s->info.product_id, static_cast<uint8_t>(s->edit_profile | slot), effect, o.key, line, sizeof line);
+            w = gtk_entry_new();
+            // (200 letters are 800 bytes at worst, that fits the line above)
+            gtk_entry_set_max_length(GTK_ENTRY(w), 200);
+            gtk_entry_set_text(GTK_ENTRY(w), line);
+            gtk_entry_set_placeholder_text(GTK_ENTRY(w), o.choices);
+            gtk_widget_set_hexpand(w, TRUE);
+            signal = "changed";
+            break;
+        }
         case ROCKCAT_OPTION_FILE: {
             w = gtk_file_chooser_button_new(o.label, GTK_FILE_CHOOSER_ACTION_OPEN);
             if (o.choices && *o.choices) {

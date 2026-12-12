@@ -456,11 +456,11 @@ constexpr uint32_t bit(int n)
 {
     return 1u << n;
 }
-constexpr uint32_t LUA_ENGINE = bit(ROCKCAT_EFFECT_EQUALIZER) | bit(ROCKCAT_EFFECT_LUA);
+constexpr uint32_t LUA_ENGINE = bit(ROCKCAT_EFFECT_EQUALIZER) | bit(ROCKCAT_EFFECT_LUA) | bit(ROCKCAT_EFFECT_STROBE);
 
 const device_desc DEVICES[] = {
     {PID, "ROCCAT Lua", &LUA_FAMILY, nullptr, 0x03,
-     // the engine: the equalizer flashing the logo to the music, and scripts. the mouse has "on" stored meanwhile
+     // the engine: the equalizer flashing the logo to the music, scripts, and the strobe. the mouse has "on" stored meanwhile
      {ROCKCAT_KIND_MOUSE, "lua", ROCKCAT_TESTED_NO, "", ROCKCAT_HAS_DPI | ROCKCAT_HAS_DIRECT_LIGHT, 1, INPUTS, 1, 1, CPIS, 250, 2000, 250,
       {125, 250, 500, 1000, 0},
       bit(ROCKCAT_EFFECT_OFF) | bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BREATHING) | LUA_ENGINE, LUA_ENGINE, 0, 0,

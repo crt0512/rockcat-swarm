@@ -159,7 +159,9 @@ typedef enum rockcat_effect {
     ROCKCAT_EFFECT_CRT          = 25, /* a beam scans the board row by row, keys glow where it passed */
     ROCKCAT_EFFECT_GIF          = 26, /* plays a gif file on the keys */
     ROCKCAT_EFFECT_LUA          = 27, /* a lua script draws every frame, see docs/lua-effects.md */
-    ROCKCAT_EFFECT_SPOTLIGHT    = 28  /* spots of light that glide to the keys being held and split up between them */
+    ROCKCAT_EFFECT_SPOTLIGHT    = 28, /* spots of light that glide to the keys being held and split up between them */
+    ROCKCAT_EFFECT_STROBE       = 29, /* everything flashes between two colours, up to 50 times a second */
+    ROCKCAT_EFFECT_BANNER       = 30  /* a text runs across the keys, at any angle */
 } rockcat_effect;
 
 /* Effects the pc draws have settings of their own (how fast, which colours, ...). They live on the pc, per device
@@ -170,7 +172,8 @@ typedef enum rockcat_option_kind {
     ROCKCAT_OPTION_COLOR,
     ROCKCAT_OPTION_TOGGLE,
     ROCKCAT_OPTION_CHOICE,
-    ROCKCAT_OPTION_FILE /* a path, read and written with rockcat_effect_text_get / _set. choices = the pattern, "*.gif" */
+    ROCKCAT_OPTION_FILE, /* a path, read and written with rockcat_effect_text_get / _set. choices = the pattern, "*.gif" */
+    ROCKCAT_OPTION_TEXT  /* one line of utf-8, read and written the same way. choices = what it says until somebody sets it */
 } rockcat_option_kind;
 
 typedef struct rockcat_effect_option {
@@ -203,7 +206,7 @@ ROCKCAT_API int rockcat_effect_option_set(uint16_t pid, uint8_t profile, int eff
  * ROCKCAT_EFFECT_OPTIONS_ALL in place of an effect does it for all effects and the idle animation of that profile */
 #define ROCKCAT_EFFECT_OPTIONS_ALL (-2)
 ROCKCAT_API int rockcat_effect_options_reset(uint16_t pid, uint8_t profile, int effect);
-/* the same for an option that is text (ROCKCAT_OPTION_FILE). get returns how long the text is (it gets cut to fit buf)
+/* the same for an option that is text (ROCKCAT_OPTION_FILE, ROCKCAT_OPTION_TEXT). get returns how long the text is (it gets cut to fit buf)
  * or a rockcat_error. "error" is a key every effect with a file has, read only: what went wrong with the file the
  * last time the engine tried it, empty if nothing did */
 ROCKCAT_API int rockcat_effect_text_get(uint16_t pid, uint8_t profile, int effect, const char *key, char *buf, size_t len);
@@ -469,7 +472,7 @@ typedef struct rockcat_engine_status {
 /* Starts a background thread with its own device handle. Only one engine per
  * user and device can run at a time (lock in $XDG_RUNTIME_DIR); a second start returns
  * ROCKCAT_ERR_BUSY. path = NULL takes the first mouse the pc can draw on. For a keyboard
- * give its path: it gets an engine of its own that draws wave, ripple and heatmap. Software effects are rendered at ~30 fps and react to
+ * give its path: it gets an engine of its own that draws wave, ripple and heatmap. Software effects are rendered at ~30 fps (the strobe as fast as it has to) and react to
  * mouse activity; firmware effects are left to the mouse. */
 ROCKCAT_API int  rockcat_engine_start(const char *path, rockcat_engine_mode mode, rockcat_engine **out);
 /* Stops the thread and hands the LEDs back to the firmware. */

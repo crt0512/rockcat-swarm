@@ -13,6 +13,7 @@
 
 #include "internal.h"
 #include "kb_effects.h"
+#include "kb_font.h"
 #include "kb_gif.h"
 #include "kb_lua.h"
 #include "keyboards.h"
@@ -493,6 +494,23 @@ static int keyboard_engine_checks()
     {
         std::lock_guard<std::mutex> g(sim.lock);
         CHECK(sim.custom == 1 && sim.frames > 0);
+    }
+
+    // strobe, all the way up: the engine has to leave its 30 frames a second behind
+    CHECK(rockcat_effect_option_set(ROCKCAT_PID_RYOS_MK_FX, 0, ROCKCAT_EFFECT_STROBE, "rate", 50) == ROCKCAT_OK);
+    set_effect(ROCKCAT_EFFECT_STROBE);
+    rockcat_engine_reload(engine);
+    CHECK(until(engine, true, ROCKCAT_EFFECT_STROBE));
+    {
+        auto count = [&] {
+            std::lock_guard<std::mutex> g(sim.lock);
+            return static_cast<int>(sim.frames);
+        };
+        const int before = count();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+        const int sent = count() - before;
+        std::fprintf(stderr, "strobe: %d frames in a second\n", sent);
+        CHECK(sent > 40);
     }
 
     // ripple: quiet until a key gets pressed, then the key and what is around it lights up
@@ -1383,13 +1401,135 @@ static int effects_checks(const std::string &dir)
     };
     int lit = 0, moved = 0;
     for (int effect : {ROCKCAT_EFFECT_LASER, ROCKCAT_EFFECT_FERROFLUID, ROCKCAT_EFFECT_WATER, ROCKCAT_EFFECT_RAIN, ROCKCAT_EFFECT_CRT,
-                       ROCKCAT_EFFECT_SPOTLIGHT}) {
+                       ROCKCAT_EFFECT_SPOTLIGHT, ROCKCAT_EFFECT_BANNER}) {
         std::fprintf(stderr, "%s\n", rockcat_effect_name(static_cast<uint8_t>(effect)));
         CHECK(rockcat_effect_options(effect, nullptr) > 0);
         kb_fx *fx = kb_fx_new();
         kb_fx_setup(fx, effect, options(effect));
         play(fx, &lit, &moved);
         CHECK(lit > 10 && moved > 5);
+        kb_fx_free(fx);
+    }
+    // the strobe: one colour on the whole board, then the other, as often as asked when every frame comes when its due
+    {
+        std::map<std::string, int> o = options(ROCKCAT_EFFECT_STROBE);
+        o["colour1"] = 0xff0000;
+        o["colour2"] = 0x0000ff;
+        std::vector<rockcat_color> frame(static_cast<size_t>(board.leds));
+        // how many times the colour changes in two seconds. slowest = what a frame takes at least on the device
+        auto flips = [&](int rate, int slowest) {
+            o["rate"] = rate;
+            kb_fx *fx = kb_fx_new();
+            kb_fx_setup(fx, ROCKCAT_EFFECT_STROBE, o);
+            int n = 0, ms = 0;
+            bool red = true;
+            while (ms < 2000) {
+                kb_fx_render(fx, board, ms / 1000.0, 0.01, frame.data());
+                const bool now = frame[0].r == 255;
+                for (const rockcat_color &c : frame)
+                    CHECK(c.r == (now ? 255 : 0) && c.g == 0 && c.b == (now ? 0 : 255));
+                n += now != red;
+                red = now;
+                const int wait = kb_fx_frame_ms(fx);
+                CHECK(wait >= 1 && wait <= 33);
+                ms += std::max(wait, slowest);
+            }
+            kb_fx_free(fx);
+            return n;
+        };
+        CHECK(std::abs(flips(2, 1) - 8) <= 1);
+        CHECK(std::abs(flips(15, 1) - 60) <= 2);
+        CHECK(std::abs(flips(50, 1) - 200) <= 2);
+        // a device that needs 27 ms for a frame flips on every one of them
+        CHECK(std::abs(flips(50, 27) - 2000 / 27) <= 2);
+        // everything else keeps its thirtieth of a second
+        kb_fx *fx = kb_fx_new();
+        kb_fx_setup(fx, ROCKCAT_EFFECT_WAVE, options(ROCKCAT_EFFECT_WAVE));
+        CHECK(kb_fx_frame_ms(fx) == 33);
+        kb_fx_free(fx);
+    }
+    // the banner. the font first: small letters are big ones, umlauts stay, other accents go, rubbish is a question mark
+    {
+        auto same = [](const std::string &a, const std::string &b) {
+            const std::vector<kb_glyph> l = kb_font_text(a, false), r = kb_font_text(b, false);
+            bool eq = l.size() == r.size();
+            for (size_t i = 0; eq && i < l.size(); ++i)
+                eq = l[i].width == r[i].width && std::strcmp(l[i].rows, r[i].rows) == 0;
+            return eq;
+        };
+        CHECK(same("rockcat", "ROCKCAT") && same("\xc3\xa4", "\xc3\x84") && !same("\xc3\xa4", "a") && same("\xc3\xa9", "E"));
+        CHECK(same("\xff", "?") && same("\xe2\x82", "??") && same("\xf0\x9f\x98\x80", "?") && kb_font_text("", false).empty());
+        for (int c = 32; c < 127; ++c)
+            for (bool tall : {false, true})
+                for (const kb_glyph &g : kb_font_text(std::string(1, static_cast<char>(c)), tall))
+                    CHECK(g.width > 0 && g.height == (tall ? 5 : 4) && std::strlen(g.rows) == static_cast<size_t>(g.width * g.height));
+        // the text itself: there is one before anybody typed, and it comes back as it went in
+        char text[64] = "";
+        CHECK(rockcat_effect_text_get(0x2fda, 2, ROCKCAT_EFFECT_BANNER, "text", text, sizeof text) > 0 && text[0]);
+        CHECK(rockcat_effect_text_set(0x2fda, 2, ROCKCAT_EFFECT_BANNER, "text", " a = b; #1") == ROCKCAT_OK);
+        CHECK(rockcat_effect_text_get(0x2fda, 2, ROCKCAT_EFFECT_BANNER, "text", text, sizeof text) == 10 && std::strcmp(text, " a = b; #1") == 0);
+        CHECK(kb_fx_texts(0x2fda, 2, ROCKCAT_EFFECT_BANNER)["text"] == " a = b; #1");
+        CHECK(rockcat_effect_options_reset(0x2fda, 2, ROCKCAT_EFFECT_BANNER) == ROCKCAT_OK);
+
+        std::vector<rockcat_color> frame(static_cast<size_t>(board.leds));
+        std::map<std::string, int> o = options(ROCKCAT_EFFECT_BANNER);
+        // one word standing still in the middle is exactly its letter: an N on the four rows under the F keys
+        o["move"] = 2;
+        o["colour"] = 0xff0000;
+        kb_fx *fx = kb_fx_new();
+        kb_fx_setup(fx, ROCKCAT_EFFECT_BANNER, o, {{"text", "N"}});
+        for (int n = 0; n < 48; ++n)
+            kb_fx_render(fx, board, n / 60.0, 1 / 60.0, frame.data());
+        std::string picture;
+        for (int r = 0; r < rows; ++r)
+            for (int c = 9; c < 13; ++c)
+                picture += frame[static_cast<size_t>(r * cols + c)].r > 128 ? '#' : '.';
+        CHECK(picture == "...." + std::string(kb_font_text("N", false)[0].rows) + "....");
+        kb_fx_free(fx);
+        // running through, at an angle too: a key is the text colour or the background, never something in between
+        o["move"] = 0;
+        for (int angle : {0, 20, 90}) {
+            o["angle"] = angle;
+            fx = kb_fx_new();
+            kb_fx_setup(fx, ROCKCAT_EFFECT_BANNER, o, {{"text", "SHARP"}});
+            for (int n = 0; n < 300; ++n) {
+                kb_fx_render(fx, board, n / 30.0, 1 / 30.0, frame.data());
+                for (const rockcat_color &c : frame)
+                    CHECK(c.r == 0 || c.r == 255);
+            }
+            kb_fx_free(fx);
+        }
+        // every movement with every style from all around: something shows up, and a text that runs through is gone in between
+        for (int move = 0; move < 3; ++move)
+            for (int style = 0; style < 7; ++style)
+                for (int angle = 0; angle < 360; angle += 45)
+                    for (int turn = 0; turn < 2; ++turn) {
+                        // (all seven styles on two of the angles is plenty)
+                        if (style && angle != 0 && angle != 135)
+                            continue;
+                        o["move"] = move;
+                        o["style"] = style;
+                        o["angle"] = angle;
+                        o["turn"] = turn;
+                        fx = kb_fx_new();
+                        kb_fx_setup(fx, ROCKCAT_EFFECT_BANNER, o, {{"text", "HI YOU"}});
+                        int seen = 0, empty = 0;
+                        for (int n = 0; n < 400; ++n) {
+                            kb_fx_render(fx, board, n / 30.0, 1 / 30.0, frame.data());
+                            int on = 0;
+                            for (const rockcat_color &c : frame)
+                                on += c.r > 128;
+                            seen = std::max(seen, on);
+                            empty += on == 0;
+                        }
+                        CHECK(seen >= 5 && (move == 1 || empty > 0));
+                        kb_fx_free(fx);
+                    }
+        // nothing but spaces has no words, and is no reason to fall over
+        fx = kb_fx_new();
+        kb_fx_setup(fx, ROCKCAT_EFFECT_BANNER, o, {{"text", "   "}});
+        for (int n = 0; n < 100; ++n)
+            kb_fx_render(fx, board, n / 30.0, 1 / 30.0, frame.data());
         kb_fx_free(fx);
     }
     // the laser stays in the row of the key that shot it

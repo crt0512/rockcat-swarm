@@ -470,6 +470,9 @@ void run(rockcat_engine *e)
         // clicks feed the AIMO activity level, profile / DPI changes on the
         // device trigger a settings reload.
         auto frame_end = clock_type::now() + std::chrono::milliseconds(33);
+        // the strobe cant wait that long. counted from the last frame, so the time it took to send does not add up
+        if (rendering && !shift_light && effect == ROCKCAT_EFFECT_STROBE && fx_effect == effect)
+            frame_end = std::max(prev + std::chrono::milliseconds(kb_fx_frame_ms(fx)), clock_type::now() + std::chrono::milliseconds(1));
         while (!e->stop) {
             int left = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                             frame_end - clock_type::now()).count());
@@ -690,6 +693,15 @@ void run_keyboard(rockcat_engine *e)
             if (o["v_style"] == 1 || o["v_style"] == 2)
                 o["v_style"] = 0;
             o["v_rainbow"] = 0;
+        }
+        // two colours are the same thing there, so its on and off
+        if (mono && which == ROCKCAT_EFFECT_STROBE) {
+            o["colour1"] = 0xffffff;
+            o["colour2"] = 0;
+        }
+        if (mono && which == ROCKCAT_EFFECT_BANNER) {
+            o["colours"] = 0;
+            o["colour"] = 0xffffff;
         }
         // a couple of lights in a row are no place for flames that climb: the fire is the flicker of its lowest row
         // (the equalizer knows about mice by itself, board.mouse)
@@ -946,8 +958,10 @@ void run_keyboard(rockcat_engine *e)
 
         // what the device has to say. while drawing its only a quick look: on a keyboard a frame takes long enough by
         // itself, a device that swallows a frame in no time gets the rest of a thirtieth of a second spent here
+        // (the strobe says itself when it wants the next one)
         rockcat_event ev;
-        int spare = 33 - static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(clock_type::now() - last_frame).count());
+        const int every = std::min(rendering ? kb_fx_frame_ms(fx) : 33, shift_taken ? kb_fx_frame_ms(shift_fx) : 33);
+        int spare = every - static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(clock_type::now() - last_frame).count());
         int got = rockcat_poll_event(dev, &ev, rendering || shift_taken ? std::max(1, spare) : shift_on ? 30 : 150);
         bool gone = false;
         while (got != 0) {

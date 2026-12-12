@@ -54,7 +54,7 @@ void usage(FILE *f)
         "        led-enable=all|none|MASK\n"
         "     keyboards:\n"
         "        effect=off|fully-lit|blinking|breathing|heartbeat|fade   speed=1-3   brightness=0-255\n"
-        "        effect=wave|ripple|heatmap|equalizer|fire|drip|laser|ferrofluid|water|rain|crt|gif|lua|spotlight\n"
+        "        effect=wave|ripple|heatmap|equalizer|fire|drip|laser|ferrofluid|water|rain|crt|gif|lua|spotlight|strobe|banner\n"
         "                                     drawn by the pc (the effects engine): needs the gui open or\n"
         "                                     'rockcat-cli --device 2fda engine'. their settings are in the gui\n"
         "     Kova: effect=smooth-flow        the colours wander without steps, drawn by the pc the same way\n"
@@ -975,7 +975,8 @@ void apply_setting(rockcat_device *dev, rockcat_profile *p, const std::string &k
             {"fire", ROCKCAT_EFFECT_FIRE}, {"drip", ROCKCAT_EFFECT_DRIP}, {"smooth-flow", ROCKCAT_EFFECT_COLOR_FLOW},
             {"impulse", ROCKCAT_EFFECT_IMPULSE}, {"laser", ROCKCAT_EFFECT_LASER}, {"ferrofluid", ROCKCAT_EFFECT_FERROFLUID},
             {"water", ROCKCAT_EFFECT_WATER}, {"rain", ROCKCAT_EFFECT_RAIN}, {"crt", ROCKCAT_EFFECT_CRT},
-            {"gif", ROCKCAT_EFFECT_GIF}, {"lua", ROCKCAT_EFFECT_LUA}, {"spotlight", ROCKCAT_EFFECT_SPOTLIGHT}};
+            {"gif", ROCKCAT_EFFECT_GIF}, {"lua", ROCKCAT_EFFECT_LUA}, {"spotlight", ROCKCAT_EFFECT_SPOTLIGHT},
+            {"strobe", ROCKCAT_EFFECT_STROBE}, {"banner", ROCKCAT_EFFECT_BANNER}};
         bool found = false;
         for (const auto &n : names)
             if (val == n.n) {
@@ -1544,7 +1545,7 @@ int cmd_fx(const options &o)
                 which = &list[i];
         if (!which)
             fail("this effect has no setting '%s'", o.args[1].c_str());
-        if (which->kind == ROCKCAT_OPTION_FILE)
+        if (which->kind == ROCKCAT_OPTION_FILE || which->kind == ROCKCAT_OPTION_TEXT)
             check(rockcat_effect_text_set(info.product_id, profile, effect, which->key, o.args[2].c_str()), "set");
         else
             check(rockcat_effect_option_set(info.product_id, profile, effect, which->key, static_cast<int>(parse_long(o.args[2], which->key))), "set");
@@ -1554,7 +1555,7 @@ int cmd_fx(const options &o)
     for (int i = 0; i < n; ++i) {
         const rockcat_effect_option &opt = list[i];
         char text[1024] = "";
-        if (opt.kind == ROCKCAT_OPTION_FILE) {
+        if (opt.kind == ROCKCAT_OPTION_FILE || opt.kind == ROCKCAT_OPTION_TEXT) {
             rockcat_effect_text_get(info.product_id, profile, effect, opt.key, text, sizeof text);
             std::printf("  %-14s %-34s %s\n", opt.key, opt.label, text[0] ? text : "(none)");
             continue;
