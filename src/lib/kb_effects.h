@@ -43,6 +43,8 @@ void kb_fx_key(kb_fx *fx, const kb_board &board, int led, bool down, double t);
 void kb_fx_render(kb_fx *fx, const kb_board &board, double t, double dt, rockcat_color *out);
 // how many ms after the last render the next one is due: 33, or less when the strobe has to flip before that
 int kb_fx_frame_ms(const kb_fx *fx);
+// for the tests: from now on every band of the equalizer is that loud (0 to 1), whatever is playing
+void kb_fx_pretend_sound(kb_fx *fx, double level);
 // every option of that effect as it is stored for this device and profile
 std::map<std::string, int> kb_fx_options(uint16_t pid, uint8_t profile, int effect);
 std::map<std::string, std::string> kb_fx_texts(uint16_t pid, uint8_t profile, int effect);
