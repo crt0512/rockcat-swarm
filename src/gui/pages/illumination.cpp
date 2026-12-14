@@ -933,7 +933,7 @@ GtkWidget *build_illumination_page(app_state *s)
         gtk_widget_set_no_show_all(s->fx_panel, TRUE);
         gtk_box_pack_start(GTK_BOX(right), s->fx_panel, FALSE, FALSE, 0);
     }
-    if (caps->software_effects && is_keyboard(s)) {
+    if (caps->software_effects && is_keyboard(s) && rockcat_keyboard_tells_keys(caps)) {
         // the idle animation of the effects the pc draws. a thing of its own, the same whichever of them is on.
         // (only where keys can wake it up again, a mouse says nothing about being moved on the interface we listen to)
         s->idle_fx_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);

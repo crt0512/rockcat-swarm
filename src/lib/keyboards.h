@@ -21,7 +21,7 @@ struct keyboard_region {
 };
 
 // a light of a board that has a few big ones and not one per key (Skeltr): its outline on the picture, in the coordinates of
-// the keys. 0 points = the light under all the keys
+// the keys. 0 points = it lies under keys (rockcat_keyboard_key_light says under which)
 struct light_zone {
     int points;
     int xy[2 * 8];
@@ -35,6 +35,11 @@ struct keyboard_layout {
     // one per led, nullptr on every board where a led is a key (or where there is none)
     const light_zone *zones = nullptr;
     int zone_count = 0;
+    // a board whose lights are strips from top to bottom, side by side (Horde AIMO): zone_count - 1 borders from left to right. a key has
+    // the light of the strip its middle is in. nullptr = the keys have light 0 and the others sit next to them
+    const int *borders = nullptr;
+    // keys on a board with zones that have no light at all: the first number and how many
+    int dark_from = 0, dark_count = 0;
 };
 
 extern const keyboard_layout RYOS_MK_FX_KEYBOARD;

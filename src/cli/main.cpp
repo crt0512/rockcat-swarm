@@ -42,6 +42,7 @@ void usage(FILE *f)
         "        angle-snapping=on|off  debounce=MS\n"
         "        color-flow=on|off  left-handed=on|off   (Kova)\n"
         "        color-flow=off|on|up|down|left|right  led=keys|top-left|bottom-left|top-right|bottom-right:#RRGGBB   (Skeltr)\n"
+        "        led=strip-1..strip-6:#RRGGBB   from left to right (Horde AIMO)\n"
         "        sensitivity=N | sensitivity=XxY   -5 to 5 on top of the dpi (Tyon)\n"
         "        effect=NAME|NUM        off, fully-lit, blinking, breathing, heartbeat, color-cycle,\n"
         "                               snake, breathing-2, heartbeat-2, aimo, colorwave\n"

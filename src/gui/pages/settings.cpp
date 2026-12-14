@@ -87,7 +87,8 @@ GtkWidget *device_panel(app_state *s)
         std::snprintf(text, sizeof text, "%d, on %d layers", keys, caps->layer_count);
         fact("KEYS", text);
         if (light_zones(s))
-            std::snprintf(text, sizeof text, "%d, the keys are one of them%s", caps->led_count, caps->features & ROCKCAT_HAS_RGB ? ", any colour" : "");
+            std::snprintf(text, sizeof text, "%d, %s%s", caps->led_count, rockcat_keyboard_light_strips(caps) ? "strips under the keys" : "the keys are one of them",
+                          caps->features & ROCKCAT_HAS_RGB ? ", any colour" : "");
         else
             std::snprintf(text, sizeof text, "one per key%s", caps->features & ROCKCAT_HAS_RGB ? ", any colour" : "");
         fact("LIGHTS", text);

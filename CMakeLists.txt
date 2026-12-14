@@ -209,6 +209,7 @@ if(ROCKCAT_BUILD_TESTS)
   add_test(NAME real-mice COMMAND rockcat-test-replay real-mice ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/kone-aimo-remastered-readonly.cap
            ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/tyon-black-readonly.cap)
   add_test(NAME isku COMMAND rockcat-test-replay isku)
+  add_test(NAME horde-aimo COMMAND rockcat-test-replay horde-aimo ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/horde-aimo-readonly.cap)
   add_test(NAME skeltr COMMAND rockcat-test-replay skeltr ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/skeltr-readonly.cap)
   add_test(NAME isku-plus COMMAND rockcat-test-replay isku-plus)
   add_test(NAME vulcan COMMAND rockcat-test-replay vulcan)

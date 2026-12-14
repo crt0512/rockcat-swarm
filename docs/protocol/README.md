@@ -17,7 +17,7 @@ One file per protocol family. A family is a bunch of devices that talk the same 
 | [skeltr](skeltr.md)                         | Skeltr, Isku+ Force FX                                      | roccat-tools, Swarm | Skeltr                |
 | [sova](sova.md)                             | Sova membrane, Sova MK                                      | roccat-tools        | both (MK: no writes)  |
 | [suora](suora.md)                           | Suora, Suora FX                                             | roccat-tools, Swarm | nothing               |
-| [vulcan](vulcan.md)                         | Vulcan 100, 120, TKL AIMO, Vulcan 80, Horde, Horde AIMO     | Swarm, firmware     | Vulcan 120 AIMO       |
+| [vulcan](vulcan.md)                         | Vulcan 100, 120, TKL AIMO, Vulcan 80, Horde, Horde AIMO     | Swarm, firmware     | 120, Horde AIMO       |
 | [vulcan-pro](vulcan-pro.md)                 | Vulcan Pro, TKL Pro, II, II Max, II Mini, Pyro, Magmas      | Swarm               | nothing               |
 | [swarm-ident](swarm-ident.md)               | the rest of the Swarm era, nothing gets sent                | Swarm               | name only             |
 

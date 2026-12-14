@@ -20,6 +20,7 @@ struct kb_board {
     // this is where each key sits. empty on every board where a led is a key
     std::vector<double> key_x, key_y;
     bool mouse = false;              // a handful of lights on a mouse: some effects draw themselves another way there
+    bool strips = false;             // light strips side by side under the keys (Horde AIMO), x is all they differ in
     bool silent = false;             // the device says nothing when it is used (a mouse): it never goes idle, nothing would wake it
     bool grey = false;               // one colour with levels (Sova MK): only how bright counts, so ramps go by brightness
 };

@@ -443,6 +443,15 @@ const R ZONES_EQ[] = {
     {"m_rainbow_way", "Rainbow as", ROCKCAT_OPTION_CHOICE, 0, 0, 0, "Fade: all lights one colour|Spread: bottom to top"},
     MOUSE_EQ_COMMON,
 };
+// strips side by side (Horde AIMO): enough of them to give each its own part of what is heard. the numbers of the styles mean the same
+// as above as far as they can, so the default is the one with the bars here too
+const R STRIPS_EQ[] = {
+    {"m_style", "Shows the volume as", ROCKCAT_OPTION_CHOICE, 0, 0, 3, "Brightness|Colour fade|Both|Every strip its own frequencies, lows left and highs right|Two bars from the middle to the sides, lows left and highs right"},
+    MOUSE_EQ_FADE,
+    MOUSE_EQ_RAINBOW,
+    {"m_rainbow_way", "Rainbow as", ROCKCAT_OPTION_CHOICE, 0, 0, 0, "Fade: all lights one colour|Spread: left to right"},
+    MOUSE_EQ_COMMON,
+};
 #undef MOUSE_EQ_COMMON
 #undef MOUSE_EQ_FADE
 #undef MOUSE_EQ_RAINBOW
@@ -842,8 +851,8 @@ extern "C" int rockcat_audio_set_min_db(int db)
 extern "C" int rockcat_effect_options_for(const struct rockcat_caps *caps, int effect, const rockcat_effect_option **out)
 {
     if (drawn_like_a_mouse(caps) && effect == ROCKCAT_EFFECT_EQUALIZER) {
-        static const std::vector<R> few = list(MOUSE_EQ_FEW), many = list(MOUSE_EQ_MANY), zones = list(ZONES_EQ);
-        const std::vector<R> &o = rockcat_keyboard_light_outline(caps, 0, nullptr, 0) >= 0 ? zones : caps->led_count >= 4 ? many : few;
+        static const std::vector<R> few = list(MOUSE_EQ_FEW), many = list(MOUSE_EQ_MANY), zones = list(ZONES_EQ), strips = list(STRIPS_EQ);
+        const std::vector<R> &o = rockcat_keyboard_light_strips(caps) ? strips : rockcat_keyboard_light_outline(caps, 0, nullptr, 0) >= 0 ? zones : caps->led_count >= 4 ? many : few;
         if (out)
             *out = o.data();
         return static_cast<int>(o.size());
@@ -1815,6 +1824,18 @@ void kb_fx_render(kb_fx *fx, const kb_board &b, double t, double dt, rockcat_col
                     // the upper half turns it into the loud one
                     const double bright = clamp01(smooth * 2), turn = clamp01(smooth * 2 - 1);
                     c = scaled(colour_at(turn, up), floor_level + (1 - floor_level) * bright);
+                } else if (b.strips) {
+                    double &lit = fx->lit[k];
+                    double want;
+                    if (mstyle == 4) {
+                        // each side is a bar that starts in the middle, strip after strip fills up
+                        const int side = std::max(1, b.leds / 2), step_no = i < side ? side - 1 - i : i - (b.leds - side);
+                        want = clamp01((i < side ? lows : highs) * side - std::max(0, step_no));
+                    } else {
+                        want = loudness(i * BANDS / b.leds, (i + 1) * BANDS / b.leds);
+                    }
+                    lit += (want - lit) * (fade_s > 0 ? 1 - std::exp(-dt / fade_s) : 1.0);
+                    c = mix(scaled(rainbow ? hue(hue0) : quiet, floor_level), rainbow ? hue(hue0 + span * lit) : mix(quiet, loud_c, lit), lit);
                 } else {
                     // a bar: two bars each go up their own side, what sits in the middle (the wheel) is the top of both
                     const bool two = mstyle == 4;

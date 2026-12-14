@@ -34,6 +34,7 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 - [x] **Sova MK** - `1E7D:2F94`, module `SOVA_MECHANICAL` v1.1128 (4.9 MB) - tested, firmware 1.23. per key light with a brightness per key, the effects drawn by the pc work.
 - [x] **Isku** - `1E7D:319C`, no Swarm module - tested, firmware 1.25 (no talk fx yet obviously)
 - [x] **Skeltr** - `1E7D:2FC6`, module `SKELTR` v1.2128 (6.1 MB) - tested, firmware 1.25. keys, macros, lights and yes even the silly bluetooth and smart communications stuff. (Detection for calls might be possible not known yet)
+- [x] **Horde AIMO** - `1E7D:303E`, module `HORDE_AIMO` v1.0136 (4.6 MB) - tested, firmware 1.28. 5 profiles, keys on three layers, M keys, six light strips and pc effects. what the dial does cant be changed yet
 
 ## Assumed to Work
 
@@ -94,7 +95,6 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 ### Keyboard
 
 - [x] **Horde** - `1E7D:300C`, module `HORDE` v1.0132 (3.7 MB) - untested, from the Swarm module: keys on three layers, M keys. the light not yet
-- [x] **Horde AIMO** - `1E7D:303E`, module `HORDE_AIMO` v1.0136 (4.6 MB) - untested, from the Swarm module: keys on three layers, M keys. the light not yet
 - [x] **Isku+ Force FX** - `1E7D:3214`, module `ISKU+_FORCE_FX` v1.0129 (4.6 MB) - untested, keys and macros from the Swarm monitor and module, the light not yet, analog Input ? Keep dreaming! (need one for that)
 - [x] **Suora FX** - `1E7D:3246`, module `SUORA_FX` v1.0128 (5.9 MB) - untested, from the Swarm monitor and firmware: keys (one layer). the per key light and macros not yet
 

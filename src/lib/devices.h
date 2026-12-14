@@ -125,6 +125,8 @@ struct device_desc {
     // real Ryos MK FX. false = while the engine draws the device has the effects own number or the carrier stored, as
     // it always had
     bool engine_over_any = false;
+    // a keyboard that keeps its key presses to itself, so nothing here can react to keys or tell that nobody is typing
+    bool no_key_events = false;
 };
 
 // a family in a file of its own adds its devices from there, at file scope:

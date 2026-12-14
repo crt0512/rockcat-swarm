@@ -30,7 +30,7 @@ const light_zone SKELTR_ZONES[] = {{0, {}},
                                    {4, {658, 103, 652, 92, 652, 138, 658, 131}},
                                    {5, {658, 149, 652, 151, 652, 192, 654, 197, 658, 180}}};
 const keyboard_layout SKELTR_KEYBOARD = {SKELTR_REGIONS, static_cast<int>(sizeof SKELTR_REGIONS / sizeof SKELTR_REGIONS[0]), 680, 370,
-                                         SKELTR_ZONES, 5};
+                                         SKELTR_ZONES, 5, nullptr, 255, 3}; // (T1 to T3 have no light)
 
 constexpr uint16_t PID = 0x2fc6;
 constexpr uint8_t REPORT_PROFILE = 0x05, REPORT_MACRO = 0x0e, REPORT_INFO = 0x0f, REPORT_LIGHT_CONTROL = 0x13, REPORT_BLUETOOTH = 0x17, REPORT_LIGHT_CUSTOM = 0x18;

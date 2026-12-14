@@ -207,11 +207,10 @@ const rockcat_key *key_at(app_state *s, GtkWidget *w, double px, double py)
 }
 
 
-// which light a key has: its own, or the one under all the keys on a board with a few big ones. the thumb keys of the Skeltr
-// (T1 to T3, 255 to 257) have none, -1
+// which light a key has: its own, or the one it sits on where there are a few big ones. -1 = none
 int light_of(const app_state *s, const rockcat_key &key)
 {
-    return !light_zones(s) ? key.led : key.led >= 255 && key.led <= 257 ? -1 : 0;
+    return !light_zones(s) ? key.led : rockcat_keyboard_key_light(s->caps, &key);
 }
 
 bool has_light(const app_state *s, const rockcat_key &key)
@@ -295,7 +294,9 @@ void say_picked(app_state *s)
             if (s->kb->picked[i])
                 names += (names.empty() ? "" : ", ") + std::string(rockcat_led_label(s->caps, static_cast<int>(i)));
         if (n == 0)
-            std::snprintf(text, sizeof text, "Nothing picked: a colour goes onto all lights. Click the keys or a light on the sides to pick it.");
+            std::snprintf(text, sizeof text, rockcat_keyboard_light_strips(s->caps)
+                                                 ? "Nothing picked: a colour goes onto all lights. Click a key to pick the strip it sits on."
+                                                 : "Nothing picked: a colour goes onto all lights. Click the keys or a light on the sides to pick it.");
         else
             std::snprintf(text, sizeof text, "Picked: %s", names.c_str());
     } else if (n == 0)
@@ -371,7 +372,7 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
     if (whole)
         for (int i = 0; i < k->key_count; ++i)
             leds = std::max(leds, k->keys[i].led + 1);
-    // (a board with a few big lights: all keys show light 0)
+    // (a board with a few big lights: the keys show the one they sit on)
     const bool zones = light_zones(s);
     auto lamp = [s](const rockcat_key &key) { return light_of(s, key); };
 
@@ -1069,7 +1070,8 @@ GtkWidget *build_keyboard_view(app_state *s)
     // which colours are being painted: the profile ones, or the ones that show while Easy-Shift is held
     GtkWidget *layers = nullptr;
     // (a board with one backlight, the Sova membrane, takes frames too but has no keys to paint for Easy-Shift)
-    if ((s->caps->features & ROCKCAT_HAS_DIRECT_LIGHT) && s->caps->led_count > 0) {
+    // (and one that doesnt tell about its keys cant say when Easy-Shift goes down)
+    if ((s->caps->features & ROCKCAT_HAS_DIRECT_LIGHT) && s->caps->led_count > 0 && rockcat_keyboard_tells_keys(s->caps)) {
         layers = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
         add_class(layers, "linked");
         GtkWidget *a = gtk_toggle_button_new_with_label("NORMAL"), *b = gtk_toggle_button_new_with_label("WITH EASY-SHIFT HELD");

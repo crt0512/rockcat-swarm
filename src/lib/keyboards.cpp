@@ -68,6 +68,34 @@ int rockcat_keyboard_light_outline(const rockcat_caps *caps, int led, int *xy, i
     return z.points;
 }
 
+int rockcat_keyboard_key_light(const rockcat_caps *caps, const rockcat_key *key)
+{
+    const device_desc *d = device_of(caps);
+    if (!d || !d->keyboard || !key)
+        return -1;
+    const keyboard_layout &kb = *d->keyboard;
+    if (!kb.zones)
+        return key->led >= 0 && key->led < caps->led_count ? key->led : -1;
+    if (key->led >= kb.dark_from && key->led < kb.dark_from + kb.dark_count)
+        return -1;
+    int light = 0;
+    while (kb.borders && light + 1 < kb.zone_count && key->x + key->w / 2 >= kb.borders[light])
+        ++light;
+    return light;
+}
+
+int rockcat_keyboard_light_strips(const rockcat_caps *caps)
+{
+    const device_desc *d = device_of(caps);
+    return d && d->keyboard && d->keyboard->borders ? 1 : 0;
+}
+
+int rockcat_keyboard_tells_keys(const rockcat_caps *caps)
+{
+    const device_desc *d = device_of(caps);
+    return d && d->keyboard && !d->no_key_events ? 1 : 0;
+}
+
 int rockcat_keyboard_key_outline(const rockcat_caps *caps, int region, const char *name, int *xy, int max_points)
 {
     const device_desc *d = device_of(caps);

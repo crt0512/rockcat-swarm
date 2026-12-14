@@ -7,7 +7,7 @@
 | Vulcan TKL AIMO         | `2fee` | `vulcan-tkl-aimo` | no     |
 | Vulcan 80               | `305c` | `vulcan-80`       | no     |
 | Horde                   | `300c` | `horde`           | no     |
-| Horde AIMO              | `303e` | `horde-aimo`      | no     |
+| Horde AIMO              | `303e` | `horde-aimo`      | yes    |
 
 - Code: `src/lib/families/vulcan.cpp` (`MODELS[]`), tables in `vulcan_tables.inc` and `vulcan_keys.inc`, pretend one in `src/lib/sim_vulcan.h`
 - 120, 121 and 122 only differ in the palm rest
@@ -276,43 +276,99 @@ Like the 100 / 120, except:
 
 ## Horde, Horde AIMO
 
-`1e7d:300c` and `1e7d:303e`, tables in `horde_tables.inc`, picture in `horde_keys.inc`. NOBODY HERE HAS ONE.
+`1e7d:300c` and `1e7d:303e`, tables in `horde_tables.inc`, picture in `horde_keys.inc`. The AIMO one is tested (firmware 1.28), the plain one isnt.
 
 - From their modules (`HORDE` v1.0032, `HORDE_AIMO` v1.0136), default profile and `key_data_mapping.txt`
+- Firmware `HORDE_V1.28.bin` and `HORDE_AIMO_V1.28.bin`, Cortex-M, loads at `0x2000`
 
-| id   | select | bytes    | what                                          |
-|------|--------|----------|-----------------------------------------------|
-| `06` | `a0`   | 149      | keys, `[06 95 profile]` + 144 slots           |
-| `07` | `a1`   | 95       | F1 to F12, Print, Scroll, Pause, then with Fn |
-| `08` | `a2`   | 35       | M1 to M5, then with Easy-Shift                |
-| `0a` | `a4`   | 8        | Caps Lock and Fn                              |
-| `0b` | `a5`   | 294 / 65 | Easy-Shift for 1 to 5, Q to T, A to G, Z to B |
-| `0d` | `b1`   | 58       | light, goes back as it is                     |
+| id   | select | bytes | what                                          | checksum checked |
+|------|--------|-------|-----------------------------------------------|------------------|
+| `06` | `a0`   | 149   | keys, `[06 95 profile]` + 144 slots           | yes              |
+| `07` | `a1`   | 95    | F1 to F12, Print, Scroll, Pause, then with Fn | yes              |
+| `08` | `a2`   | 35    | M1 to M5, then with Easy-Shift                | yes              |
+| `09` | `a3`   | 11    | the dial, not in rockcat                      | no               |
+| `0a` | `a4`   | 8     | Caps Lock and Fn                              | yes              |
+| `0b` | `a5`   | 65    | Easy-Shift for 1 to 5, Q to T, A to G, Z to B | yes              |
+| `0c` | `b0`   | 6     | `[0c 06 profile 3f]`, no idea, not in rockcat | yes              |
+| `0d` | `b1`   | 58    | light                                         | no               |
 
 - `06`: the key number (`kb_matrix.xml` index) IS the slot, Esc 127, A 120, F1 15, Fn 69
 - `07`: keys 15 23 31 39 14 22 30 38 13 21 29 37 55 62 111
 - `08`: keys 125 133 143 142 141, out of the box the Ryos `d3` to `d7` and `d8` to `dc`
+- `09`: `[09 0b profile] [7f 00 00] [7f 00 00]`, one entry per direction of the dial (259) in its custom mode
 - `0a`: Caps Lock is key 258, it has no slot
-- No `09`, and the dial (259) has no byte I know of
-- Horde AIMO: only factory M keys and light differ
-  - Swarms file has a wrong checksum on its `08`, the one in rockcat is fixed
+- `0b`: asked for 294 bytes it gives the 65 and then whatever was left in its buffer
+- The plain Horde
+  - same sizes, also keeps five copies of everything (`FUN_00006c58`)
+  - rockcat shows one profile and passes the light on as it is, until somebody has one
 
-From the Horde firmware (`HORDE_V1.28.bin`, Cortex-M, loads at `0x2000`):
+### Horde AIMO profiles
 
-- It keeps FIVE copies of everything, unlike the Vulcan AIMO (`FUN_00006c58`)
-  - 5 x `06` (149), `07` (95), `0b` (65), `0d` (58), `0a` (8) and a 6 byte one (`0c`?)
-  - rockcat still shows one profile, needs a real one to find out what `05` and the profile byte do
-- The five lights share a flash page (`0x75000`, `0x122` bytes)
-- Factory light (`FUN_0000735c`)
-  - `[0d 3a p] 00 e 06 05 00 02 01 00 13 01 02`, 6 x `00 ff 00 00 00`, 12 zeros, checksum
-  - e is 3 on the first profile, 1 on the others
-- Light bytes
-  - 3: bit 0 probably light on / off (`FUN_00002c04`)
-  - 4: effect (`FUN_00008b6c`)
-  - 5: speed, 1 to 11, effects 1 and 2 tick every `(11 - speed) x 100 + 200` ms
-  - 11: probably brightness, `13` out of the box
-  - 14 to 43: six blocks of 5 bytes, probably zones, which byte is what isnt known
-  - the keyboard changes 4, 5 and 11 itself with the FX keys (`FUN_000028f4`)
+- Five real ones in the keyboard, not like the Vulcans
+- `05` is `[05 04 active count]`, writing it switches
+  - the count was 2 on mine, the firmware keeps it (0 or above 5 becomes 1) and does nothing else with it
+- A write counts at once if it is for the active profile
+- `0f` is `[0f 08 80 67 00 01 03 00]`, byte 2 is the firmware, `80` = 1.28
+- Factory bug: the `08` of profiles 2 to 5 has a wrong checksum
+  - the firmware makes them itself and forgets to start the sum at 0 for each one
+  - the select says `04` then, the keys in there are fine
+  - rockcat reads them anyway, the first write makes them right
+
+### Horde AIMO light
+
+Six strips from left to right. Counted on the number row (ISO) they are 3, 4, 4, 4, 3 and 4 keys wide, the last one is the numpad.
+
+- `0d`
+
+| byte     | what                                                              |
+|----------|-------------------------------------------------------------------|
+| 2        | profile                                                           |
+| 3        | flags, only bit 0 does something                                  |
+| 4        | effect                                                            |
+| 5        | speed, 1 to 11                                                    |
+| 6        | `05`, no idea                                                     |
+| 7        | AIMO theme, bit 7 goes away when a colour gets picked on the dial |
+| 8 to 10  | no idea                                                           |
+| 11       | brightness, 0 to 23 (the steps of the dial)                       |
+| 12       | brightness when idle, 0 to 5                                      |
+| 13       | idle after that many minutes                                      |
+| 14 to 43 | six strips of `[index r g b ff]`                                  |
+| 44 to 55 | zeros                                                             |
+
+- The index of a strip
+  - 0 to `32`: colour out of the keyboards own palette (51 of them at `0xc8a7`), the rgb next to it doesnt count
+  - `33`: the rgb counts, this is what rockcat writes
+  - out of the box it is 0, so all red
+- Effects (dispatch at `0x26c8`), names are the usual Swarm numbers, only read out of the firmware and not compared by eye
+
+| number  | what it does                                   | in rockcat    |
+|---------|------------------------------------------------|---------------|
+| 1       | stands still                                   | Fully lit     |
+| 2       | on and off                                     | Blinking      |
+| 3       | breathing                                      | Breathing     |
+| 4       | heartbeat                                      | Heartbeat     |
+| 7       | from the middle to the sides and back          | Breathing 2.0 |
+| 8       | a band going to and fro                        | Heartbeat 2.0 |
+| 9       | drifts through colours of its own              | AIMO          |
+| `0a`    | rainbow                                        | Colorwave     |
+| 6, `0b` | drift through colours of their own, like 9     | not offered   |
+
+- 9, `0a`, 6 and `0b` dont care about the colours of the strips
+- No "off", that is brightness 0
+- The dial goes 9, `0a`, 6, 1, 8, 7, `0b`
+- Themes: Swarm painted the strips with them, the keyboard only keeps the number, so rockcat doesnt offer them
+
+### Horde AIMO light from the pc
+
+- `[13 08 01 00 00 00 00 00]` takes the light, `[13 08 00 ..]` gives it back
+- `[18 18 00 00]` + 6 x `r g b` + `00 00` is a frame, no checksum, nothing gets stored
+  - without the `13` first: status `02`
+- 67 frames a second went through without a single no, the engine does 30
+- The keyboard dims frames by its own brightness, except with effect 9 stored
+- Key presses
+  - going by the firmware `03` only talks about keys after `[15 x 01]` ("Swarm is running"), which also changes what the dial does
+  - rockcat leaves that alone, so no Ripple, no light for Easy-Shift and no idle animation from the engine
+  - not tried on the real one
 
 ## Backups
 
@@ -344,3 +400,12 @@ Vulcan 120 AIMO (`1e7d:3098`, bcdDevice `0100`), 2026-12-01.
   - 10 ms between frames (42 a second): flickered at the start, then clean
   - 30 ms (23 a second): clean
   - the engine does one every 33 ms, faster is asking for trouble
+
+Horde AIMO (`1e7d:303e`, firmware 1.28), 2026-12-14.
+
+- Reading: all five profiles, `06`, `07`, `0a`, `0b` are byte for byte the factory tables
+- Writing `07`, `08`, `0b` and `0d` (profile 5), only the bytes that were meant to change did
+- Switching profiles through `05`
+- Which strip sits where, with a colour on each
+- Wave and fire from the engine
+- Not tried: the effects by eye, the idle minutes, key events

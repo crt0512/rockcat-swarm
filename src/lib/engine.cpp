@@ -718,8 +718,8 @@ void run_keyboard(rockcat_engine *e)
         st.effect = static_cast<uint8_t>(effect);
         shift_colors.assign(static_cast<size_t>(board.leds), rockcat_color{0, 0, 0, 0});
         rockcat_shift_layer_get(dev->desc->pid, static_cast<uint8_t>(st.profile), &shift_on, shift_colors.data(), board.leds);
-        // only keyboards tell when Easy-Shift goes down
-        shift_on = shift_on && dev->desc->keyboard;
+        // only keyboards tell when Easy-Shift goes down (and not all of them)
+        shift_on = shift_on && dev->desc->keyboard && !dev->desc->no_key_events;
         shift_effect = rockcat_shift_layer_effect(dev->desc->pid, static_cast<uint8_t>(st.profile));
         shift_board = board;
         for (int i = 0; i < board.leds; ++i) {
@@ -758,7 +758,9 @@ void run_keyboard(rockcat_engine *e)
             // (a keyboard with a few big lights shows music the way a mouse does, it has no keys to build bars from)
             const light_zone *zones = dev->desc->keyboard ? dev->desc->keyboard->zones : nullptr;
             board.mouse = !dev->desc->keyboard || single || zones;
-            board.silent = !dev->desc->keyboard;
+            const int *borders = zones ? dev->desc->keyboard->borders : nullptr;
+            board.strips = borders != nullptr;
+            board.silent = !dev->desc->keyboard || dev->desc->no_key_events;
             lit.assign(static_cast<size_t>(board.leds), 0);
             board.x.assign(static_cast<size_t>(board.leds), -1);
             board.y.assign(static_cast<size_t>(board.leds), -1);
@@ -770,7 +772,26 @@ void run_keyboard(rockcat_engine *e)
             }
             if (single)
                 board.mid_x = board.mid_y = 0.5;
-            if (zones) {
+            if (borders) {
+                // strips side by side: each sits in the middle of its stretch, the outer ones reach to the edge of the keys
+                const keyboard_layout *kb = dev->desc->keyboard;
+                double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+                for (int r2 = 0; r2 < kb->region_count; ++r2)
+                    for (int i = 0; i < kb->regions[r2].count; ++i) {
+                        const rockcat_key &key = kb->regions[r2].keys[i];
+                        x0 = std::min<double>(x0, key.x);
+                        x1 = std::max<double>(x1, key.x + key.w);
+                        y0 = std::min<double>(y0, key.y);
+                        y1 = std::max<double>(y1, key.y + key.h);
+                    }
+                for (int i = 0; i < board.leds; ++i) {
+                    const double left = i ? borders[i - 1] : x0, right = i + 1 < kb->zone_count ? borders[i] : x1;
+                    board.x[static_cast<size_t>(i)] = ((left + right) / 2 - x0) / std::max(1.0, x1 - x0);
+                    board.y[static_cast<size_t>(i)] = 0.5;
+                }
+                board.aspect = (y1 - y0) / std::max(1.0, x1 - x0);
+                board.mid_x = board.mid_y = 0.5;
+            } else if (zones) {
                 // 0 to 1 is from the leftmost light or key to the rightmost. the light under the keys sits in their middle
                 const keyboard_layout *kb = dev->desc->keyboard;
                 std::vector<double> lx(static_cast<size_t>(board.leds)), ly(static_cast<size_t>(board.leds));

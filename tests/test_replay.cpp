@@ -2059,6 +2059,183 @@ static int isku_checks()
     return failures ? 1 : 0;
 }
 
+// the Horde AIMO: five profiles and six light strips. first a real one, of which nobody touched profiles 3 to 5: the M keys of 2 to 5
+// come with a wrong checksum out of the factory and have to be readable anyway
+static int horde_aimo_checks(const char *file)
+{
+    int failures = 0;
+    rockcat_device_info info;
+    std::unique_ptr<transport> rep = transport_replay(file, &info);
+    if (!rep)
+        return fail("cant read the recording");
+    rockcat_device *dev = device_from_transport(std::move(rep), info);
+    rockcat_profile *real[5] = {};
+    for (int i = 0; i < 5; ++i)
+        CHECK(rockcat_profile_read(dev, i, &real[i]) == ROCKCAT_OK && real[i]);
+    CHECK(rockcat_replay_verdict(dev, 1) == ROCKCAT_OK);
+    rockcat_assignment a{};
+    rockcat_color c{};
+    int v = -1;
+    if (real[0]) {
+        CHECK(rockcat_profile_get_led(real[0], 0, &c, nullptr) == ROCKCAT_OK && c.r == 0xc5 && c.g == 0x0b && c.b == 0xdb);
+        CHECK(rockcat_profile_get_int(real[0], ROCKCAT_SET_BRIGHTNESS, &v) == ROCKCAT_OK && v == 255);
+        CHECK(rockcat_profile_get_int(real[0], ROCKCAT_SET_IDLE_MINUTES, &v) == ROCKCAT_OK && v == 15);
+    }
+    if (real[4]) {
+        CHECK(rockcat_profile_get_input(real[4], 1, 125, &a) == ROCKCAT_OK && a.type == 0xd8); // M1 with Easy-Shift
+        CHECK(rockcat_profile_get_int(real[4], ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_AIMO);
+        // the report says 00ff50 here, but index 0 = palette colour 0, and thats what the keyboard shows
+        CHECK(rockcat_profile_get_led(real[4], 1, &c, nullptr) == ROCKCAT_OK && c.r == 255 && c.g == 0 && c.b == 0);
+    }
+    for (rockcat_profile *x : real)
+        rockcat_profile_free(x);
+    rockcat_close(dev);
+
+    std::string runtime = "/tmp/rockcat-test-" + std::to_string(getpid());
+    mkdir(runtime.c_str(), 0700);
+    setenv("XDG_RUNTIME_DIR", runtime.c_str(), 1);
+    setenv("XDG_CONFIG_HOME", runtime.c_str(), 1);
+    setenv("ROCKCAT_SIM", "horde-aimo", 1);
+    dev = nullptr;
+    CHECK(rockcat_open(nullptr, &dev) == ROCKCAT_OK && dev);
+    if (!dev)
+        return 1;
+    const rockcat_caps *caps = rockcat_get_caps(dev);
+    CHECK(caps && caps->profile_count == 5 && caps->led_count == 6);
+    char fw[16];
+    CHECK(rockcat_get_firmware_version(dev, fw, sizeof fw) == ROCKCAT_OK && std::strcmp(fw, "1.28") == 0);
+    CHECK(rockcat_set_active_profile(dev, 3) == ROCKCAT_OK && rockcat_set_active_profile(dev, 5) == ROCKCAT_ERR_ARGUMENT);
+    uint8_t active = 9, count = 0;
+    CHECK(rockcat_get_active_profile(dev, &active, &count) == ROCKCAT_OK && active == 3 && count == 5);
+
+    rockcat_profile *p = nullptr;
+    CHECK(rockcat_profile_read(dev, 3, &p) == ROCKCAT_OK && p);
+    if (!p)
+        return 1;
+    rockcat_assignment mute{ROCKCAT_KF_MUTE, 0, 0};
+    CHECK(rockcat_profile_set_input(p, 0, 125, &mute) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_led(p, 5, rockcat_color{255, 0x12, 0x34, 0x56}, 1) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_led(p, 6, c, 1) == ROCKCAT_ERR_ARGUMENT);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_COLORWAVE) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_OFF) == ROCKCAT_ERR_ARGUMENT);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT_SPEED, 12) == ROCKCAT_ERR_ARGUMENT);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_BRIGHTNESS, 100) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_IDLE_MINUTES, 3) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_IDLE_BRIGHTNESS, 102) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_COLOR_THEME, 1) == ROCKCAT_ERR_UNSUPPORTED);
+    CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
+    rockcat_profile_free(p);
+    p = nullptr;
+    CHECK(rockcat_profile_read(dev, 3, &p) == ROCKCAT_OK && p);
+    if (!p)
+        return 1;
+    CHECK(rockcat_profile_get_input(p, 0, 125, &a) == ROCKCAT_OK && a.type == ROCKCAT_KF_MUTE);
+    CHECK(rockcat_profile_get_led(p, 5, &c, nullptr) == ROCKCAT_OK && c.r == 0x12 && c.g == 0x34 && c.b == 0x56);
+    CHECK(rockcat_profile_get_led(p, 4, &c, nullptr) == ROCKCAT_OK && c.r == 255 && c.g == 0);
+    CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_COLORWAVE);
+    CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_BRIGHTNESS, &v) == ROCKCAT_OK && v == 100); // step 9 of 23
+    CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_IDLE_BRIGHTNESS, &v) == ROCKCAT_OK && v == 102);
+    // into another slot, the others stay what they were
+    CHECK(rockcat_profile_set_index(p, 1) == ROCKCAT_OK && rockcat_profile_set_index(p, 5) == ROCKCAT_ERR_ARGUMENT);
+    CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
+    rockcat_profile_free(p);
+    for (int i : {0, 1}) {
+        p = nullptr;
+        CHECK(rockcat_profile_read(dev, i, &p) == ROCKCAT_OK && p);
+        if (!p)
+            return 1;
+        CHECK(rockcat_profile_get_input(p, 0, 125, &a) == ROCKCAT_OK && a.type == (i == 1 ? ROCKCAT_KF_MUTE : 0xd3));
+        CHECK(rockcat_profile_get_led(p, 5, &c, nullptr) == ROCKCAT_OK && c.b == (i == 1 ? 0x56 : 0));
+        rockcat_profile_free(p);
+    }
+
+    // light from the pc: it wants to be asked first
+    std::vector<rockcat_color> frame(6, rockcat_color{255, 1, 2, 3});
+    const uint8_t raw[24] = {0x18, 24};
+    uint8_t status[3] = {0x04};
+    CHECK(dev->io->set_feature(raw, sizeof raw) == ROCKCAT_OK && dev->io->get_feature(status, 3) == 3 && status[1] == 2);
+    CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK);
+    CHECK(rockcat_direct_frame(dev, frame.data(), 6) == ROCKCAT_OK);
+    CHECK(rockcat_direct_frame(dev, frame.data(), 5) == ROCKCAT_ERR_ARGUMENT);
+    CHECK(rockcat_direct_end(dev) == ROCKCAT_OK);
+
+    // which key sits on which strip: the number row is 3 4 4 4 3 4 keys wide (the last one is the numpad), seen on a real one
+    const rockcat_key *keys = nullptr;
+    const int n = rockcat_keyboard_keys(caps, 0, &keys);
+    int wide[6] = {};
+    for (int i = 0; i < n; ++i) {
+        const int light = rockcat_keyboard_key_light(caps, &keys[i]);
+        if (keys[i].led == 259)
+            CHECK(light == -1); // the dial
+        else
+            CHECK(light >= 0 && light < 6);
+        if (keys[i].y == 100 && light >= 0)
+            ++wide[light];
+    }
+    CHECK(wide[0] == 3 && wide[1] == 4 && wide[2] == 4 && wide[3] == 4 && wide[4] == 3 && wide[5] == 4);
+    CHECK(rockcat_keyboard_light_strips(caps) == 1 && rockcat_keyboard_light_outline(caps, 5, nullptr, 0) == 0);
+    CHECK(std::strcmp(rockcat_led_label(caps, 0), "Strip 1") == 0);
+
+    // the equalizer: every strip its own frequencies, or a bar to each side that starts in the middle
+    {
+        const rockcat_effect_option *o = nullptr;
+        const int options = rockcat_effect_options_for(caps, ROCKCAT_EFFECT_EQUALIZER, &o);
+        bool split = false;
+        for (int i = 0; i < options; ++i)
+            split = split || std::strcmp(o[i].key, "m_split") == 0;
+        CHECK(options > 0 && !split);
+        kb_board board;
+        board.leds = 6;
+        board.mouse = board.strips = true;
+        board.x = {0.1, 0.25, 0.4, 0.6, 0.75, 0.9};
+        board.y.assign(6, 0.5);
+        board.base.assign(6, rockcat_color{255, 1, 2, 200});
+        std::map<std::string, int> opt = kb_fx_options(0x303e, 4, ROCKCAT_EFFECT_EQUALIZER);
+        opt["m_quiet"] = opt["m_loud"] = 0xff0000;
+        opt["m_floor"] = 0;
+        rockcat_color out[6];
+        auto play = [&](int style, double level) {
+            opt["m_style"] = style;
+            kb_fx *fx = kb_fx_new();
+            kb_fx_pretend_sound(fx, level);
+            kb_fx_setup(fx, ROCKCAT_EFFECT_EQUALIZER, opt);
+            for (int i = 0; i < 300; ++i)
+                kb_fx_render(fx, board, i * 0.03, 0.03, out);
+            kb_fx_free(fx);
+        };
+        for (int style : {3, 4}) {
+            play(style, 0);
+            CHECK(out[0].r == 0 && out[2].r == 0 && out[5].r == 0);
+            play(style, 1);
+            CHECK(out[0].r == 255 && out[2].r == 255 && out[5].r == 255);
+            play(style, 0.4);
+            CHECK(out[2].r > 50 && out[2].r == out[3].r && out[0].r == out[5].r);
+            CHECK(style == 3 ? out[0].r == out[2].r : out[0].r == 0);
+        }
+    }
+
+    // the engine on it: a wave has to look different from one strip to the next
+    CHECK(rockcat_profile_read(dev, 3, &p) == ROCKCAT_OK && p);
+    CHECK(rockcat_profile_select_effect(p, ROCKCAT_EFFECT_WAVE, 1) == ROCKCAT_OK && rockcat_profile_write(dev, p) == ROCKCAT_OK);
+    rockcat_profile_free(p);
+    rockcat_close(dev);
+    rockcat_engine *e = nullptr;
+    CHECK(rockcat_engine_start("sim:horde-aimo", ROCKCAT_ENGINE_AUTO, &e) == ROCKCAT_OK && e);
+    rockcat_engine_status st{};
+    for (int i = 0; e && i < 40 && !st.rendering; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        rockcat_engine_get_status(e, &st);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    CHECK(st.rendering && st.effect == ROCKCAT_EFFECT_WAVE);
+    CHECK(e && rockcat_engine_get_frame(e, frame.data(), 6) == 6);
+    for (int i = 0; i + 1 < 6; ++i)
+        CHECK(std::memcmp(&frame[static_cast<size_t>(i)], &frame[static_cast<size_t>(i + 1)], sizeof frame[0]) != 0);
+    if (e)
+        rockcat_engine_stop(e);
+    return failures ? 1 : 0;
+}
+
 // the pretend Skeltr: keys by Swarm number, macros on the Easy-Shift side, five light zones and frames for them
 // first a real one: profile 2 has a wrong size byte in its thumb key report, profiles 4 and 5 were never used
 static int skeltr_checks(const char *file)
@@ -2445,7 +2622,7 @@ static int vulcan_checks()
         rockcat_profile_free(p);
         rockcat_close(dev);
     }
-    // the Horde boards: key number = slot, M keys in 08 (normal and Easy-Shift), Caps Lock in 0a, the light kept as it is
+    // the Horde boards: key number = slot, M keys in 08 (normal and Easy-Shift), Caps Lock in 0a. the plain one keeps its light as it is
     for (const char *name : {"horde", "horde-aimo"}) {
         std::fprintf(stderr, "%s\n", name);
         setenv("ROCKCAT_SIM", name, 1);
@@ -2463,7 +2640,7 @@ static int vulcan_checks()
         CHECK(rockcat_profile_get_input(p, 0, 258, &a) == ROCKCAT_OK && a.type == 0x39); // Caps Lock
         CHECK(rockcat_profile_get_input(p, 0, 125, &a) == ROCKCAT_OK && a.type == 0xd3); // M1
         CHECK(rockcat_profile_get_input(p, 1, 125, &a) == ROCKCAT_OK && a.type == 0xd8); // M1 with Easy-Shift
-        CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT, &v) == ROCKCAT_ERR_UNSUPPORTED);
+        CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT, &v) == (std::strcmp(name, "horde") == 0 ? ROCKCAT_ERR_UNSUPPORTED : ROCKCAT_OK));
         rockcat_assignment b{0x05, 0, 0}, mute{ROCKCAT_KF_MUTE, 0, 0};
         CHECK(rockcat_profile_set_input(p, 0, 127, &b) == ROCKCAT_OK);
         CHECK(rockcat_profile_set_input(p, 1, 125, &mute) == ROCKCAT_OK);
@@ -2669,6 +2846,8 @@ int main(int argc, char **argv)
         return vulcan_pro_checks();
     if (mode == "suora")
         return suora_checks();
+    if (mode == "horde-aimo")
+        return argc > 2 ? horde_aimo_checks(argv[2]) : fail("horde-aimo needs the recording");
     if (mode == "skeltr")
         return argc > 2 ? skeltr_checks(argv[2]) : fail("skeltr needs the recording");
     if (mode == "isku")

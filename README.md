@@ -34,6 +34,7 @@ TLDR: 56 devices, 14 of them tried on real hardware here so far. The full list i
 - Nyth, black (`1e7d:2e7c`)
 - Isku (`1e7d:319c`)
 - Skeltr (`1e7d:2fc6`)
+- Horde AIMO (`1e7d:303e`)
 - Kone AIMO Remastered (`1e7d:2e2c`) -> Makros were slightly Broken in Upstream (fixed here)
 - Tyon, black (`1e7d:2e4a`)
 - Kone Pure Military (`1e7d:2dbf`) -> the Kone Pure, Pure Color and Pure Optical (and Optical Black) talk the same, so they probably work too
@@ -43,7 +44,6 @@ TLDR: 56 devices, 14 of them tried on real hardware here so far. The full list i
     - Kain 120 Aimo
     - Kone EMP
 - Keyboards
-    - Horde Aimo
     - Suora FX
     - Valo (their first 2009 Keyboard)
 

@@ -605,10 +605,17 @@ ROCKCAT_API int rockcat_keyboard_keys(const rockcat_caps *caps, int region, cons
  * outline into xy, in the same space as x/y/w/h (its box is the box around them), and returns how many points it has.
  * 0 for a key that is just its box. never more than 12 */
 ROCKCAT_API int rockcat_keyboard_key_outline(const rockcat_caps *caps, int region, const char *name, int *xy, int max_points);
-/* a keyboard with a few big lights instead of one per key (Skeltr: the keys and four corners): where light `led` sits on
- * the picture, as an outline in the coordinates of the keys. xy gets up to max_points pairs and may be NULL. returns how many
- * points it has, 0 = the light under all the keys, ROCKCAT_ERR_UNSUPPORTED = not that kind of keyboard */
+/* a keyboard with a few big lights instead of one per key (Skeltr: the keys and four corners, Horde AIMO: six strips): where
+ * light `led` sits on the picture, as an outline in the coordinates of the keys. xy gets up to max_points pairs and may be NULL.
+ * returns how many points it has, 0 = it lies under keys, ROCKCAT_ERR_UNSUPPORTED = not that kind of keyboard */
 ROCKCAT_API int rockcat_keyboard_light_outline(const rockcat_caps *caps, int led, int *xy, int max_points);
+/* which light a key out of rockcat_keyboard_keys has: its own, or the big one it sits on. -1 = none */
+ROCKCAT_API int rockcat_keyboard_key_light(const rockcat_caps *caps, const rockcat_key *key);
+/* 1 when those big lights are strips side by side, light 0 on the left and every one of them under keys (Horde AIMO) */
+ROCKCAT_API int rockcat_keyboard_light_strips(const rockcat_caps *caps);
+/* 0 for a keyboard that does not tell the pc about key presses (Horde AIMO): the engine cant react to keys there, light the
+ * Easy-Shift layer or go idle, so there is no point in offering any of it */
+ROCKCAT_API int rockcat_keyboard_tells_keys(const rockcat_caps *caps);
 
 /* A profile is read from the device, changed through the calls below and written back. It keeps the raw reports
  * inside, so whatever we dont understand yet goes back to the device exactly as it came. */

@@ -1,8 +1,9 @@
 // Vulcan 100 AIMO, Vulcan 120/121/122 AIMO, Vulcan TKL AIMO and Vulcan 80. the Ryos generation of the protocol (select on 04, key
 // reports 06 07 0a 0b, lights in 0d) but the keyboard keeps ONE set of everything, Swarm had the five profiles on the pc and wrote
 // whichever was active. the TKL has a longer 07 (more keys with an Fn side), the Vulcan 80 a smaller 0d: one colour (blue), a
-// brightness byte per key. docs/protocol/vulcan.md
-// nobody here has one. everything is out of the Swarm modules, ROCCAT_Swarm_Monitor.exe and the keyboard firmware, see the doc
+// brightness byte per key. the Horde AIMO is the odd one: five real profiles in the keyboard and six light strips instead of a light
+// per key. docs/protocol/vulcan.md
+// a Vulcan 120 AIMO and a Horde AIMO were here for real, the rest is out of the Swarm modules, ROCCAT_Swarm_Monitor.exe and the firmware
 
 #include "../internal.h"
 #include "../keyboards.h"
@@ -28,6 +29,13 @@ namespace {
 const keyboard_layout VULCAN_AIMO_KEYBOARD = {VULCAN_AIMO_REGIONS, static_cast<int>(sizeof VULCAN_AIMO_REGIONS / sizeof VULCAN_AIMO_REGIONS[0]), 680, 370};
 const keyboard_layout VULCAN_80_KEYBOARD = {VULCAN_80_REGIONS, static_cast<int>(sizeof VULCAN_80_REGIONS / sizeof VULCAN_80_REGIONS[0]), 680, 370};
 const keyboard_layout HORDE_KEYBOARD = {HORDE_REGIONS, static_cast<int>(sizeof HORDE_REGIONS / sizeof HORDE_REGIONS[0]), 680, 370};
+// the six strips of the Horde AIMO, left to right, looked at on a real one with a colour on each: 3 4 4 4 3 4 keys wide, which is the
+// number row from M1 to the minus of the numpad. the dial is in no strip
+constexpr int HORDE_ZONES = 6;
+const light_zone HORDE_LIGHTS[HORDE_ZONES] = {};
+const int HORDE_BORDERS[HORDE_ZONES - 1] = {134, 229, 325, 448, 526};
+const keyboard_layout HORDE_AIMO_KEYBOARD = {HORDE_REGIONS, static_cast<int>(sizeof HORDE_REGIONS / sizeof HORDE_REGIONS[0]), 680, 370,
+                                             HORDE_LIGHTS, HORDE_ZONES, HORDE_BORDERS, 259, 1};
 const keyboard_layout VULCAN_TKL_KEYBOARD = {VULCAN_TKL_REGIONS, static_cast<int>(sizeof VULCAN_TKL_REGIONS / sizeof VULCAN_TKL_REGIONS[0]), 680, 370};
 
 // key numbers are Swarms (kb_matrix.xml index of the module). AIMO: 1 to 113, FX and the volume wheel (112, 113) have no byte anywhere
@@ -62,6 +70,8 @@ struct model {
     bool has_extend = true;         // 09
     const uint8_t *mkeys = nullptr; // the Horde M keys in 08: [08 23 profile] + 5 keys x 3, the same 5 with Easy-Shift, checksum
     const uint8_t *factory_08 = nullptr;
+    int profiles = 1;               // how many the keyboard keeps itself
+    int zones = 0;                  // light strips instead of a light per key (the 58 byte 0d)
 };
 const model MODELS[] = {
     {0x307a, false, INPUTS, 112, KEY_SLOT, KEY_LED, LEDS, FKEY, 15, EASY_KEY, 62, 104, FACTORY_06, FACTORY_07, FACTORY_0A, FACTORY_0B, FACTORY_0D},
@@ -70,11 +80,12 @@ const model MODELS[] = {
      FACTORY_TKL_07, FACTORY_TKL_0A, FACTORY_TKL_0B, FACTORY_TKL_0D},
     {0x305c, true, INPUTS_80, INPUTS_80, KEY_SLOT_80, nullptr, INPUTS_80, FKEY, 15, EASY_KEY, 62, 104, FACTORY_80_06, FACTORY_80_07,
      FACTORY_80_0A, FACTORY_80_0B, FACTORY_80_0D},
-    // the Horde and Horde AIMO: key number = slot, Caps Lock 258, the dial 259 (no byte we know of). light: 58 bytes, not understood
+    // the Horde and Horde AIMO: key number = slot, Caps Lock 258, the dial 259 (no byte we know of). light: 58 bytes. the plain one has
+    // the same size but nobody has one to look at, so what we know about the AIMO stays with the AIMO
     {0x300c, false, INPUTS_HORDE, 259, HORDE_SLOT, nullptr, 0, HORDE_FKEY, 15, HORDE_EASY, 258, 69, HORDE_06, HORDE_07, HORDE_0A, HORDE_0B,
      HORDE_0D, 149, 58, false, false, HORDE_MKEY, HORDE_08},
     {0x303e, false, INPUTS_HORDE, 259, HORDE_SLOT, nullptr, 0, HORDE_FKEY, 15, HORDE_EASY, 258, 69, HORDE_06, HORDE_07, HORDE_0A, HORDE_0B,
-     HORDE_AIMO_0D, 149, 58, false, false, HORDE_MKEY, HORDE_AIMO_08},
+     HORDE_AIMO_0D, 149, 58, true, false, HORDE_MKEY, HORDE_AIMO_08, 5, HORDE_ZONES},
 };
 const model &model_of(uint16_t pid)
 {
@@ -147,6 +158,19 @@ enum : size_t { L80_BRIGHTNESS = 11, L80_KEYS = 14 };
 constexpr uint8_t BRIGHTNESS_80[10] = {0x00, 0x0f, 0x1e, 0x32, 0x46, 0x64, 0x82, 0xa0, 0xc8, 0xff}; // firmware table at 0xa682
 constexpr int EFFECTS_80[][2] = {{ROCKCAT_EFFECT_OFF, 0},       {ROCKCAT_EFFECT_FULLY_LIT, 1}, {ROCKCAT_EFFECT_BREATHING, 7},
                                  {ROCKCAT_EFFECT_HEARTBEAT, 8}, {ROCKCAT_EFFECT_FADE, 0x11}};
+
+// Horde AIMO 0d: [0d 3a profile ? effect speed 05 theme ? ? ? brightness dim minutes] then six strips of [index r g b ff], zeros, checksum.
+// the brightness is the step the dial counts (0 to 23). an index up to 0x32 means "the colour out of the keyboards own palette" and the
+// rgb next to it is ignored, 0x33 means the rgb counts. out of the box the index is 0 = red everywhere, whatever the rgb says
+enum : size_t { LH_BRIGHTNESS = 11, LH_DIM = 12, LH_MINUTES = 13, LH_ZONES = 14 };
+constexpr int BRIGHTNESS_STEPS_H = 23, DIM_STEPS_H = 5;
+constexpr uint8_t ZONE_OWN_COLOUR = 0x33;
+// the palette, firmware 1.28 at 0xc8a7
+constexpr uint32_t PALETTE_H[ZONE_OWN_COLOUR] = {
+    0xff0000, 0xff1c00, 0xff3800, 0xff5400, 0xff7000, 0xff8c00, 0xffa800, 0xffc400, 0xffe000, 0xfffc00, 0xe8ff00, 0xccff00, 0xb0ff00,
+    0x94ff00, 0x78ff00, 0x5cff00, 0x40ff00, 0x24ff00, 0x08ff00, 0x00ff14, 0x00ff30, 0x00ff4c, 0x00ff68, 0x00ff84, 0x00ffa0, 0x00ffbc,
+    0x00ffd8, 0x00fff4, 0x00f0ff, 0x00d4ff, 0x00b8ff, 0x009cff, 0x0080ff, 0x0048ff, 0x0010ff, 0x0c00ff, 0x2800ff, 0x4400ff, 0x6000ff,
+    0x7c00ff, 0x9800ff, 0xd000ff, 0xec00ff, 0xff00f8, 0xff00dc, 0xff00a4, 0xff0088, 0xff0050, 0xff0034, 0xff0018, 0xfe0b00};
 
 // Swarms table for the brightness byte (index 1 to 69 -> pwm), out of ROCCAT_Swarm_Monitor.exe at 0x827780
 constexpr uint8_t BRIGHTNESS[70] = {0,   0,   48,  51,  54,  57,  60,  63,  66,  69,  72,  75,  78,  81,  84,  87,  90,  93,
@@ -239,6 +263,8 @@ struct vulcan_profile final : rockcat_profile {
         return n;
     }
     size_t length(int p) const { return p == P_EASY ? easy_length(at(p)) : size_of(p); }
+    // the long 0b has its size in two bytes, so its profile sits one further
+    size_t profile_byte(int p) const { return p == P_EASY && easy_length(at(p)) != EASY_SHORT ? 3 : 2; }
     size_t where(const spot &s) const { return s.part == P_EASY ? easy_head(at(P_EASY)) + s.at : s.at; }
 
     int read(rockcat_device *dev) override
@@ -247,7 +273,7 @@ struct vulcan_profile final : rockcat_profile {
             dirty[p] = false;
             if (!size_of(p))
                 continue;
-            int r = select_data(dev, 0, PART[p].request);
+            int r = select_data(dev, static_cast<uint8_t>(index), PART[p].request);
             if (r != ROCKCAT_OK)
                 return r;
             uint8_t *b = at(p);
@@ -257,10 +283,15 @@ struct vulcan_profile final : rockcat_profile {
             if (r != ROCKCAT_OK)
                 return r;
             size_t n = length(p);
-            if (n == 0 || b[1] != (n & 0xff))
+            if (n == 0 || b[1] != (n & 0xff) || (board().profiles > 1 && b[profile_byte(p)] != index))
                 return ROCKCAT_ERR_PROTOCOL;
-            if (!checksum_ok(b, n))
-                return ROCKCAT_ERR_CHECKSUM;
+            if (!checksum_ok(b, n)) {
+                // the Horde AIMO makes its factory M keys itself and forgets to start its sum at 0 for every profile, so out of the box
+                // 2 to 5 never add up (and the select says 4 on top). the keys in there are fine
+                if (p != P_MKEYS)
+                    return ROCKCAT_ERR_CHECKSUM;
+                put_checksum(b, n);
+            }
         }
         return ROCKCAT_OK;
     }
@@ -282,13 +313,17 @@ struct vulcan_profile final : rockcat_profile {
         return ROCKCAT_OK;
     }
 
-    // one stored setup and nothing else, so there is only "profile" 0
+    // one stored setup and nothing else, so there is only "profile" 0. except on the Horde AIMO
     int set_index(int i) override
     {
-        if (i != 0)
+        if (i < 0 || i >= board().profiles)
             return ROCKCAT_ERR_ARGUMENT;
-        for (bool &d : dirty)
-            d = true;
+        index = i;
+        for (int p = 0; p < PARTS; ++p) {
+            dirty[p] = true;
+            if (board().profiles > 1 && size_of(p))
+                at(p)[profile_byte(p)] = static_cast<uint8_t>(i);
+        }
         return ROCKCAT_OK;
     }
 
@@ -323,6 +358,8 @@ struct vulcan_profile final : rockcat_profile {
             return ROCKCAT_ERR_UNSUPPORTED;
         if (mono())
             return get_int_80(l, which, value);
+        if (board().zones)
+            return get_int_horde(l, which, value);
         switch (which) {
         case ROCKCAT_SET_EFFECT:       *value = effect_from_device(l[L_EFFECT]); break;
         case ROCKCAT_SET_EFFECT_SPEED: *value = l[L_SPEED]; break;
@@ -330,6 +367,38 @@ struct vulcan_profile final : rockcat_profile {
         case ROCKCAT_SET_COLOR_THEME:  *value = l[L_THEME] & 0x7f; break;
         default:                       return ROCKCAT_ERR_UNSUPPORTED;
         }
+        return ROCKCAT_OK;
+    }
+
+    static int get_int_horde(const uint8_t *l, rockcat_setting which, int *value)
+    {
+        switch (which) {
+        case ROCKCAT_SET_EFFECT:          *value = effect_from_device(l[L_EFFECT]); break;
+        case ROCKCAT_SET_EFFECT_SPEED:    *value = l[L_SPEED]; break;
+        case ROCKCAT_SET_BRIGHTNESS:      *value = (std::min<int>(l[LH_BRIGHTNESS], BRIGHTNESS_STEPS_H) * 255 + BRIGHTNESS_STEPS_H / 2) / BRIGHTNESS_STEPS_H; break;
+        case ROCKCAT_SET_IDLE_BRIGHTNESS: *value = std::min<int>(l[LH_DIM], DIM_STEPS_H) * 255 / DIM_STEPS_H; break;
+        case ROCKCAT_SET_IDLE_MINUTES:    *value = l[LH_MINUTES]; break;
+        default:                          return ROCKCAT_ERR_UNSUPPORTED;
+        }
+        return ROCKCAT_OK;
+    }
+
+    // everything but effect and speed, which go the way of the other AIMO boards. the theme is not offered: Swarm painted the strips
+    // with it, the keyboard itself only keeps the number
+    int set_int_horde(uint8_t *l, rockcat_setting which, int value)
+    {
+        const bool level = which == ROCKCAT_SET_BRIGHTNESS || which == ROCKCAT_SET_IDLE_BRIGHTNESS;
+        if (!level && which != ROCKCAT_SET_IDLE_MINUTES)
+            return ROCKCAT_ERR_UNSUPPORTED;
+        if (value < (level ? 0 : 1) || value > 255)
+            return ROCKCAT_ERR_ARGUMENT;
+        if (which == ROCKCAT_SET_BRIGHTNESS)
+            l[LH_BRIGHTNESS] = static_cast<uint8_t>((value * BRIGHTNESS_STEPS_H + 127) / 255);
+        else if (which == ROCKCAT_SET_IDLE_BRIGHTNESS)
+            l[LH_DIM] = static_cast<uint8_t>((value * DIM_STEPS_H + 127) / 255);
+        else
+            l[LH_MINUTES] = static_cast<uint8_t>(value);
+        dirty[P_LIGHT] = true;
         return ROCKCAT_OK;
     }
 
@@ -392,6 +461,8 @@ struct vulcan_profile final : rockcat_profile {
             return ROCKCAT_ERR_UNSUPPORTED;
         if (mono())
             return set_int_80(l, which, value);
+        if (board().zones && which != ROCKCAT_SET_EFFECT && which != ROCKCAT_SET_EFFECT_SPEED)
+            return set_int_horde(l, which, value);
         switch (which) {
         case ROCKCAT_SET_EFFECT:
             // one the pc draws: no number for it here, rockcat_profile_select_effect stores the carrier
@@ -454,6 +525,18 @@ struct vulcan_profile final : rockcat_profile {
             return ROCKCAT_OK;
         }
         const model &m = board();
+        if (m.zones) {
+            if (led < 0 || led >= m.zones)
+                return ROCKCAT_ERR_ARGUMENT;
+            // what the strip shows, so the palette colour where the keyboard takes that one
+            const uint8_t *z = at(P_LIGHT) + LH_ZONES + 5 * led;
+            const uint32_t v = z[0] < ZONE_OWN_COLOUR ? PALETTE_H[z[0]] : static_cast<uint32_t>(z[1] << 16 | z[2] << 8 | z[3]);
+            if (c)
+                *c = rockcat_color{255, static_cast<uint8_t>(v >> 16), static_cast<uint8_t>(v >> 8), static_cast<uint8_t>(v)};
+            if (enabled)
+                *enabled = v != 0;
+            return ROCKCAT_OK;
+        }
         if (led < 0 || led >= m.leds || m.led[led] < 0)
             return ROCKCAT_ERR_ARGUMENT;
         const uint8_t *p = at(P_LIGHT) + colour_at(m.led[led]);
@@ -477,10 +560,20 @@ struct vulcan_profile final : rockcat_profile {
             return ROCKCAT_OK;
         }
         const model &m = board();
-        if (led < 0 || led >= m.leds || m.led[led] < 0)
+        if (led < 0 || led >= (m.zones ? m.zones : m.leds) || (!m.zones && m.led[led] < 0))
             return ROCKCAT_ERR_ARGUMENT;
         // there is no "this key is off", a dark key is black. alpha goes into the colour, the brightness is for the whole board
         int a = enabled ? c.a : 0;
+        if (m.zones) {
+            uint8_t *z = at(P_LIGHT) + LH_ZONES + 5 * led;
+            z[0] = ZONE_OWN_COLOUR;
+            z[1] = static_cast<uint8_t>((c.r * a + 127) / 255);
+            z[2] = static_cast<uint8_t>((c.g * a + 127) / 255);
+            z[3] = static_cast<uint8_t>((c.b * a + 127) / 255);
+            z[4] = 0xff;
+            dirty[P_LIGHT] = true;
+            return ROCKCAT_OK;
+        }
         uint8_t *p = at(P_LIGHT) + colour_at(m.led[led]);
         p[0] = static_cast<uint8_t>((c.r * a + 127) / 255);
         p[12] = static_cast<uint8_t>((c.g * a + 127) / 255);
@@ -566,7 +659,18 @@ rockcat_profile *new_profile(const device_desc *desc, int index)
     return new vulcan_profile(desc, index);
 }
 
-// nobody found an info report for this one, bcdDevice is what Windows showed as the version. that it matches the firmware is a guess
+// the Horde AIMO has an info report: [0f 08 version ...], 128 = 1.28
+int horde_firmware(rockcat_device *dev, char *buf, size_t len)
+{
+    uint8_t info[8] = {0x0f};
+    int r = get_raw(dev, info, sizeof info);
+    if (r != ROCKCAT_OK)
+        return r;
+    std::snprintf(buf, len, "%d.%02d", info[2] / 100, info[2] % 100);
+    return ROCKCAT_OK;
+}
+
+// nobody found one for the others, bcdDevice is what Windows showed as the version. that it matches the firmware is a guess
 int firmware(rockcat_device *dev, char *buf, size_t len)
 {
     std::snprintf(buf, len, "%x.%02x", dev->info.release >> 8, dev->info.release & 0xff);
@@ -574,23 +678,38 @@ int firmware(rockcat_device *dev, char *buf, size_t len)
 }
 
 // report 05 is [05 04 active count] like on the mice, but the keyboard has one setup only and the number is just a label Swarm used
-// to pick which of its pc side profiles to send. so: always profile 0 of 1, after making sure the keyboard answers at all
+// to pick which of its pc side profiles to send. so: always profile 0 of 1, after making sure the keyboard answers at all.
+// on the Horde AIMO it is the real thing, the keyboard switches when its written
 int get_active(rockcat_device *dev, uint8_t *profile, uint8_t *count)
 {
+    const model &m = model_of(dev->desc->pid);
     uint8_t rep[4] = {0x05};
     int r = get_raw(dev, rep, sizeof rep);
     if (r != ROCKCAT_OK)
         return r;
     if (profile)
-        *profile = 0;
+        *profile = m.profiles > 1 ? rep[2] : 0;
     if (count)
-        *count = 1;
+        *count = static_cast<uint8_t>(m.profiles);
     return ROCKCAT_OK;
 }
 
-int set_active(rockcat_device *, uint8_t profile)
+int set_active(rockcat_device *dev, uint8_t profile)
 {
-    return profile == 0 ? ROCKCAT_OK : ROCKCAT_ERR_ARGUMENT;
+    const model &m = model_of(dev->desc->pid);
+    if (profile >= m.profiles)
+        return ROCKCAT_ERR_ARGUMENT;
+    if (m.profiles == 1)
+        return ROCKCAT_OK;
+    uint8_t rep[4] = {0x05};
+    int r = get_raw(dev, rep, sizeof rep);
+    if (r != ROCKCAT_OK)
+        return r;
+    rep[1] = 0x04;
+    rep[2] = profile;
+    // the last byte is how many profiles Swarm had in use. the firmware keeps it and as far as i can read it doesnt care
+    rep[3] = std::max<uint8_t>(rep[3], static_cast<uint8_t>(profile + 1));
+    return set_raw(dev, rep, sizeof rep, true);
 }
 
 // lights from the pc: a frame of 436 bytes, [a1 01 01 b4] + the colours laid out like in 0d, goes out as 7 output reports of 64
@@ -622,6 +741,36 @@ transport *stream_of(rockcat_device *dev)
             dev->side = transport_open_hid(path);
     }
     return dev->side.get();
+}
+
+// the Horde AIMO does it the way of the Skeltr: [13 08 mode] says who owns the strips (1 = us), [18 18 00 00] + rgb x 6 + 00 00 is a frame, no
+// checksum. lives in ram only, without the 13 first it says no to the 18
+int strips_control(rockcat_device *dev, bool host, bool wait)
+{
+    const uint8_t rep[8] = {0x13, 0x08, static_cast<uint8_t>(host ? 1 : 0)};
+    const int r = set_raw(dev, rep, sizeof rep, wait);
+    return r != ROCKCAT_OK || wait ? r : wait_ready_after(dev, 10);
+}
+
+int strips_begin(rockcat_device *dev) { return strips_control(dev, true, true); }
+int strips_end(rockcat_device *dev) { return strips_control(dev, false, true); }
+int strips_switch(rockcat_device *dev, bool host) { return strips_control(dev, host, false); }
+int strips_active(rockcat_device *) { return 1; }
+
+int strips_frame(rockcat_device *dev, const rockcat_color *colors, int count)
+{
+    if (!colors || count != HORDE_ZONES)
+        return ROCKCAT_ERR_ARGUMENT;
+    uint8_t rep[24] = {0x18, sizeof rep};
+    for (int z = 0; z < HORDE_ZONES; ++z) {
+        const rockcat_color &c = colors[z];
+        rep[4 + 3 * z] = static_cast<uint8_t>((c.r * c.a + 127) / 255);
+        rep[5 + 3 * z] = static_cast<uint8_t>((c.g * c.a + 127) / 255);
+        rep[6 + 3 * z] = static_cast<uint8_t>((c.b * c.a + 127) / 255);
+    }
+    // asked after 10 ms a real one has always taken it already
+    const int r = set_raw(dev, rep, sizeof rep, false);
+    return r != ROCKCAT_OK ? r : wait_ready_after(dev, 10);
 }
 
 int direct_begin(rockcat_device *dev)
@@ -717,7 +866,12 @@ bool decode_event(const uint8_t *in, int n, rockcat_event *ev)
 }
 
 const char *input_label(int) { return "?"; }
-const char *led_label(int) { return "?"; }
+const char *led_label(int) { return "?"; } // a light is a key here and has its name
+const char *strips_label(int led)
+{
+    static const char *const strips[HORDE_ZONES] = {"Strip 1", "Strip 2", "Strip 3", "Strip 4", "Strip 5", "Strip 6"};
+    return led >= 0 && led < HORDE_ZONES ? strips[led] : "?";
+}
 
 const char *layer_label(int layer)
 {
@@ -732,6 +886,10 @@ bool type_is_function(uint8_t t) { return RYOS_FAMILY.type_is_function(t); }
 const family_ops VULCAN_FAMILY = {firmware,     get_active,   set_active,    new_profile, direct_begin, direct_frame, direct_end,
                                   direct_switch, direct_active, decode_event, input_label, led_label,    layer_label,  type_label,
                                   type_is_function};
+// the same keys, another light
+const family_ops HORDE_AIMO_FAMILY = {horde_firmware, get_active,    set_active,   new_profile, strips_begin, strips_frame, strips_end,
+                                      strips_switch,  strips_active, decode_event, input_label, strips_label, layer_label,  type_label,
+                                      type_is_function};
 
 constexpr uint32_t bit(int n) { return 1u << n; }
 
@@ -763,9 +921,23 @@ constexpr uint32_t VULCAN_ENGINE_EFFECTS = bit(ROCKCAT_EFFECT_WAVE) | bit(ROCKCA
      bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BLINKING) | bit(ROCKCAT_EFFECT_BREATHING) | bit(ROCKCAT_EFFECT_HEARTBEAT),   \
      0, 1, 11, -1}
 
-// the Horde boards: keys on three layers (the M keys on two), the light is kept but not offered (58 bytes nobody untangled yet)
+// the plain Horde: keys on three layers (the M keys on two), the light is kept but not offered (nobody has one to look at)
 #define HORDE_CAPS                                                                                                                   \
     {ROCKCAT_KIND_KEYBOARD, "vulcan", ROCKCAT_TESTED_NO, "", ROCKCAT_HAS_EASYSHIFT, 1, INPUTS_HORDE, 3, 0, 0, 0, 0, 0, {0}, 0, 0, 0, 0, -1}
+
+// the Horde AIMO: five profiles, six strips. its own effects are the ones the renderer (firmware 1.28 at 0x26c8) has: 7 runs from the
+// middle to the sides and back, 8 is a band going to and fro, 10 the rainbow. 6 and 0x0b exist too, they drift through colours of their
+// own like AIMO does and are nothing like a snake or a fade, so nobody gets to pick them here. there is no "off", thats brightness 0.
+// the engine: what six lights in a row can show without knowing about key presses, the keyboard doesnt report those
+constexpr uint32_t HORDE_ENGINE_EFFECTS = bit(ROCKCAT_EFFECT_WAVE) | bit(ROCKCAT_EFFECT_EQUALIZER) | bit(ROCKCAT_EFFECT_FIRE) |
+                                          bit(ROCKCAT_EFFECT_COLOR_FLOW) | bit(ROCKCAT_EFFECT_LUA);
+#define HORDE_AIMO_CAPS                                                                                                               \
+    {ROCKCAT_KIND_KEYBOARD, "vulcan", ROCKCAT_TESTED_HARDWARE, "1.28", ROCKCAT_HAS_EASYSHIFT | ROCKCAT_HAS_RGB | ROCKCAT_HAS_DIRECT_LIGHT, 5, \
+     INPUTS_HORDE, 3, HORDE_ZONES, 0, 0, 0, 0, {0},                                                                                  \
+     bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BLINKING) | bit(ROCKCAT_EFFECT_BREATHING) | bit(ROCKCAT_EFFECT_HEARTBEAT) |  \
+         bit(ROCKCAT_EFFECT_BREATHING_2) | bit(ROCKCAT_EFFECT_HEARTBEAT_2) | bit(ROCKCAT_EFFECT_AIMO) | bit(ROCKCAT_EFFECT_COLORWAVE) | \
+         HORDE_ENGINE_EFFECTS,                                                                                                       \
+     HORDE_ENGINE_EFFECTS, 1, 11, ROCKCAT_EFFECT_FULLY_LIT}
 
 const device_desc DEVICES[] = {
     // both dim frames from the pc by their own brightness (seen on the 120: turning the wheel in FX mode dimmed a running wave)
@@ -775,7 +947,8 @@ const device_desc DEVICES[] = {
      -1, true},
     {0x305c, "ROCCAT Vulcan 80", &VULCAN_FAMILY, nullptr, 0x0d, VULCAN_80_CAPS, &VULCAN_80_KEYBOARD},
     {0x300c, "ROCCAT Horde", &VULCAN_FAMILY, nullptr, 0x0d, HORDE_CAPS, &HORDE_KEYBOARD},
-    {0x303e, "ROCCAT Horde AIMO", &VULCAN_FAMILY, nullptr, 0x0d, HORDE_CAPS, &HORDE_KEYBOARD},
+    // a real one here since 2026-12-14. dims frames by its brightness like the Vulcans (except with AIMO stored, the carrier is not AIMO)
+    {0x303e, "ROCCAT Horde AIMO", &HORDE_AIMO_FAMILY, nullptr, 0x0d, HORDE_AIMO_CAPS, &HORDE_AIMO_KEYBOARD, 150, -1, true, false, true},
     {0x2fee, "ROCCAT Vulcan TKL AIMO", &VULCAN_FAMILY, nullptr, 0x0d, VULCAN_TKL_CAPS, &VULCAN_TKL_KEYBOARD},
 };
 
@@ -788,7 +961,7 @@ vulcan_sim &shared(uint16_t pid)
     static vulcan_sim v80(FACTORY_80_06, FACTORY_80_07, FACTORY_80_0A, FACTORY_80_0B, FACTORY_80_0D, LIGHT_80);
     static vulcan_sim tkl(FACTORY_TKL_06, FACTORY_TKL_07, FACTORY_TKL_0A, FACTORY_TKL_0B, FACTORY_TKL_0D, 443, 143);
     static vulcan_sim horde(HORDE_06, HORDE_07, HORDE_0A, HORDE_0B, HORDE_0D, 58, 95, 149, HORDE_08);
-    static vulcan_sim horde_aimo(HORDE_06, HORDE_07, HORDE_0A, HORDE_0B, HORDE_AIMO_0D, 58, 95, 149, HORDE_AIMO_08);
+    static vulcan_sim horde_aimo(HORDE_06, HORDE_07, HORDE_0A, HORDE_0B, HORDE_AIMO_0D, 58, 95, 149, HORDE_AIMO_08, 5);
     if (pid == 0x300c)
         return horde;
     if (pid == 0x303e)

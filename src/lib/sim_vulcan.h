@@ -2,6 +2,8 @@
 // profiles, never compared with a real one. ROCKCAT_SIM=vulcan-120-aimo / vulcan-tkl-aimo / vulcan-80 puts it in place of real hardware. like the real
 // thing it keeps one set of reports and not five, and it refuses what we think the firmware refuses: wrong size or checksum, a light
 // report with speed outside 1..11 or (AIMO) brightness outside 1..69, (80) brightness level above 9
+// the Horde AIMO (firmware 1.28, compared with a real one) has five sets, takes frames for its strips on 18 after a 13, and hands out
+// its factory M keys with a wrong checksum on every profile but the first
 #pragma once
 
 #include "transport.h"
@@ -23,7 +25,11 @@ struct vulcan_sim final : transport {
     static constexpr part PART[PARTS] = {{0x06, 0xa0, 133}, {0x07, 0xa1, 95}, {0x09, 0xa3, 43}, {0x0a, 0xa4, 8},
                                          {0x0b, 0xa5, 65},  {0x0d, 0xb1, 443}, {0x08, 0xa2, 35}};
 
-    std::vector<uint8_t> data[PARTS];
+    static constexpr int MAX_PROFILES = 5;
+    std::vector<uint8_t> data[MAX_PROFILES][PARTS];
+    int profiles;
+    bool host_light = false; // 13 said the strips are ours
+    int frames = 0;
     uint16_t sz[PARTS]; // per board: 0 = the board doesnt have it (09 on the Horde, 08 everywhere else)
     uint8_t profile_report[4] = {0x05, 0x04, 0x00, 0x04};
     uint8_t select_a = 0, select_b = 0;
@@ -44,7 +50,8 @@ struct vulcan_sim final : transport {
     // light: 443 on the AIMO boards, 156 on the Vulcan 80, 58 on the Horde. fkeys: 95, 143 on the TKL. keys: 133, 149 on the Horde.
     // r08 only for the Horde (its M keys), which has no 09
     vulcan_sim(const uint8_t *r06, const uint8_t *r07, const uint8_t *r0a, const uint8_t *r0b, const uint8_t *r0d, uint16_t light = 443,
-               uint16_t fkeys = 95, uint16_t keys = 133, const uint8_t *r08 = nullptr)
+               uint16_t fkeys = 95, uint16_t keys = 133, const uint8_t *r08 = nullptr, int profile_total = 1)
+        : profiles(profile_total)
     {
         const uint8_t *src[PARTS] = {r06, r07, nullptr, r0a, r0b, r0d, r08};
         const uint16_t sizes[PARTS] = {keys, fkeys, static_cast<uint16_t>(r08 ? 0 : 43), 8, 65, light, static_cast<uint16_t>(r08 ? 35 : 0)};
@@ -52,15 +59,26 @@ struct vulcan_sim final : transport {
         for (int i = 0; i < PARTS; ++i) {
             if (!sz[i])
                 continue;
-            if (src[i]) {
-                data[i].assign(src[i], src[i] + size(i));
-            } else {
-                // 09 out of the box is twelve empty entries as far as Swarm is concerned
-                data[i].assign(PART[i].size, 0);
-                data[i][0] = PART[i].id;
-                data[i][1] = static_cast<uint8_t>(PART[i].size);
+            for (int p = 0; p < profiles; ++p) {
+                std::vector<uint8_t> &d = data[p][i];
+                if (src[i]) {
+                    d.assign(src[i], src[i] + size(i));
+                } else {
+                    // 09 out of the box is twelve empty entries as far as Swarm is concerned
+                    d.assign(PART[i].size, 0);
+                    d[0] = PART[i].id;
+                    d[1] = static_cast<uint8_t>(PART[i].size);
+                }
+                if (profiles > 1)
+                    d[2] = static_cast<uint8_t>(p);
+                seal(d);
+                if (p > 0 && PART[i].id == 0x08)
+                    d[size(i) - 1] ^= 0x18;
             }
-            seal(data[i]);
+        }
+        if (profiles > 1) {
+            profile_report[2] = 0;
+            profile_report[3] = 2;
         }
     }
 
@@ -86,9 +104,13 @@ struct vulcan_sim final : transport {
             out.assign(profile_report, profile_report + 4);
         } else {
             int i = index_of(buf[0]);
-            if (i < 0 || PART[i].request != select_b)
-                return ROCKCAT_ERR_IO;
-            out = data[i];
+            if (buf[0] == 0x0f && profiles > 1) {
+                out = {0x0f, 0x08, 0x80, 0x67, 0x00, 0x01, 0x03, 0x00};
+            } else {
+                if (i < 0 || PART[i].request != select_b || select_a >= profiles)
+                    return ROCKCAT_ERR_IO;
+                out = data[select_a][i];
+            }
         }
         size_t n = std::min(len, out.size());
         std::memcpy(buf, out.data(), n);
@@ -103,8 +125,17 @@ struct vulcan_sim final : transport {
             select_b = buf[2];
             return ROCKCAT_OK;
         }
+        if (profiles > 1 && buf[0] == 0x13 && len == 8) {
+            host_light = buf[2] != 0;
+            return ROCKCAT_OK;
+        }
+        if (profiles > 1 && buf[0] == 0x18 && len == 24) {
+            frames += host_light;
+            status_queue = {host_light ? 1 : 2};
+            return ROCKCAT_OK;
+        }
         if (buf[0] == 0x05) {
-            if (len != 4)
+            if (len != 4 || (profiles > 1 && buf[2] >= profiles))
                 return ROCKCAT_ERR_IO;
             std::memcpy(profile_report, buf, 4);
             return ROCKCAT_OK;
@@ -121,11 +152,13 @@ struct vulcan_sim final : transport {
             ok = false;
         if (buf[0] == 0x0d && light_size() == 156 && in[11] > 9)
             ok = false;
+        if (profiles > 1 && in[2] >= profiles)
+            ok = false;
         if (!ok) {
             status_queue = {2};
             return ROCKCAT_OK;
         }
-        data[i] = in;
+        data[profiles > 1 ? in[2] : 0][i] = in;
         status_queue = {3};
         return ROCKCAT_OK;
     }
