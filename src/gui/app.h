@@ -93,6 +93,7 @@ struct app_state {
     std::vector<GtkWidget *> led_color, led_enable; // per led. empty on a keyboard, 120 colour buttons help nobody
     GtkWidget *all_color = nullptr;  // keyboards: the colour that goes onto the picked keys
     GtkWidget *color_flow = nullptr;
+    GtkWidget *effect_color = nullptr, *effect_direction = nullptr; // an effect the device colours and steers itself (Suora FX)
     GtkWidget *flow_way = nullptr; // in place of color_flow where the device knows more than on and off (Skeltr)
     GtkWidget *idle_minutes = nullptr, *idle_style = nullptr, *idle_brightness = nullptr, *macro_feedback = nullptr;
     GtkWidget *group_color = nullptr;
@@ -140,7 +141,7 @@ struct app_state {
     int bt_state = -1;               // the last rockcat_bluetooth_state, -1 = not read yet
     bool bt_asking = false;          // a read is on its way, no need for a second one
     GtkWidget *lift_off = nullptr;   // the lift-off distance chooser (Nyth)
-    GtkWidget *sens_x = nullptr, *sens_y = nullptr, *sens_split = nullptr; // sensitivity sliders and "y on its own" (Tyon)
+    GtkWidget *sens_x = nullptr, *sens_y = nullptr, *sens_split = nullptr, *sens_hint = nullptr; // sensitivity sliders and "y on its own" (Tyon)
 
     // application preferences (~/.config/rockcat/gui.ini)
     GtkWidget *pref_tray_icon = nullptr;
@@ -447,7 +448,7 @@ void redraw_light(app_state *s);
 bool pc_only(app_state *s, int effect);
 // the effect showing on the page is one the engine draws: picked under the Effects Engine, or one only the pc can draw
 bool engine_draws(app_state *s);
-void draw_view_lights(app_state *s, cairo_t *cr, bool animate);
+void draw_view_lights(app_state *s, cairo_t *cr, bool shine);
 void refresh_device_list(app_state *s);
 void show_unsupported(app_state *s, const char *path);
 } // namespace gui

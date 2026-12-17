@@ -43,7 +43,7 @@ void usage(FILE *f)
         "        color-flow=on|off  left-handed=on|off   (Kova)\n"
         "        color-flow=off|on|up|down|left|right  led=keys|top-left|bottom-left|top-right|bottom-right:#RRGGBB   (Skeltr)\n"
         "        led=strip-1..strip-6:#RRGGBB   from left to right (Horde AIMO)\n"
-        "        sensitivity=N | sensitivity=XxY   -5 to 5 on top of the dpi (Tyon)\n"
+        "        sensitivity=N | sensitivity=XxY   -5 to 5 on top of the dpi (Tyon, Kone EMP)\n"
         "        effect=NAME|NUM        off, fully-lit, blinking, breathing, heartbeat, color-cycle,\n"
         "                               snake, breathing-2, heartbeat-2, aimo, colorwave\n"
         "        render=engine|mouse    who draws the effect; heartbeat, *-2 and aimo are always\n"
@@ -60,6 +60,8 @@ void usage(FILE *f)
         "                                     'rockcat-cli --device 2fda engine'. their settings are in the gui\n"
         "     Kova: effect=smooth-flow        the colours wander without steps, drawn by the pc the same way\n"
         "        led=all|KEY[,KEY..]:#RRGGBB   colour per key, e.g. led=w,a,s,d:#ff0000 led=esc:#000000\n"
+        "        effect=fully-lit|breathing|wave|fade|snake|ripple|rain|color-cycle|snail|radar|scanning   speed=1-10\n"
+        "        effect-color=red|green|yellow|blue|cyan|magenta|white|all  effect-direction=up|down|left|right   (Suora FX)\n"
         "        idle-minutes=N  idle-style=dim|starlit-sky|fall-asleep  idle-brightness=0-255\n"
         "        macro-feedback=on|off\n"
         "  buttons [-p N]               show button assignment (on a keyboard: what every key does)\n"
@@ -319,6 +321,12 @@ void print_profile(rockcat_device *dev, const rockcat_profile *p)
         std::printf("  AIMO theme:      %d\n", v + 1);
     if (rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT_SPEED, &v) == ROCKCAT_OK)
         std::printf("  Effect speed:    %d\n", v);
+    if (rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT_COLOR, &v) == ROCKCAT_OK)
+        std::printf("  Effect colour:   %s\n", rockcat_effect_color(v, nullptr));
+    if (rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT_DIRECTION, &v) == ROCKCAT_OK) {
+        const char *const ways[] = {"up", "down", "left", "right"};
+        std::printf("  Direction:       %s\n", v >= ROCKCAT_FLOW_UP && v <= ROCKCAT_FLOW_RIGHT ? ways[v - ROCKCAT_FLOW_UP] : "?");
+    }
     if (rockcat_profile_get_int(p, ROCKCAT_SET_BRIGHTNESS, &v) == ROCKCAT_OK)
         std::printf("  Brightness:      %d\n", v);
     if (rockcat_profile_get_int(p, ROCKCAT_SET_IDLE_MINUTES, &v) == ROCKCAT_OK) {
@@ -432,7 +440,10 @@ std::string key_assignment(const rockcat_caps *caps, const rockcat_assignment &a
 
 void print_keys(const rockcat_caps *caps, const rockcat_profile *p)
 {
-    std::printf("Profile %d keys (second column: with Easy-Shift[+] held, or with Fn where it says so)\n", rockcat_profile_index(p) + 1);
+    if (caps->layer_count > 1)
+        std::printf("Profile %d keys (second column: with Easy-Shift[+] held, or with Fn where it says so)\n", rockcat_profile_index(p) + 1);
+    else
+        std::printf("Profile %d keys (%s)\n", rockcat_profile_index(p) + 1, rockcat_layer_label(caps, 0));
     for (int input = 0; input < caps->input_count; ++input) {
         rockcat_assignment a{}, b{};
         // the Isku's Easy-Shift zone (1 to 5, Q to T, A to G, Z to B) can only be set with Easy-Shift held
@@ -946,6 +957,23 @@ void apply_setting(rockcat_device *dev, rockcat_profile *p, const std::string &k
             if (val == ways[i])
                 way = ROCKCAT_FLOW_UP + i;
         set_int(ROCKCAT_SET_COLOR_FLOW, way >= 0 ? way : parse_bool(val) ? 1 : 0);
+    } else if (key == "effect-color") {
+        int color = -1;
+        for (int i = 0; const char *name = rockcat_effect_color(i, nullptr); ++i)
+            if (same_text(val, name) || (val == "all" && i == ROCKCAT_EFFECT_COLORS - 1))
+                color = i;
+        if (color < 0)
+            fail("effect-color must be red, green, yellow, blue, cyan, magenta, white or all");
+        set_int(ROCKCAT_SET_EFFECT_COLOR, color);
+    } else if (key == "effect-direction") {
+        const char *const ways[] = {"up", "down", "left", "right"};
+        int way = -1;
+        for (int i = 0; i < 4; ++i)
+            if (val == ways[i])
+                way = ROCKCAT_FLOW_UP + i;
+        if (way < 0)
+            fail("effect-direction must be up, down, left or right");
+        set_int(ROCKCAT_SET_EFFECT_DIRECTION, way);
     } else if (key == "left-handed") {
         set_int(ROCKCAT_SET_LEFT_HANDED, parse_bool(val) ? 1 : 0);
     } else if (key == "sensitivity") {
@@ -977,7 +1005,8 @@ void apply_setting(rockcat_device *dev, rockcat_profile *p, const std::string &k
             {"impulse", ROCKCAT_EFFECT_IMPULSE}, {"laser", ROCKCAT_EFFECT_LASER}, {"ferrofluid", ROCKCAT_EFFECT_FERROFLUID},
             {"water", ROCKCAT_EFFECT_WATER}, {"rain", ROCKCAT_EFFECT_RAIN}, {"crt", ROCKCAT_EFFECT_CRT},
             {"gif", ROCKCAT_EFFECT_GIF}, {"lua", ROCKCAT_EFFECT_LUA}, {"spotlight", ROCKCAT_EFFECT_SPOTLIGHT},
-            {"strobe", ROCKCAT_EFFECT_STROBE}, {"banner", ROCKCAT_EFFECT_BANNER}};
+            {"strobe", ROCKCAT_EFFECT_STROBE}, {"banner", ROCKCAT_EFFECT_BANNER}, {"snail", ROCKCAT_EFFECT_SNAIL},
+            {"radar", ROCKCAT_EFFECT_RADAR}, {"scanning", ROCKCAT_EFFECT_SCANNING}};
         bool found = false;
         for (const auto &n : names)
             if (val == n.n) {
@@ -1070,7 +1099,7 @@ int cmd_set(const options &o)
         const rockcat_caps *caps = rockcat_get_caps(dev);
         const char *ename = rockcat_effect_name(static_cast<uint8_t>(eff));
         // say it in words before the library says "parameter out of range"
-        if (eff < 0 || eff > 31 || !(caps->effects & (1u << eff)))
+        if (eff < 0 || eff >= ROCKCAT_EFFECT_COUNT || !((caps->effects >> eff) & 1))
             fail("this device cant show the effect '%s' (yet), see 'show' and the help for the ones it can", ename ? ename : "with that number");
         if (g_new_render == 0 && ((caps->software_effects >> eff) & 1))
             fail("%s can only be rendered by the engine", ename);
@@ -1301,6 +1330,8 @@ int cmd_direct(const options &o)
         // light just the leds named and leave everything else dark: direct only 33:#ff0000 72:#00ff00
         // for finding out which led is which, on a keyboard also by key name
         const rockcat_caps *caps = rockcat_get_caps(dev);
+        if (caps->features & ROCKCAT_DIRECT_ONE_COLOUR)
+            fail("this one only takes one colour for all its leds from the pc");
         std::vector<rockcat_color> colors(static_cast<size_t>(caps->led_count), rockcat_color{255, 0, 0, 0});
         if (o.args.size() < 2)
             fail("direct only needs LED:#RRGGBB, as many as you like");
@@ -1323,12 +1354,15 @@ int cmd_direct(const options &o)
         if (seconds <= 0 || seconds > 600)
             fail("demo takes the number of seconds to run, up to 600");
         // on a keyboard the colour follows where the key sits, left to right. elsewhere its the order of the leds
+        // (if it only takes one colour for all of them every led is in the same place, a rainbow on average is grey)
         std::vector<double> where(static_cast<size_t>(leds));
-        for (int i = 0; i < leds; ++i)
-            where[static_cast<size_t>(i)] = leds > 1 ? static_cast<double>(i) / (leds - 1) : 0;
+        const bool together = caps->features & ROCKCAT_DIRECT_ONE_COLOUR;
+        const int paired = caps->features & ROCKCAT_DIRECT_PAIRS ? 2 : 1;
+        for (int i = 0; i < leds && !together; ++i)
+            where[static_cast<size_t>(i)] = leds > paired ? static_cast<double>(i / paired) / (leds / paired - 1) : 0;
         int ids[16], width = 0;
         const rockcat_key *keys = nullptr;
-        if (rockcat_keyboard_regions(caps, ids, 16) > 0 && rockcat_keyboard_size(caps, &width, nullptr) == ROCKCAT_OK && width > 0) {
+        if (!together && rockcat_keyboard_regions(caps, ids, 16) > 0 && rockcat_keyboard_size(caps, &width, nullptr) == ROCKCAT_OK && width > 0) {
             int n = rockcat_keyboard_keys(caps, ids[0], &keys);
             for (int i = 0; i < n; ++i)
                 if (keys[i].led >= 0 && keys[i].led < leds)

@@ -132,6 +132,7 @@ void build_pages(app_state *s)
     s->fx_on = s->fx_effect = s->fx_effect_row = nullptr;
     s->idle_fx_note = s->idle_hw_note = nullptr;
     s->shift_enable = s->shift_color = s->shift_style = s->shift_hint = s->engine_label = s->colors_panel = nullptr;
+    s->effect_color = s->effect_direction = nullptr;
     s->all_color = s->color_flow = s->flow_way = s->idle_minutes = s->idle_style = s->idle_brightness = s->macro_feedback = nullptr;
     s->side_view = s->button_stack = nullptr;
     s->button_cells.clear();
@@ -147,7 +148,7 @@ void build_pages(app_state *s)
     s->kb_hover = s->kb_drag = -1;
     s->idle_preview_t0 = -1;
     s->angle_snapping = s->debounce = s->left_handed = s->raw_view = s->tdcu_label = s->calib_button = s->calib_off = s->lift_off = nullptr;
-    s->sens_x = s->sens_y = s->sens_split = nullptr;
+    s->sens_x = s->sens_y = s->sens_split = s->sens_hint = nullptr;
     s->bt_label = s->bt_button = nullptr;
     s->bt_state = -1;
     for (auto &w : s->theme_swatches)
@@ -201,6 +202,9 @@ void on_destroy(GtkWidget *, gpointer data)
         g_source_remove(s->preview_source);
     if (s->auto_apply_source)
         g_source_remove(s->auto_apply_source);
+    // glib runs whatever timer is due once more after the last window is gone, and then s isnt there any more
+    if (s->engine_source)
+        g_source_remove(s->engine_source);
     if (s->engine)
         rockcat_engine_stop(s->engine);
     for (auto &kb : s->kb_engines)

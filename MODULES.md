@@ -24,6 +24,7 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 - [x] **Nyth** - `1E7D:2E7C`, module `NYTH` v1.7124 (6.2 MB) - tested, firmware 1.38 (black)
 - [x] **Tyon** - `1E7D:2E4A`, no Swarm module - tested, firmware 1.33 (black)
 - [x] **Kone Pure Military** - `1E7D:2DBF`, no Swarm module - tested, firmware 1.12. (green)
+- [x] **Kone EMP** - `1E7D:2E24`, module `KONE_EMP` v1.0624 (3.2 MB) - tested, firmware 1.17. All 4 LEDs can be controlled when saving them to the mouse, lighting engine can only do one color per side live, would need firmware mod to fix.
 
 ### Keyboard
 
@@ -35,6 +36,7 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 - [x] **Isku** - `1E7D:319C`, no Swarm module - tested, firmware 1.25 (no talk fx yet obviously)
 - [x] **Skeltr** - `1E7D:2FC6`, module `SKELTR` v1.2128 (6.1 MB) - tested, firmware 1.25. keys, macros, lights and yes even the silly bluetooth and smart communications stuff. (Detection for calls might be possible not known yet)
 - [x] **Horde AIMO** - `1E7D:303E`, module `HORDE_AIMO` v1.0136 (4.6 MB) - tested, firmware 1.28. 5 profiles, keys on three layers, M keys, six light strips and pc effects. what the dial does cant be changed yet
+- [x] **Suora FX** - `1E7D:3246`, module `SUORA_FX` v1.0128 (5.9 MB) - tested, firmware 3.00. static per key controll possible, engine can only do one color for the whole board as per key would require writting to keyboards flash -> If someone figures out how to get around that please tell me!
 
 ## Assumed to Work
 
@@ -65,7 +67,6 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 ### Mouse
 
 - [x] **Kiro** - `1E7D:2C38`, module `KIRO` v1.2123 (3.3 MB) - untested
-- [x] **Kone EMP** - `1E7D:2E24`, module `KONE_EMP` v1.0624 (3.2 MB) - untested, from the Swarm monitor and module. no light from the pc, no factory buttons
 - [x] **Kone Pure Owl-Eye** - `1E7D:2DCD`, module `KONE_PURE_OWL-EYE` v1.0127 (2.7 MB) - untested, from the Swarm monitor and module, no factory buttons
 - [x] **Leadr** - `1E7D:2E4C`, module `LEADR` v1.0122 (1.9 MB) - untested, from the Swarm monitor and module (a Tyon without the cable), no factory buttons, nothing wireless
 - [x] **Leadr** - `1E7D:2E4E`, module `LEADR` v1.0122 (1.9 MB) - untested, from the Swarm monitor and module (a Tyon without the cable), no factory buttons, nothing wireless
@@ -96,7 +97,6 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 
 - [x] **Horde** - `1E7D:300C`, module `HORDE` v1.0132 (3.7 MB) - untested, from the Swarm module: keys on three layers, M keys. the light not yet
 - [x] **Isku+ Force FX** - `1E7D:3214`, module `ISKU+_FORCE_FX` v1.0129 (4.6 MB) - untested, keys and macros from the Swarm monitor and module, the light not yet, analog Input ? Keep dreaming! (need one for that)
-- [x] **Suora FX** - `1E7D:3246`, module `SUORA_FX` v1.0128 (5.9 MB) - untested, from the Swarm monitor and firmware: keys (one layer). the per key light and macros not yet
 
 ## Todo 
 

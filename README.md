@@ -19,7 +19,7 @@ You don't need this most likely, this is for Linux, the original drivers still w
 
 ## What works
 
-TLDR: 56 devices, 14 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into tested and working, assumed to work (siblings of tested ones), might work, basics might work and todo.
+TLDR: 56 devices, 17 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into tested and working, assumed to work (siblings of tested ones), might work, basics might work and todo.
 
 **Tested on a real hardware :**
 
@@ -38,14 +38,18 @@ TLDR: 56 devices, 14 of them tried on real hardware here so far. The full list i
 - Kone AIMO Remastered (`1e7d:2e2c`) -> Makros were slightly Broken in Upstream (fixed here)
 - Tyon, black (`1e7d:2e4a`)
 - Kone Pure Military (`1e7d:2dbf`) -> the Kone Pure, Pure Color and Pure Optical (and Optical Black) talk the same, so they probably work too
+- Kone EMP (`1e7d:2e24`)
+- Suora FX (`1e7d:3246`)
 
 **Soon to be tested/supported** (I made bad financial decissions) **:**
 - Mice
     - Kain 120 Aimo
-    - Kone EMP
+    - Kone (their first mouse from 2007/2008)
+    - Kone AIMO (not the remaster, want to make sure it talks 1:1 the same as the remaster)
 - Keyboards
-    - Suora FX
-    - Valo (their first 2009 Keyboard)
+    - Valo (their first Keyboard from 2009)
+- Other
+    - Sense AIMO (mousepad with Lights)
 
 Devices on here might disappear and not be tested if they arrive broken beyond what I can fix or if they dont show up at all.
 
@@ -183,10 +187,11 @@ Note : I don't recommend running more than 4 devices with data heavy effects per
 - Issues with certain AIMO devices
   - Some wont respect the fallback you set when using computer driven effects
   - AIMO Effect selection and visualisation on computer might be wrong/broken.
-- Macro implementation is there but still a bit rough even for the devices that support it.
+- Macro implementation is there for most devices but still a bit rough even for the ones that support it.
 - No prebuilt releases
   - Well be created once im done drawing em devices well enough
-- No Support for any of the audio gear (dont have any)
+- No Support for any of the audio gear yet (dont have any)
+- Legacy Kone Mice's LEDs seem very dim? Not sure if hardware issue or software issue will check again once I have more of them.
 - Probably many many typos in docs.
 
 

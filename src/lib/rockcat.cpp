@@ -449,6 +449,9 @@ const char *rockcat_effect_name(uint8_t effect)
     case ROCKCAT_EFFECT_SPOTLIGHT:   return "Spotlight";
     case ROCKCAT_EFFECT_STROBE:      return "Strobe";
     case ROCKCAT_EFFECT_BANNER:      return "Text banner";
+    case ROCKCAT_EFFECT_SNAIL:       return "Snail";
+    case ROCKCAT_EFFECT_RADAR:       return "Radar";
+    case ROCKCAT_EFFECT_SCANNING:    return "Scanning";
     default:                        return nullptr;
     }
 }
@@ -459,7 +462,26 @@ int rockcat_effect_is_software(uint8_t effect)
            effect == ROCKCAT_EFFECT_HEARTBEAT_2 || effect == ROCKCAT_EFFECT_AIMO;
 }
 
-uint32_t rockcat_engine_effects(const rockcat_caps *caps)
+const char *rockcat_effect_color(int index, rockcat_color *out)
+{
+    // the palette a Suora FX comes with, the blue is the keyboards idea of blue
+    static const struct { const char *name; rockcat_color c; } COLORS[ROCKCAT_EFFECT_COLORS] = {
+        {"Red", {255, 255, 0, 0}},    {"Green", {255, 0, 255, 0}},     {"Yellow", {255, 255, 255, 0}}, {"Blue", {255, 0, 0x64, 255}},
+        {"Cyan", {255, 0, 255, 255}}, {"Magenta", {255, 255, 0, 255}}, {"White", {255, 255, 255, 255}}, {"All of them in turn", {255, 255, 255, 255}}};
+    if (index < 0 || index >= ROCKCAT_EFFECT_COLORS)
+        return nullptr;
+    if (out)
+        *out = COLORS[index].c;
+    return COLORS[index].name;
+}
+
+int rockcat_effect_takes(const rockcat_caps *caps, int effect, rockcat_setting which)
+{
+    const device_desc *d = device_of(caps);
+    return d && d->family->effect_takes ? d->family->effect_takes(effect, which) : 1;
+}
+
+uint64_t rockcat_engine_effects(const rockcat_caps *caps)
 {
     if (!caps)
         return 0;
@@ -468,8 +490,10 @@ uint32_t rockcat_engine_effects(const rockcat_caps *caps)
     // the Kone AIMO has a worker of its own that draws every effect the mouse has, AIMO stored meanwhile
     // (the Vulcan TKL has AIMO as its carrier too, but it is a keyboard and drawn like the others)
     if (caps->carrier_effect == ROCKCAT_EFFECT_AIMO && caps->kind == ROCKCAT_KIND_MOUSE)
-        return caps->effects & ~(1u << ROCKCAT_EFFECT_OFF);
-    return caps->software_effects | (caps->effects & KB_FX_LOOKALIKES);
+        return caps->effects & ~(uint64_t(1) << ROCKCAT_EFFECT_OFF);
+    // one colour for the whole board: nothing that runs over the keys or starts at one
+    const uint64_t places = uint64_t(1) << ROCKCAT_EFFECT_FADE | uint64_t(1) << ROCKCAT_EFFECT_RIPPLE | uint64_t(1) << ROCKCAT_EFFECT_WAVE;
+    return caps->software_effects | (caps->effects & KB_FX_LOOKALIKES & ~(caps->features & ROCKCAT_DIRECT_ONE_COLOUR ? places : 0));
 }
 
 } // extern "C"

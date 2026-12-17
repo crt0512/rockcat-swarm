@@ -778,7 +778,7 @@ bool applies(int effect, const std::string &key, bool mouse, const std::function
 // (board.mouse in engine.cpp), so they get the same settings
 static bool drawn_like_a_mouse(const rockcat_caps *caps)
 {
-    return caps && (caps->kind != ROCKCAT_KIND_KEYBOARD || caps->led_count == 0 || rockcat_keyboard_light_outline(caps, 0, nullptr, 0) >= 0);
+    return caps && (caps->kind != ROCKCAT_KIND_KEYBOARD || caps->led_count == 0 || (caps->features & ROCKCAT_DIRECT_ONE_COLOUR) || rockcat_keyboard_light_outline(caps, 0, nullptr, 0) >= 0);
 }
 
 // one light without colours (Sova membrane, Lua): only how bright it is counts. no colours to pick, no rainbow, and
@@ -852,7 +852,7 @@ extern "C" int rockcat_effect_options_for(const struct rockcat_caps *caps, int e
 {
     if (drawn_like_a_mouse(caps) && effect == ROCKCAT_EFFECT_EQUALIZER) {
         static const std::vector<R> few = list(MOUSE_EQ_FEW), many = list(MOUSE_EQ_MANY), zones = list(ZONES_EQ), strips = list(STRIPS_EQ);
-        const std::vector<R> &o = rockcat_keyboard_light_strips(caps) ? strips : rockcat_keyboard_light_outline(caps, 0, nullptr, 0) >= 0 ? zones : caps->led_count >= 4 ? many : few;
+        const std::vector<R> &o = rockcat_keyboard_light_strips(caps) ? strips : rockcat_keyboard_light_outline(caps, 0, nullptr, 0) >= 0 ? zones : caps->led_count >= 4 && !(caps->features & ROCKCAT_DIRECT_ONE_COLOUR) ? many : few;
         if (out)
             *out = o.data();
         return static_cast<int>(o.size());
@@ -982,7 +982,7 @@ extern "C" int rockcat_effect_options_reset(uint16_t pid, uint8_t profile, int e
     };
     if (effect == ROCKCAT_EFFECT_OPTIONS_ALL) {
         one(ROCKCAT_EFFECT_OPTIONS_IDLE);
-        for (int e = 0; e < 32; ++e)
+        for (int e = 0; e < ROCKCAT_EFFECT_COUNT; ++e)
             one(e);
     } else if (every_option(effect).empty()) {
         return ROCKCAT_ERR_ARGUMENT;

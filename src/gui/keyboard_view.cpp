@@ -414,6 +414,26 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
         rockcat_profile_get_led(s->profile, i, nullptr, &en);
         on[static_cast<size_t>(i)] = en && (frame[static_cast<size_t>(i)].r || frame[static_cast<size_t>(i)].g || frame[static_cast<size_t>(i)].b);
     }
+    // an effect with a colour of its own (Suora FX): the board in that colour, or a rainbow where it goes through all of them.
+    // how the light moves is left to the keyboard
+    if (s->effect_color && !whole && effect != ROCKCAT_EFFECT_FULLY_LIT) {
+        rockcat_color one{255, 255, 255, 255};
+        const int which = combo_type(s->effect_color);
+        rockcat_effect_color(which, &one);
+        const bool rainbow = which == ROCKCAT_EFFECT_COLORS - 1 || !rockcat_effect_takes(s->caps, effect, ROCKCAT_SET_EFFECT_COLOR);
+        for (int i = 0; i < k->key_count; ++i) {
+            const int led = lamp(k->keys[i]);
+            if (led < 0 || led >= leds)
+                continue;
+            if (rainbow) {
+                GdkRGBA rgb{0, 0, 0, 1};
+                gtk_hsv_to_rgb(std::min(1.0, k->keys[i].x / static_cast<double>(k->space_w)), 1, 1, &rgb.red, &rgb.green, &rgb.blue);
+                one = rockcat_color{255, static_cast<uint8_t>(rgb.red * 255), static_cast<uint8_t>(rgb.green * 255), static_cast<uint8_t>(rgb.blue * 255)};
+            }
+            frame[static_cast<size_t>(led)] = one;
+            on[static_cast<size_t>(led)] = 1;
+        }
+    }
     // colour flow: the keyboard wanders through the colours in place of its own, how bright they are follows the effect.
     // the speed is a guess
     if (const int way = s->flow_way && !engine_draws(s) ? combo_type(s->flow_way) : 0; way > 0 && effect != ROCKCAT_EFFECT_OFF)
@@ -784,6 +804,13 @@ static std::vector<int> targets(app_state *s)
     return leds;
 }
 
+// a keyboard whose other effects bring their own colour (Suora FX) only shows the painted ones when fully lit
+static void show_painted(app_state *s)
+{
+    if (s->effect_color && s->effect && current_effect(s) != ROCKCAT_EFFECT_FULLY_LIT)
+        gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->effect), std::to_string(ROCKCAT_EFFECT_FULLY_LIT).c_str());
+}
+
 // a colour goes into the profile right away (onto the picked keys), APPLY sends it to the keyboard
 static void paint_picked(app_state *s, rockcat_color c)
 {
@@ -799,6 +826,7 @@ static void paint_picked(app_state *s, rockcat_color c)
     }
     for (int led : targets(s))
         rockcat_profile_set_led(s->profile, led, c, 1);
+    show_painted(s);
     gtk_widget_queue_draw(s->kb_view);
     schedule_auto_apply(s);
 }
@@ -839,6 +867,7 @@ void on_keyboard_dark(GtkButton *, gpointer data)
         rockcat_profile_get_led(s->profile, led, &c, nullptr);
         rockcat_profile_set_led(s->profile, led, c, 0);
     }
+    show_painted(s);
     gtk_widget_queue_draw(s->kb_view);
     schedule_auto_apply(s);
 }
@@ -848,18 +877,17 @@ void on_keyboard_pick_all(GtkButton *, gpointer data)
     auto *s = static_cast<app_state *>(data);
     if (!s->kb)
         return;
+    // slots of the key matrix without a key cant be seen and dont count
+    std::vector<char> every(s->kb->picked.size(), light_zones(s) ? 1 : 0);
+    for (int i = 0; i < s->kb->key_count; ++i)
+        if (has_light(s, s->kb->keys[i]))
+            every[static_cast<size_t>(light_of(s, s->kb->keys[i]))] = 1;
     // all, or none if all are picked already
-    bool all = picked_count(s->kb) == static_cast<int>(s->kb->picked.size());
-    std::fill(s->kb->picked.begin(), s->kb->picked.end(), all ? 0 : 1);
-    // slots of the key matrix without a key cant be seen and shouldnt count
-    if (!all) {
-        std::fill(s->kb->picked.begin(), s->kb->picked.end(), 0);
-        for (int i = 0; i < s->kb->key_count; ++i)
-            if (has_light(s, s->kb->keys[i]))
-                s->kb->picked[static_cast<size_t>(light_of(s, s->kb->keys[i]))] = 1;
-        if (light_zones(s))
-            std::fill(s->kb->picked.begin(), s->kb->picked.end(), 1);
-    }
+    bool all = true;
+    for (size_t i = 0; i < every.size(); ++i)
+        all = all && (!every[i] || s->kb->picked[i]);
+    for (size_t i = 0; i < every.size(); ++i)
+        s->kb->picked[i] = all ? 0 : every[i];
     say_picked(s);
     gtk_widget_queue_draw(s->kb_view);
 }

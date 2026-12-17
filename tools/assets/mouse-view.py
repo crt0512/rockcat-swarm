@@ -10,7 +10,7 @@
 # the artwork belongs to ROCCAT / Turtle Beach, see assets/roccat/ATTRIBUTION.md before you add more of it
 # the pngs land in DEV/roccat-assets-original (the originals, outside of git), tools/assets/to-webp.py makes the webp the build uses out of them
 import json, os, subprocess, sys
-from PIL import Image
+from PIL import Image, ImageChops, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, '..', '..')
@@ -63,6 +63,38 @@ def layer_mask(light):
     white = Image.new('L', layer.size, 255)
     return Image.merge('RGBA', (white, white, white, a))
 
+def strip_mask(picture, light):
+    # two lights that blend into each other along one strip painted into the picture (Kone EMP). Swarm has a thin mask for
+    # each: together they say where the strip is, and row by row how far the first light has turned into the second.
+    # the strip gets covered with everything its light spills onto right next to it, coloured specks elsewhere dont count
+    masks = []
+    for rel in light['strip']:
+        m = Image.new('L', picture.size, 0)
+        m.paste(load(rel, light.get('scale', 1)).getchannel('A'), tuple(light.get('at', [0, 0])))
+        masks.append(m)
+    both = ImageChops.add(*masks).point(lambda x: min(255, x * 4))
+    core = both.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(1))
+    near = both.filter(ImageFilter.MaxFilter(13)).filter(ImageFilter.GaussianBlur(1.5))
+    h, s, v = picture.convert('RGB').convert('HSV').split()
+    spill = ImageChops.multiply(near, ImageChops.multiply(s.point(lambda x: max(0, min(255, (x - 30) * 5))), v.point(lambda x: max(0, min(255, (x - 12) * 6)))))
+    alpha = ImageChops.lighter(core, spill)
+    # how much of a row belongs to the second light. above and below the strip it stays what it was at the end of it
+    share, sums = [], [[sum(m.crop((0, y, m.width, y + 1)).getdata()) for y in range(m.height)] for m in masks]
+    for a, b in zip(*sums):
+        share.append(b / (a + b) if a + b > 200 else None)
+    first = next(i for i, x in enumerate(share) if x is not None)
+    last = max(i for i, x in enumerate(share) if x is not None)
+    share = [share[min(max(y, first), last)] or 0 for y in range(len(share))]
+    second = Image.new('L', picture.size)
+    second.putdata([int(255 * x) for x in share for _ in range(picture.width)])
+    # the second one goes on top of the first, so the first stays whole until the second covers it completely
+    if light['part'] == 1:
+        alpha = ImageChops.multiply(alpha, second)
+    else:
+        alpha = ImageChops.multiply(alpha, second.point(lambda x: 255 if x < 250 else 0))
+    grey = ImageChops.lighter(v.point(lambda x: min(255, int(x * 1.3))), core.point(lambda x: int(x * .9)))
+    return Image.merge('RGBA', (grey, grey, grey, alpha))
+
 def view_marks(b, view, nudge, at=(0, 0), scale=1):
     ox, oy = view['origin']
     mw, mh = b['marker']
@@ -107,6 +139,9 @@ def build(pid):
             if light.get('extras'):
                 for im, at in extras:
                     layers.append((light['led'], hue_mask(im, light['hue']), at))
+            painted.append(light['led'])
+        elif 'strip' in light:
+            layers.append((light['led'], strip_mask(picture, dict(light, strip=[os.path.join(r['device'], n) for n in light['strip']])), (0, 0)))
             painted.append(light['led'])
         else:
             layers.append((light['led'], layer_mask(light), tuple(light.get('at', [0, 0]))))

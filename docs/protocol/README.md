@@ -3,23 +3,23 @@
 
 One file per protocol family. A family is a bunch of devices that talk the same way and only differ in sizes and tables, so one implementation in `src/lib/families/` covers all of them.
 
-| family                                      | devices                                                     | from                | tested on             |
-|---------------------------------------------|-------------------------------------------------------------|---------------------|-----------------------|
-| [kone-aimo](kone-aimo.md)                   | Kone AIMO Remastered                                        | Swarm               | Remastered            |
-| [kone-aimo-original](kone-aimo-original.md) | Kone AIMO                                                   | Swarm               | nothing               |
-| [kone-plus](kone-plus.md)                   | Kone[+], Kone XTD, Kone Pure and their variants             | roccat-tools        | Kone Pure Military    |
-| [kova](kova.md)                             | Kova 2016                                                   | roccat-tools        | gray                  |
-| [classic](classic.md)                       | Nyth, Tyon, Kiro, Savu, Kone EMP, Owl-Eye, Leadr, Kova AIMO | roccat-tools, Swarm | Nyth, Tyon, Kova AIMO |
-| [lua](lua.md)                               | Lua                                                         | roccat-tools        | Lua                   |
-| [ryos](ryos.md)                             | Ryos MK FX, MK, MK Glow, MK Pro, TKL, TKL Pro               | roccat-tools        | MK FX, MK Pro         |
-| [isku](isku.md)                             | Isku, Isku FX                                               | roccat-tools        | Isku                  |
-| [isku-plus](isku-plus.md)                   | Isku+                                                       | Swarm, firmware     | nothing               |
-| [skeltr](skeltr.md)                         | Skeltr, Isku+ Force FX                                      | roccat-tools, Swarm | Skeltr                |
-| [sova](sova.md)                             | Sova membrane, Sova MK                                      | roccat-tools        | both (MK: no writes)  |
-| [suora](suora.md)                           | Suora, Suora FX                                             | roccat-tools, Swarm | nothing               |
-| [vulcan](vulcan.md)                         | Vulcan 100, 120, TKL AIMO, Vulcan 80, Horde, Horde AIMO     | Swarm, firmware     | 120, Horde AIMO       |
-| [vulcan-pro](vulcan-pro.md)                 | Vulcan Pro, TKL Pro, II, II Max, II Mini, Pyro, Magmas      | Swarm               | nothing               |
-| [swarm-ident](swarm-ident.md)               | the rest of the Swarm era, nothing gets sent                | Swarm               | name only             |
+| family                                      | devices                                                     | from                          | tested on                       |
+|---------------------------------------------|-------------------------------------------------------------|-------------------------------|---------------------------------|
+| [kone-aimo](kone-aimo.md)                   | Kone AIMO Remastered                                        | Swarm                         | Remastered                      |
+| [kone-aimo-original](kone-aimo-original.md) | Kone AIMO                                                   | Swarm                         | nothing                         |
+| [kone-plus](kone-plus.md)                   | Kone[+], Kone XTD, Kone Pure and their variants             | roccat-tools                  | Kone Pure Military              |
+| [kova](kova.md)                             | Kova 2016                                                   | roccat-tools                  | gray                            |
+| [classic](classic.md)                       | Nyth, Tyon, Kiro, Savu, Kone EMP, Owl-Eye, Leadr, Kova AIMO | roccat-tools, Swarm           | Nyth, Tyon, Kova AIMO, Kone EMP |
+| [lua](lua.md)                               | Lua                                                         | roccat-tools                  | Lua                             |
+| [ryos](ryos.md)                             | Ryos MK FX, MK, MK Glow, MK Pro, TKL, TKL Pro               | roccat-tools                  | MK FX, MK Pro                   |
+| [isku](isku.md)                             | Isku, Isku FX                                               | roccat-tools                  | Isku                            |
+| [isku-plus](isku-plus.md)                   | Isku+                                                       | Swarm, firmware               | nothing                         |
+| [skeltr](skeltr.md)                         | Skeltr, Isku+ Force FX                                      | roccat-tools, Swarm           | Skeltr                          |
+| [sova](sova.md)                             | Sova membrane, Sova MK                                      | roccat-tools                  | both (MK: no writes)            |
+| [suora](suora.md)                           | Suora, Suora FX                                             | roccat-tools, Swarm, firmware | Suora FX                        |
+| [vulcan](vulcan.md)                         | Vulcan 100, 120, TKL AIMO, Vulcan 80, Horde, Horde AIMO     | Swarm, firmware               | 120, Horde AIMO                 |
+| [vulcan-pro](vulcan-pro.md)                 | Vulcan Pro, TKL Pro, II, II Max, II Mini, Pyro, Magmas      | Swarm                         | nothing                         |
+| [swarm-ident](swarm-ident.md)               | the rest of the Swarm era, nothing gets sent                | Swarm                         | name only                       |
 
 "nothing" means nobody here ever had one, so the doc could be wrong in fun ways. Whats missing or a guess is in the doc of each family.
 

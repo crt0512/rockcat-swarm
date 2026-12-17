@@ -645,6 +645,13 @@ void run_keyboard(rockcat_engine *e)
     // an effect on the Easy-Shift layer runs on its own board, its colours are the layers
     kb_fx *shift_fx = kb_fx_new();
     kb_board shift_board;
+    int paired = 1; // how many leds one light of the board is, see ROCKCAT_DIRECT_PAIRS
+    auto spread = [&paired](const std::vector<rockcat_color> &f) {
+        std::vector<rockcat_color> all;
+        for (const rockcat_color &c : f)
+            all.insert(all.end(), static_cast<size_t>(paired), c);
+        return all;
+    };
     bool shift_down = false;
     // keys that are down right now, and when a key last went down or up. while somebody holds keys the profile is not read
     // again: reading it is a row of selects and reads, and a key let go meanwhile can get lost on its way to the computer,
@@ -705,7 +712,7 @@ void run_keyboard(rockcat_engine *e)
         }
         // a couple of lights in a row are no place for flames that climb: the fire is the flicker of its lowest row
         // (the equalizer knows about mice by itself, board.mouse)
-        if ((!dev->desc->keyboard || dev->desc->keyboard->zones) && which == ROCKCAT_EFFECT_FIRE)
+        if ((!dev->desc->keyboard || dev->desc->keyboard->zones || (dev->desc->caps.features & ROCKCAT_DIRECT_ONE_COLOUR)) && which == ROCKCAT_EFFECT_FIRE)
             o["height"] = 12;
         return o;
     };
@@ -730,7 +737,7 @@ void run_keyboard(rockcat_engine *e)
         kb_fx_setup(shift_fx, shift_effect, fit(shift_effect, kb_fx_options(dev->desc->pid, slot, shift_effect)),
                     kb_fx_texts(dev->desc->pid, slot, shift_effect));
         // (by the engine and something it can draw: that includes the devices own effects where the engine is asked to)
-        return by_engine && effect >= 0 && effect < 32 && ((rockcat_engine_effects(&dev->desc->caps) >> effect) & 1);
+        return by_engine && effect >= 0 && effect < ROCKCAT_EFFECT_COUNT && ((rockcat_engine_effects(&dev->desc->caps) >> effect) & 1);
     };
 
     while (!e->stop) {
@@ -751,13 +758,18 @@ void run_keyboard(rockcat_engine *e)
             // engine, with levels, drawn like on a mouse. a one colour mouse with one light (Lua) gets levels too, its
             // family makes them
             const bool single = dev->desc->caps.led_count <= 1 && !(dev->desc->caps.features & ROCKCAT_HAS_RGB);
-            board.leds = std::max(1, dev->desc->caps.led_count);
+            // a board that takes one colour for all its keys (Suora FX): one light too, just with every colour there is
+            const bool together = dev->desc->caps.features & ROCKCAT_DIRECT_ONE_COLOUR;
+            const bool one = single || together;
+            // two leds that share a colour (Kone EMP) are one light for the effects, so left and right sit at the ends
+            paired = dev->desc->caps.features & ROCKCAT_DIRECT_PAIRS ? 2 : 1;
+            board.leds = together ? 1 : std::max(1, dev->desc->caps.led_count / paired);
             mono = single || one_colour(dev->desc->caps);
             grey = single || grey_levels(dev->desc->caps);
             board.grey = grey;
             // (a keyboard with a few big lights shows music the way a mouse does, it has no keys to build bars from)
             const light_zone *zones = dev->desc->keyboard ? dev->desc->keyboard->zones : nullptr;
-            board.mouse = !dev->desc->keyboard || single || zones;
+            board.mouse = !dev->desc->keyboard || one || zones;
             const int *borders = zones ? dev->desc->keyboard->borders : nullptr;
             board.strips = borders != nullptr;
             board.silent = !dev->desc->keyboard || dev->desc->no_key_events;
@@ -766,11 +778,11 @@ void run_keyboard(rockcat_engine *e)
             board.y.assign(static_cast<size_t>(board.leds), -1);
             // a device without a key table (a mouse) just has its lights in a row. one light sits in the middle (that is
             // also where the idle animations have their middle)
-            for (int i = 0; i < board.leds && (!dev->desc->keyboard || single); ++i) {
+            for (int i = 0; i < board.leds && (!dev->desc->keyboard || one); ++i) {
                 board.x[static_cast<size_t>(i)] = board.leds > 1 ? static_cast<double>(i) / (board.leds - 1) : 0.5;
                 board.y[static_cast<size_t>(i)] = 0.5;
             }
-            if (single)
+            if (one)
                 board.mid_x = board.mid_y = 0.5;
             if (borders) {
                 // strips side by side: each sits in the middle of its stretch, the outer ones reach to the edge of the keys
@@ -835,7 +847,7 @@ void run_keyboard(rockcat_engine *e)
                         board.key_x[static_cast<size_t>(key.led)] = (key.x + key.w / 2.0 - x0) / w;
                         board.key_y[static_cast<size_t>(key.led)] = (key.y + key.h / 2.0 - y0) / h;
                     }
-            } else if (const keyboard_layout *kb = single ? nullptr : dev->desc->keyboard) {
+            } else if (const keyboard_layout *kb = one ? nullptr : dev->desc->keyboard) {
                 // every layout the tables have, so a key that only exists on one of them has its place too.
                 // 0 to 1 is from the leftmost key to the rightmost and from the top row to the bottom one
                 double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
@@ -918,8 +930,8 @@ void run_keyboard(rockcat_engine *e)
                     // next look must not write again, and again)
                     fallback_given |= 1u << (active & 31);
                     int stored = -1, on = 0, drawn = -1;
-                    const uint32_t own = dev->desc->caps.effects & ~dev->desc->caps.software_effects;
-                    if (prof->get_int(ROCKCAT_SET_EFFECT, &stored) == ROCKCAT_OK && !(stored >= 0 && stored < 32 && ((own >> stored) & 1)) &&
+                    const uint64_t own = dev->desc->caps.effects & ~dev->desc->caps.software_effects;
+                    if (prof->get_int(ROCKCAT_SET_EFFECT, &stored) == ROCKCAT_OK && !(stored >= 0 && stored < ROCKCAT_EFFECT_COUNT && ((own >> stored) & 1)) &&
                         rockcat_profile_get_engine(prof, &on, &drawn) == ROCKCAT_OK && rockcat_profile_set_engine(prof, on, drawn) == ROCKCAT_OK) {
                         r = rockcat_profile_write(dev, prof);
                         if (r != ROCKCAT_OK) {
@@ -942,9 +954,15 @@ void run_keyboard(rockcat_engine *e)
                 for (int i = 0; i < board.leds && !no_lights; ++i) {
                     int on = 0;
                     rockcat_color c{};
-                    if (rockcat_profile_get_led(prof, i, &c, &on) == ROCKCAT_OK && on)
-                        board.base[static_cast<size_t>(i)] = c;
+                    // (of a pair the first one that is on)
+                    for (int k = 0; k < paired && !on; ++k)
+                        if (rockcat_profile_get_led(prof, i * paired + k, &c, &on) == ROCKCAT_OK && on)
+                            board.base[static_cast<size_t>(i)] = c;
                 }
+                // (all keys together have the colour the effects of the keyboard have, not the one of its first key)
+                int picked = 0;
+                if ((dev->desc->caps.features & ROCKCAT_DIRECT_ONE_COLOUR) && rockcat_profile_get_int(prof, ROCKCAT_SET_EFFECT_COLOR, &picked) == ROCKCAT_OK)
+                    rockcat_effect_color(picked, &board.base[0]);
                 bool ours = look();
                 // always said again, also when nothing changed: a profile write or the gui may have taken the leds
                 // back to the keyboard (or left them with the pc) in the meantime
@@ -1044,7 +1062,7 @@ void run_keyboard(rockcat_engine *e)
         frame.assign(static_cast<size_t>(board.leds), rockcat_color{255, 0, 0, 0});
         kb_fx_render(fx, board, seconds(), std::min(dt, 0.25), frame.data());
         kb_fx_report(fx, dev->desc->pid, static_cast<uint8_t>(st.profile));
-        const bool shift_moves = shift_effect >= 0 && shift_effect < 32 && ((dev->desc->caps.software_effects >> shift_effect) & 1);
+        const bool shift_moves = shift_effect >= 0 && shift_effect < ROCKCAT_EFFECT_COUNT && ((dev->desc->caps.software_effects >> shift_effect) & 1);
         if (showing_shift && shift_moves) {
             frame.assign(static_cast<size_t>(board.leds), rockcat_color{255, 0, 0, 0});
             kb_fx_render(shift_fx, shift_board, seconds(), std::min(dt, 0.25), frame.data());
@@ -1076,7 +1094,8 @@ void run_keyboard(rockcat_engine *e)
         // painted over it
         bool same = sent.size() == frame.size() && std::memcmp(sent.data(), frame.data(), frame.size() * sizeof frame[0]) == 0;
         if (!same || last_frame - last_sent > std::chrono::seconds(1)) {
-            int r = rockcat_direct_frame(dev, frame.data(), board.leds);
+            const std::vector<rockcat_color> all = spread(frame);
+            int r = rockcat_direct_frame(dev, all.data(), static_cast<int>(all.size()));
             if (r != ROCKCAT_OK) {
                 drop(r);
                 continue;
@@ -1087,7 +1106,10 @@ void run_keyboard(rockcat_engine *e)
         {
             std::lock_guard<std::mutex> g(e->status_mutex);
             e->status = st;
-            e->frame = frame;
+            e->frame = spread(frame);
+            // whoever shows the frame wants one colour per led
+            if (dev->desc->caps.features & ROCKCAT_DIRECT_ONE_COLOUR)
+                e->frame.assign(static_cast<size_t>(dev->desc->caps.led_count), frame[0]);
         }
     }
     if (dev) {

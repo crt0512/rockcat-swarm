@@ -222,8 +222,8 @@ void view_buttons_size(const device_view *v, int height, int *w, int *h)
 
 // the lights as the page has them set right now. a light that is off gets painted dark, the picture itself has
 // some of them painted on in ROCCATs red and that would shine through otherwise
-// animate = show what the effect does over time (the illumination page), otherwise the colours stand still
-void draw_view_lights(app_state *s, cairo_t *cr, bool animate)
+// shine = with the light that comes through the shell (the illumination page)
+void draw_view_lights(app_state *s, cairo_t *cr, bool shine)
 {
     const device_view *v = s->view;
     const int effect = s->effect ? static_cast<int>(current_effect(s)) : static_cast<int>(ROCKCAT_EFFECT_FULLY_LIT);
@@ -232,12 +232,11 @@ void draw_view_lights(app_state *s, cairo_t *cr, bool animate)
     std::vector<rockcat_color> frame(v->lights.size(), rockcat_color{255, 0, 0, 0});
     bool have = false;
     if (rockcat_profile *p = preview_profile(s)) {
-        have = rockcat_profile_render(p, animate ? effect : (effect == ROCKCAT_EFFECT_OFF ? effect : ROCKCAT_EFFECT_FULLY_LIT),
-                                      s->preview_t, 0.0, frame.data(), static_cast<int>(frame.size())) > 0;
+        have = rockcat_profile_render(p, effect, s->preview_t, 0.0, frame.data(), static_cast<int>(frame.size())) > 0;
         rockcat_profile_free(p);
     }
     // an effect the engine draws: when the profile showing is the active one, the picture shows what goes to the device
-    if (animate && engine_draws(s)) {
+    if (engine_draws(s)) {
         rockcat_engine_status st{};
         // (a Kone AIMO has the window's own engine, every other device one per device)
         rockcat_engine *engine = is_kone(s) ? s->engine : keyboard_engine(s);
@@ -251,10 +250,10 @@ void draw_view_lights(app_state *s, cairo_t *cr, bool animate)
             have = true;
         }
     }
-    const bool flow = animate && s->color_flow && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(s->color_flow));
+    const bool flow = s->color_flow && !engine_draws(s) && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(s->color_flow));
     for (size_t led = 0; led < v->lights.size(); ++led) {
         // light through the shell (free set) is a whole lot of glow, only worth it where the lights are the point
-        if (!v->lights[led] || (!animate && v->shine[led]))
+        if (!v->lights[led] || (!shine && v->shine[led]))
             continue;
         double r = 0, g = 0, b = 0;
         if (have) {
@@ -291,7 +290,7 @@ void draw_view_lights(app_state *s, cairo_t *cr, bool animate)
     }
 }
 
-// the illumination page needs a clock while the effect moves, and none while it stands still
+// the pictures need a clock while the effect moves, and none while it stands still
 void update_view_preview(app_state *s)
 {
     if (!s->view || !s->mouse_light)

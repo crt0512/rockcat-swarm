@@ -775,9 +775,11 @@ GtkWidget *build_keys_page(app_state *s)
     GtkWidget *left = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     add_class(bar, "linked");
+    // a Suora FX has one layer and that one only counts in its game mode
+    const bool game_mode = n_layers(s) == 1 && std::strcmp(rockcat_layer_label(s->caps, 0), "Normal") != 0;
     const char *names[3] = {"NORMAL", "WITH EASY-SHIFT HELD", "WITH FN HELD"};
     for (int i = 0; i < std::min(3, n_layers(s)); ++i) {
-        GtkWidget *b = gtk_toggle_button_new_with_label(names[i]);
+        GtkWidget *b = gtk_toggle_button_new_with_label(game_mode ? "GAME MODE" : names[i]);
         g_object_set_data(G_OBJECT(b), "layer", GINT_TO_POINTER(i));
         g_object_set_data(G_OBJECT(b), "rc-no-autoapply", GINT_TO_POINTER(1));
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(b), i == 0);
@@ -804,8 +806,10 @@ GtkWidget *build_keys_page(app_state *s)
     g_signal_connect(k->view, "leave-notify-event", G_CALLBACK(on_leave), s);
     keyboard_keep_shape(s, k->view);
     gtk_box_pack_start(GTK_BOX(left), k->view, FALSE, FALSE, 0);
-    k->hint = label("Click a key to change what it does on the layer above. Blue keys do something else than out of the box, "
-                    "dark keys have nothing of their own on that layer.", "rc-hint");
+    k->hint = label(game_mode ? "Click a key to change what it does. The changes only count while the keyboard is in game mode (the Mode "
+                                "key switches it), outside of it every key is just itself. Blue keys do something else than out of the box."
+                              : "Click a key to change what it does on the layer above. Blue keys do something else than out of the box, "
+                                "dark keys have nothing of their own on that layer.", "rc-hint");
     gtk_label_set_line_wrap(GTK_LABEL(k->hint), TRUE);
     gtk_label_set_xalign(GTK_LABEL(k->hint), 0);
     gtk_box_pack_start(GTK_BOX(left), k->hint, FALSE, FALSE, 0);

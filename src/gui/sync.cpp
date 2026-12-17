@@ -67,6 +67,10 @@ void collect(app_state *s)
         rockcat_profile_set_int(p, ROCKCAT_SET_BRIGHTNESS, static_cast<uint8_t>(gtk_range_get_value(GTK_RANGE(s->brightness))));
     if (s->color_flow)
         rockcat_profile_set_int(p, ROCKCAT_SET_COLOR_FLOW, gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(s->color_flow)));
+    if (s->effect_color && combo_type(s->effect_color) >= 0)
+        rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT_COLOR, combo_type(s->effect_color));
+    if (s->effect_direction && combo_type(s->effect_direction) >= 0)
+        rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT_DIRECTION, combo_type(s->effect_direction));
     if (s->flow_way && combo_type(s->flow_way) >= 0)
         rockcat_profile_set_int(p, ROCKCAT_SET_COLOR_FLOW, combo_type(s->flow_way));
     for (size_t i = 0; i < s->led_color.size(); ++i) {
@@ -238,6 +242,15 @@ void fill(app_state *s)
         gtk_range_set_value(GTK_RANGE(s->brightness), get(ROCKCAT_SET_BRIGHTNESS));
     if (s->color_flow)
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(s->color_flow), get(ROCKCAT_SET_COLOR_FLOW) != 0);
+    auto pick = [](GtkWidget *combo, int value) {
+        char id[8];
+        std::snprintf(id, sizeof id, "%d", value);
+        gtk_combo_box_set_active_id(GTK_COMBO_BOX(combo), id);
+    };
+    if (s->effect_color)
+        pick(s->effect_color, get(ROCKCAT_SET_EFFECT_COLOR));
+    if (s->effect_direction)
+        pick(s->effect_direction, get(ROCKCAT_SET_EFFECT_DIRECTION));
     if (s->flow_way) {
         char way[8];
         std::snprintf(way, sizeof way, "%d", get(ROCKCAT_SET_COLOR_FLOW));

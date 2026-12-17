@@ -485,23 +485,6 @@ void on_paddle_calibrate(GtkButton *, gpointer data)
     gtk_widget_show_all(c->dialog);
 }
 
-// y follows x until it is given a slider of its own
-void on_sens_split_toggled(GtkToggleButton *b, gpointer data)
-{
-    auto *s = static_cast<app_state *>(data);
-    const bool split = gtk_toggle_button_get_active(b);
-    gtk_widget_set_sensitive(s->sens_y, split);
-    if (!split)
-        gtk_range_set_value(GTK_RANGE(s->sens_y), gtk_range_get_value(GTK_RANGE(s->sens_x)));
-}
-
-void on_sens_x_changed(GtkRange *r, gpointer data)
-{
-    auto *s = static_cast<app_state *>(data);
-    if (s->sens_split && !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(s->sens_split)))
-        gtk_range_set_value(GTK_RANGE(s->sens_y), gtk_range_get_value(r));
-}
-
 GtkWidget *build_advanced_page(app_state *s)
 {
     const rockcat_caps *caps = s->caps;
@@ -540,31 +523,6 @@ GtkWidget *build_advanced_page(app_state *s)
         gtk_box_pack_start(GTK_BOX(lb), s->left_handed, FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(lb), label("Swap what the mouse takes for its left and right side", "rc-hint"), FALSE, FALSE, 0);
         place(box_panel("LEFT HANDED", lb));
-    }
-    if (has_setting(s, ROCKCAT_SET_SENSITIVITY_X)) {
-        GtkWidget *grid = gtk_grid_new();
-        gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
-        gtk_grid_set_row_spacing(GTK_GRID(grid), 4);
-        auto slider = [] {
-            GtkWidget *w = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, -5, 5, 1);
-            gtk_scale_set_value_pos(GTK_SCALE(w), GTK_POS_RIGHT);
-            gtk_scale_add_mark(GTK_SCALE(w), 0, GTK_POS_BOTTOM, nullptr);
-            gtk_widget_set_hexpand(w, TRUE);
-            return w;
-        };
-        s->sens_x = slider();
-        s->sens_y = slider();
-        s->sens_split = gtk_check_button_new_with_label("Y on its own");
-        gtk_widget_set_tooltip_text(s->sens_split, "Another sensitivity up and down than left and right");
-        gtk_grid_attach(GTK_GRID(grid), label("X", "rc-hint"), 0, 0, 1, 1);
-        gtk_grid_attach(GTK_GRID(grid), s->sens_x, 1, 0, 1, 1);
-        gtk_grid_attach(GTK_GRID(grid), label("Y", "rc-hint"), 0, 1, 1, 1);
-        gtk_grid_attach(GTK_GRID(grid), s->sens_y, 1, 1, 1, 1);
-        gtk_grid_attach(GTK_GRID(grid), s->sens_split, 1, 2, 1, 1);
-        // before the auto-apply hooks see them, so y has moved along by the time the profile gets written
-        g_signal_connect(s->sens_x, "value-changed", G_CALLBACK(on_sens_x_changed), s);
-        g_signal_connect(s->sens_split, "toggled", G_CALLBACK(on_sens_split_toggled), s);
-        place(box_panel("SENSITIVITY", grid));
     }
     // one box alone in its row takes the whole row instead of leaving half of it empty
     if (small % 2 == 1 && last)

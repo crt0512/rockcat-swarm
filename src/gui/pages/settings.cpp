@@ -29,6 +29,71 @@ void on_dpi_lock_toggled(GtkToggleButton *b, gpointer data)
     }
 }
 
+// y follows x until it is given a slider of its own
+void on_sens_split_toggled(GtkToggleButton *b, gpointer data)
+{
+    auto *s = static_cast<app_state *>(data);
+    const bool split = gtk_toggle_button_get_active(b);
+    gtk_widget_set_sensitive(s->sens_y, split);
+    if (!split)
+        gtk_range_set_value(GTK_RANGE(s->sens_y), gtk_range_get_value(GTK_RANGE(s->sens_x)));
+}
+
+void on_sens_x_changed(GtkRange *r, gpointer data)
+{
+    auto *s = static_cast<app_state *>(data);
+    if (s->sens_split && !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(s->sens_split)))
+        gtk_range_set_value(GTK_RANGE(s->sens_y), gtk_range_get_value(r));
+}
+
+// the sensitivity multiplies what the sensor counts, so with anything but 0 the dpi above are not what the hand feels. easy
+// to miss on a used mouse, the profiles in it keep what somebody else liked
+void say_sensitivity(GtkWidget *, gpointer data)
+{
+    auto *s = static_cast<app_state *>(data);
+    const double x = gtk_range_get_value(GTK_RANGE(s->sens_x)), y = gtk_range_get_value(GTK_RANGE(s->sens_y));
+    const char *way = x == 0 && y == 0 ? "At 0 the pointer moves exactly as fast as the DPI above say."
+                      : x <= 0 && y <= 0 ? "Below 0 the mouse throws away part of the movement: the pointer is slower than the DPI above say. 0 = as it comes."
+                      : x >= 0 && y >= 0 ? "Above 0 the mouse multiplies the movement: the pointer is faster than the DPI above say. 0 = as it comes."
+                                         : "X and Y go different ways: one is slower, the other faster than the DPI above say. 0 = as it comes.";
+    gtk_label_set_text(GTK_LABEL(s->sens_hint), way);
+}
+
+GtkWidget *sensitivity_panel(app_state *s)
+{
+    GtkWidget *grid = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 4);
+    auto slider = [] {
+        GtkWidget *w = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, -5, 5, 1);
+        gtk_scale_set_value_pos(GTK_SCALE(w), GTK_POS_RIGHT);
+        gtk_scale_add_mark(GTK_SCALE(w), 0, GTK_POS_BOTTOM, nullptr);
+        gtk_widget_set_hexpand(w, TRUE);
+        return w;
+    };
+    s->sens_x = slider();
+    s->sens_y = slider();
+    s->sens_split = gtk_check_button_new_with_label("Y on its own");
+    gtk_widget_set_tooltip_text(s->sens_split, "Another sensitivity up and down than left and right");
+    s->sens_hint = label("", "rc-hint");
+    gtk_label_set_line_wrap(GTK_LABEL(s->sens_hint), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(s->sens_hint), 0);
+    gtk_label_set_max_width_chars(GTK_LABEL(s->sens_hint), 50);
+    gtk_grid_attach(GTK_GRID(grid), label("X", "rc-hint"), 0, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), s->sens_x, 1, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), label("Y", "rc-hint"), 0, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), s->sens_y, 1, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), s->sens_split, 1, 2, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), s->sens_hint, 0, 3, 2, 1);
+    // before the auto-apply hooks see them, so y has moved along by the time the profile gets written
+    g_signal_connect(s->sens_x, "value-changed", G_CALLBACK(on_sens_x_changed), s);
+    g_signal_connect(s->sens_split, "toggled", G_CALLBACK(on_sens_split_toggled), s);
+    for (GtkWidget *w : {s->sens_x, s->sens_y})
+        g_signal_connect(w, "value-changed", G_CALLBACK(say_sensitivity), s);
+    say_sensitivity(nullptr, s);
+    return box_panel("SENSITIVITY", grid);
+}
+
 GtkWidget *dpi_spin(app_state *s)
 {
     GtkWidget *sp = gtk_spin_button_new_with_range(s->caps->dpi_min, s->caps->dpi_max, s->caps->dpi_step);
@@ -104,7 +169,7 @@ GtkWidget *device_panel(app_state *s)
     }
     std::string can;
     for (auto &f : {std::pair<uint32_t, const char *>{ROCKCAT_HAS_MACROS, "macros"}, {ROCKCAT_HAS_EASYSHIFT, "Easy-Shift[+]"},
-                    {ROCKCAT_HAS_DIRECT_LIGHT, "lights from the pc"}, {ROCKCAT_HAS_CALIBRATION, "sensor calibration"}, {ROCKCAT_HAS_LIFT_OFF, "lift-off distance"},
+                    {ROCKCAT_HAS_DIRECT_LIGHT, caps->features & ROCKCAT_DIRECT_ONE_COLOUR ? "light from the pc (one colour for the whole board)" : caps->features & ROCKCAT_DIRECT_PAIRS ? "lights from the pc (left and right)" : "lights from the pc"}, {ROCKCAT_HAS_CALIBRATION, "sensor calibration"}, {ROCKCAT_HAS_LIFT_OFF, "lift-off distance"},
                     {ROCKCAT_HAS_SENSITIVITY, "sensitivity"}, {ROCKCAT_HAS_PADDLE, "paddle calibration"},
                     {ROCKCAT_HAS_BLUETOOTH, "bluetooth"}})
         if (caps->features & f.first)
@@ -273,6 +338,9 @@ GtkWidget *build_settings_page(app_state *s)
         s->dpi_panel = box_panel("DPI SWITCHER", grid);
         gtk_box_pack_start(GTK_BOX(left), s->dpi_panel, !polling, !polling, 0);
     }
+
+    if (has_setting(s, ROCKCAT_SET_SENSITIVITY_X))
+        gtk_box_pack_start(GTK_BOX(left), sensitivity_panel(s), FALSE, FALSE, 0);
 
     if (polling) {
         GtkWidget *pbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);

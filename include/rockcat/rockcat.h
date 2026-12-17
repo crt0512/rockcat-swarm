@@ -161,7 +161,12 @@ typedef enum rockcat_effect {
     ROCKCAT_EFFECT_LUA          = 27, /* a lua script draws every frame, see docs/lua-effects.md */
     ROCKCAT_EFFECT_SPOTLIGHT    = 28, /* spots of light that glide to the keys being held and split up between them */
     ROCKCAT_EFFECT_STROBE       = 29, /* everything flashes between two colours, up to 50 times a second */
-    ROCKCAT_EFFECT_BANNER       = 30  /* a text runs across the keys, at any angle */
+    ROCKCAT_EFFECT_BANNER       = 30, /* a text runs across the keys, at any angle */
+    /* what the Suora FX does by itself on top, names by Swarm */
+    ROCKCAT_EFFECT_SNAIL        = 31, /* firmware: the light winds its way inwards */
+    ROCKCAT_EFFECT_RADAR        = 32, /* firmware: a beam turns around the middle of the board */
+    ROCKCAT_EFFECT_SCANNING     = 33, /* firmware: a bar goes back and forth */
+    ROCKCAT_EFFECT_COUNT        = 34  /* not an effect, how many numbers there are */
 } rockcat_effect;
 
 /* Effects the pc draws have settings of their own (how fast, which colours, ...). They live on the pc, per device
@@ -542,7 +547,10 @@ enum { /* rockcat_caps.features */
     ROCKCAT_HAS_CALIBRATION_OFF = 1 << 11, /* rockcat_calibration_off: back to the factory tracking */
     ROCKCAT_HAS_SENSITIVITY    = 1 << 12, /* ROCKCAT_SET_SENSITIVITY_X / _Y */
     ROCKCAT_HAS_PADDLE         = 1 << 13, /* an analog paddle that can be calibrated: rockcat_paddle_calibration_* */
-    ROCKCAT_HAS_BLUETOOTH      = 1 << 14  /* pairs with a phone: rockcat_bluetooth_* */
+    ROCKCAT_HAS_BLUETOOTH      = 1 << 14, /* pairs with a phone: rockcat_bluetooth_* */
+    ROCKCAT_DIRECT_ONE_COLOUR  = 1 << 15, /* goes with DIRECT_LIGHT: from the pc all leds only get one colour together,
+                                           * a frame with more of them shows what they add up to on average */
+    ROCKCAT_DIRECT_PAIRS       = 1 << 16  /* the same two by two: leds 0 and 1 share a colour, 2 and 3 the next one */
 };
 
 typedef struct rockcat_caps {
@@ -558,8 +566,8 @@ typedef struct rockcat_caps {
     int led_count;
     int dpi_levels, dpi_min, dpi_max, dpi_step;
     int polling_hz[8];              /* zero terminated */
-    uint32_t effects;               /* bit n = rockcat_effect n can be selected */
-    uint32_t software_effects;      /* bit n = the device cant do effect n by itself, the pc has to draw it */
+    uint64_t effects;               /* bit n = rockcat_effect n can be selected */
+    uint64_t software_effects;      /* bit n = the device cant do effect n by itself, the pc has to draw it */
     int effect_speed_min, effect_speed_max; /* what ROCKCAT_SET_EFFECT_SPEED takes */
     int carrier_effect;             /* what the device itself has stored while the pc draws an effect it has no number
                                      * for, -1 if there is no such thing. rockcat_profile_get_effect() hides this */
@@ -568,7 +576,7 @@ typedef struct rockcat_caps {
 /* every effect the engine can draw on that device, one bit each: the ones only the pc draws (software_effects) and, where
  * the device takes frames from the pc, most of its own too. those look like the device's own and get the engine's idle
  * animation, which the device's own idle does not do while the pc draws */
-ROCKCAT_API uint32_t rockcat_engine_effects(const rockcat_caps *caps);
+ROCKCAT_API uint64_t rockcat_engine_effects(const rockcat_caps *caps);
 
 /* NULL for a device that was opened raw and isnt in the table */
 ROCKCAT_API const rockcat_caps *rockcat_get_caps(rockcat_device *dev);
@@ -641,7 +649,11 @@ typedef enum rockcat_setting {
     /* how far the pointer goes for the same hand movement, on top of the dpi: -5 (slow) to 5 (fast), 0 = as the sensor
      * says. the two can differ, the mouse then counts each axis its own way (ROCKCAT_HAS_SENSITIVITY) */
     ROCKCAT_SET_SENSITIVITY_X,
-    ROCKCAT_SET_SENSITIVITY_Y
+    ROCKCAT_SET_SENSITIVITY_Y,
+    /* an effect the device colours and steers by itself (Suora FX). kept for every effect, whether it looks at it or not:
+     * rockcat_effect_takes */
+    ROCKCAT_SET_EFFECT_COLOR,     /* 0 to ROCKCAT_EFFECT_COLORS - 1, one of a fixed few: rockcat_effect_color */
+    ROCKCAT_SET_EFFECT_DIRECTION  /* ROCKCAT_FLOW_UP to ROCKCAT_FLOW_RIGHT */
 } rockcat_setting;
 
 typedef enum rockcat_color_flow {
@@ -652,6 +664,14 @@ typedef enum rockcat_color_flow {
     ROCKCAT_FLOW_LEFT     = 4,
     ROCKCAT_FLOW_RIGHT    = 5
 } rockcat_color_flow;
+
+#define ROCKCAT_EFFECT_COLORS 8
+/* name of an effect colour and what it looks like (out may be NULL). the last one is "all of them in turn", its colour is
+ * white. NULL past the end */
+ROCKCAT_API const char *rockcat_effect_color(int index, rockcat_color *out);
+/* 1 if ROCKCAT_SET_EFFECT_SPEED, _COLOR or _DIRECTION changes anything about that effect when the device draws it, 0 if
+ * not. for greying out what does nothing. 1 for every device that never said otherwise */
+ROCKCAT_API int rockcat_effect_takes(const rockcat_caps *caps, int effect, rockcat_setting which);
 
 typedef enum rockcat_idle_style {
     ROCKCAT_IDLE_DIM         = 0, /* go down to the idle brightness */

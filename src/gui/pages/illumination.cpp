@@ -16,6 +16,8 @@ void redraw_light(app_state *s)
 {
     if (s->mouse_light)
         gtk_widget_queue_draw(s->mouse_light);
+    if (s->mouse_buttons)
+        gtk_widget_queue_draw(s->mouse_buttons);
     if (s->kb_view)
         gtk_widget_queue_draw(s->kb_view);
 }
@@ -105,7 +107,7 @@ gboolean preview_tick(gpointer data)
 // which effects the pc has to draw is the devices business, heartbeat is ours on a Kone and the keyboards own on a Ryos
 bool pc_only(app_state *s, int effect)
 {
-    return s->caps && effect >= 0 && effect < 32 && ((s->caps->software_effects >> effect) & 1);
+    return s->caps && effect >= 0 && effect < ROCKCAT_EFFECT_COUNT && ((s->caps->software_effects >> effect) & 1);
 }
 
 bool engine_draws(app_state *s)
@@ -124,6 +126,22 @@ bool engine_rendered(app_state *s)
 // apply listens to: this runs after every read of the profile, and a control it switched would write it again
 void update_effect_ui(app_state *s)
 {
+    const struct { GtkWidget *w; rockcat_setting which; } takes[] = {
+        {s->speed, ROCKCAT_SET_EFFECT_SPEED}, {s->effect_color, ROCKCAT_SET_EFFECT_COLOR}, {s->effect_direction, ROCKCAT_SET_EFFECT_DIRECTION}};
+    for (const auto &t : takes)
+        if (t.w)
+            gtk_widget_set_sensitive(t.w, engine_draws(s) || rockcat_effect_takes(s->caps, current_effect(s), t.which));
+    // the flow in the device only shows while nothing draws over it
+    if (s->color_flow) {
+        const char *who = is_keyboard(s) ? "The keyboard" : "The mouse";
+        char text[128];
+        std::snprintf(text, sizeof text, engine_draws(s) ? "%s steps through the colours by itself (only with the Effects Engine off)"
+                                                         : "%s steps through the colours by itself", who);
+        gtk_button_set_label(GTK_BUTTON(s->color_flow), text);
+        gtk_widget_set_sensitive(s->color_flow, !engine_draws(s));
+    }
+    if (s->flow_way)
+        gtk_widget_set_sensitive(s->flow_way, !engine_draws(s));
     if (!is_kone(s))
         return;
     bool software = engine_draws(s);
@@ -512,7 +530,7 @@ void on_light_reset_device(GtkButton *, gpointer data)
     rockcat_profile *p = s->profile;
     const rockcat_caps *caps = s->caps;
     // (whatever a device does not have says so and is skipped)
-    const uint32_t own = caps->effects & ~caps->software_effects;
+    const uint64_t own = caps->effects & ~caps->software_effects;
     const int plain = (own >> ROCKCAT_EFFECT_FULLY_LIT) & 1 ? ROCKCAT_EFFECT_FULLY_LIT : -1;
     if (plain >= 0 && rockcat_profile_set_hardware_effect(p, plain) == ROCKCAT_ERR_UNSUPPORTED && !is_kone(s))
         rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, plain);
@@ -796,7 +814,7 @@ GtkWidget *build_illumination_page(app_state *s)
         // device does by itself, the engine's come further down
         const bool two = two_effect_choices(s);
         s->effect = gtk_combo_box_text_new();
-        for (int e = 0; e < 32; ++e) {
+        for (int e = 0; e < ROCKCAT_EFFECT_COUNT; ++e) {
             const char *name = rockcat_effect_name(static_cast<uint8_t>(e));
             if (!name || !((caps->effects >> e) & 1) || (two && pc_only(s, e)))
                 continue;
@@ -817,6 +835,24 @@ GtkWidget *build_illumination_page(app_state *s)
         g_signal_connect(s->speed, "value-changed", G_CALLBACK(on_light_changed), s);
         gtk_grid_attach(GTK_GRID(eg), label("SPEED"), 0, row, 1, 1);
         gtk_grid_attach(GTK_GRID(eg), s->speed, 1, row++, 1, 1);
+    }
+    if (has_setting(s, ROCKCAT_SET_EFFECT_COLOR)) {
+        s->effect_color = gtk_combo_box_text_new();
+        for (int i = 0; const char *name = rockcat_effect_color(i, nullptr); ++i)
+            gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->effect_color), std::to_string(i).c_str(), name);
+        g_signal_connect(s->effect_color, "changed", G_CALLBACK(on_flow_way), s);
+        gtk_grid_attach(GTK_GRID(eg), label("EFFECT COLOUR"), 0, row, 1, 1);
+        gtk_grid_attach(GTK_GRID(eg), s->effect_color, 1, row++, 1, 1);
+    }
+    if (has_setting(s, ROCKCAT_SET_EFFECT_DIRECTION)) {
+        s->effect_direction = gtk_combo_box_text_new();
+        const std::pair<int, const char *> ways[] = {{ROCKCAT_FLOW_RIGHT, "To the right"}, {ROCKCAT_FLOW_LEFT, "To the left"},
+                                                     {ROCKCAT_FLOW_UP, "Upwards"}, {ROCKCAT_FLOW_DOWN, "Downwards"}};
+        for (const auto &w : ways)
+            gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->effect_direction), std::to_string(w.first).c_str(), w.second);
+        g_signal_connect(s->effect_direction, "changed", G_CALLBACK(on_flow_way), s);
+        gtk_grid_attach(GTK_GRID(eg), label("DIRECTION"), 0, row, 1, 1);
+        gtk_grid_attach(GTK_GRID(eg), s->effect_direction, 1, row++, 1, 1);
     }
     if (has_setting(s, ROCKCAT_SET_BRIGHTNESS)) {
         s->brightness = brightness_scale(s, ROCKCAT_SET_BRIGHTNESS);
@@ -894,7 +930,7 @@ GtkWidget *build_illumination_page(app_state *s)
         gtk_label_set_max_width_chars(GTK_LABEL(hint), 40);
         gtk_grid_attach(GTK_GRID(eg), hint, 0, row++, 2, 1);
         s->fx_effect = gtk_combo_box_text_new();
-        for (int e = 0; e < 32; ++e) {
+        for (int e = 0; e < ROCKCAT_EFFECT_COUNT; ++e) {
             const char *name = rockcat_effect_name(static_cast<uint8_t>(e));
             // what only the pc draws, and the keyboards own ones it can draw the same way
             if (!name || !((rockcat_engine_effects(caps) >> e) & 1) || !((caps->effects >> e) & 1))
@@ -955,7 +991,7 @@ GtkWidget *build_illumination_page(app_state *s)
         GtkWidget *eb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
         s->es_effect = gtk_combo_box_text_new();
         gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->es_effect), "1", "Its colours, standing still");
-        for (int e = 0; e < 32; ++e)
+        for (int e = 0; e < ROCKCAT_EFFECT_COUNT; ++e)
             if ((caps->software_effects >> e) & 1) {
                 char eid[8];
                 std::snprintf(eid, sizeof eid, "%d", e);
@@ -995,8 +1031,23 @@ GtkWidget *build_illumination_page(app_state *s)
         const int leds = caps->led_count;
         s->led_color.assign(static_cast<size_t>(leds), nullptr);
         s->led_enable.assign(static_cast<size_t>(leds), nullptr);
+        // the left lights in the left column and the right ones in the right, the way they sit on the mouse. whatever is
+        // neither (a wheel) comes first. without any sides its simply one after the other
+        auto side = [&](int led) {
+            const std::string name = rockcat_led_label(caps, led);
+            return name.find("eft") != std::string::npos ? 0 : name.find("ight") != std::string::npos ? 1 : -1;
+        };
+        int rows[2] = {0, 0}, middle = 0;
+        bool sides = false;
         for (int i = 0; i < leds; ++i) {
-            int col = (i % 2) * 3, r = i / 2;
+            sides = sides || side(i) >= 0;
+            middle += side(i) < 0;
+        }
+        rows[0] = rows[1] = (middle + 1) / 2;
+        for (int i = 0, n = 0; i < leds; ++i) {
+            const int at = sides ? side(i) : -1;
+            const int col = (at < 0 ? n % 2 : at) * 3, r = at < 0 ? n / 2 : rows[at]++;
+            n += at < 0;
             char t[40];
             std::snprintf(t, sizeof t, "%d  %s", i + 1, rockcat_led_label(caps, i));
             GtkWidget *en = s->led_enable[static_cast<size_t>(i)] = gtk_check_button_new();

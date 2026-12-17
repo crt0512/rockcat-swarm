@@ -98,6 +98,8 @@ struct family_ops {
     // ROCKCAT_HAS_BLUETOOTH
     int (*bluetooth_get)(rockcat_device *dev, int *state) = nullptr;
     int (*bluetooth_pair)(rockcat_device *dev, bool on) = nullptr;
+    // rockcat_effect_takes. nullptr = every setting counts for every effect
+    int (*effect_takes)(int effect, rockcat_setting which) = nullptr;
 };
 
 struct device_desc {
@@ -115,7 +117,7 @@ struct device_desc {
     // has seen fail. only gets lowered for a device that was measured
     int select_delay_ms = 150;
     // the hidraw node to talk to by interface number, for a device whose control interface declares no report ids to find it
-    // by (the Suora: interface 2, output reports without an id). -1 = go by probe_report
+    // by (the Suora: interface 2, the Suora FX: interface 3). -1 = go by probe_report
     int interface_number = -1;
     // the device dims frames from the pc by its own brightness setting (Vulcan AIMO: its wheel in FX mode dims what the
     // engine sends). then the engine leaves the brightness to it, or it would count twice

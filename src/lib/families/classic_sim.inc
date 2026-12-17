@@ -217,6 +217,14 @@ struct classic_sim final : transport {
                 return ROCKCAT_ERR_IO;
             talk.assign(buf, buf + len);
             return ROCKCAT_OK;
+        case REPORT_PC_LIGHTS:
+            if (&L != &EMP || len != 3 || buf[1] != 3)
+                return ROCKCAT_ERR_IO;
+            return ROCKCAT_OK;
+        case REPORT_PC_COLORS:
+            if (&L != &EMP || len != 8 || buf[1] != 8)
+                return ROCKCAT_ERR_IO;
+            return ROCKCAT_OK;
         case REPORT_CONTROL_UNIT:
             if (&L == &TYON) {
                 if (len != 6)

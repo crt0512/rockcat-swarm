@@ -2,13 +2,14 @@
 // and a button report on 07, each read after a select on 04, macros on 08, firmware on 09. what differs is where things sit,
 // so this is one profile class and a table per mouse (LAYOUTS). the Kova 2016 itself stays in kova.cpp, its code is the one
 // that was checked on a real mouse and it doesnt get touched for this. everything here is roccat-tools, the Nyth (black,
-// firmware 1.38) and the Tyon (black, firmware 1.33) were on real hardware so far.
+// firmware 1.38), the Tyon (black, firmware 1.33), the Kova AIMO and the Kone EMP were on real hardware so far.
 // docs/protocol/classic.md
 
 #include "../internal.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -80,6 +81,9 @@ struct layout {
     uint8_t custom_value = 0x10;
     // sensitivity: a switch "x and y differ" at sens_at, then x and y, 1 to 11 with 6 in the middle. -1 = nobody checked
     int sens_at = -1;
+    // what the light index means as long as the custom bit isnt set, then the rgb behind it is just leftovers (Kone EMP).
+    // a mouse with this also only has one switch for all lights (any bit at lights_on_at = all on), see set_led
+    const uint8_t (*palette)[3] = nullptr;
 };
 
 constexpr int SAVU_DPI[4] = {400, 800, 1600, 4000};
@@ -140,22 +144,30 @@ const layout SAVU = {0x2d5a, "savu", 0x80, 0x90, 16, 14, 2, 47, 45, 3, 7, 2, {0,
                      1, 10, 4, 9, -1, -1, true, SAVU_MASK, -1, -1, 9, 2, SAVU_GENERAL, nullptr, SAVU_TYPES,
                      SAVU_INPUTS, ONE_LIGHT};
 
-// the Kone EMP has no Swarm default we could find and isnt in roccat-tools. everything below is from Swarms monitor
-// (kone_emp_device_c) and module (kone_emp.dll, the reset function FUN_6c123250 / FUN_6c119080 sets every byte), see the doc
+// Kone EMP: not in roccat-tools, everything below is from its firmware (1.17), Swarms module and a real one
 const char *const EMP_INPUTS[11] = {"Left button", "Right button", "Middle button", "Side front", "Side back", "Tilt left",
-                                    "Tilt right",  "Wheel up",     "Wheel down",    "Top front", "Top back"};
-const char *const FOUR_LIGHTS[4] = {"Light 1", "Light 2", "Light 3", "Light 4"};
-// factory settings out of the reset functions: dpi 400 800 1200 1600 3200 (x and y), level 2, 1000 Hz, four lights roccat
-// blue, colour flow, breathing, speed 2
+                                    "Tilt right",  "Wheel up",     "Wheel down",    "Top front",  "Top back"};
+const char *const EMP_LIGHTS[4] = {"Left top", "Left bottom", "Right top", "Right bottom"};
+// Swarms colours (kone_emp.dll FUN_6c1309f0). the firmware has its own version of each at 962c, dimmed to look right on the leds
+constexpr uint8_t EMP_PALETTE[30][3] = {
+    {0xb3, 0x00, 0x00}, {0xff, 0x00, 0x00}, {0xff, 0x47, 0x00}, {0xff, 0x6a, 0x00}, {0xff, 0x9d, 0x47}, {0xf8, 0xe8, 0x00},
+    {0xf6, 0xff, 0x4e}, {0xc9, 0xff, 0x4e}, {0xa5, 0xff, 0x4e}, {0x84, 0xff, 0x4e}, {0x00, 0xff, 0x00}, {0x00, 0xcf, 0x37},
+    {0x00, 0xa6, 0x2c}, {0x00, 0xcf, 0x7c}, {0x00, 0xcf, 0x9e}, {0x00, 0xcb, 0xcf}, {0x29, 0xc5, 0xff}, {0x25, 0xa2, 0xe9},
+    {0x63, 0x9e, 0xef}, {0x25, 0x84, 0xe9}, {0x00, 0x48, 0xff}, {0x0f, 0x0f, 0xff}, {0x0f, 0x0f, 0xbc}, {0x59, 0x07, 0xff},
+    {0x79, 0x0c, 0xff}, {0xa1, 0x0c, 0xff}, {0xaa, 0x6c, 0xe8}, {0xb5, 0x0a, 0xd8}, {0xcd, 0x0a, 0xd9}, {0xd9, 0x0a, 0x7d}};
+// firmware 95f2 and 95de, profile 1: dpi 400 800 1200 1600 3200, 1000 Hz, colour flow, breathing, speed 2, palette 14
 constexpr uint8_t EMP_SETTINGS[41] = {0x06, 0x29, 0x00, 0x00, 0x06, 0x06, 0x1f, 0x03, 0x07, 0x0b, 0x0f, 0x1f, 0x03, 0x07,
-                                      0x0b, 0x0f, 0x1f, 0x01, 0x03, 0x0f, 0x01, 0x03, 0x02, 0x01, 0x00, 0x64, 0xfa, 0x01,
-                                      0x00, 0x64, 0xfa, 0x01, 0x00, 0x64, 0xfa, 0x01, 0x00, 0x64, 0xfa, 0x00, 0x00};
+                                      0x0b, 0x0f, 0x1f, 0x01, 0x03, 0x0f, 0x01, 0x03, 0x02, 0x14, 0x00, 0x48, 0xff, 0x14,
+                                      0x00, 0x48, 0xff, 0x14, 0x00, 0x48, 0xff, 0x14, 0x00, 0x48, 0xff, 0x00, 0x00};
+// firmware 9616 and Swarms FUN_6c114ea0 say the same: nothing on Easy-Shift, dpi up and down behind the wheel
+constexpr uint8_t EMP_TYPES[22] = {0x01, 0x02, 0x03, 0x07, 0x08, 0x09, 0x0a, 0x0d, 0x0e, 0x15, 0x16};
 const layout EMP = {0x2e24, "kone-emp", 0x80, 0x90, 41, 39, 2, 71, 69, 3, 11, 2, {0, 0, 0}, MACRO_HALVES, PROFILE_4, 8,
                     // dpi levels, at, bytes, unit, min, max, step, enabled, active, fixed
                     5, 7, 1, 100, 100, 12000, 100, 6, 17, nullptr,
-                    18, 0xff, -1, -1,
-                    4, 23, 4, 19, -1, -1, true, EFFECT_BYTE, 21, 22, 20, -1, EMP_SETTINGS, nullptr, nullptr, EMP_INPUTS, FOUR_LIGHTS,
-                    12, 1, 0x1e};
+                    // (bit 4 of the polling byte is a talk fx switch)
+                    18, 0x0f, -1, -1,
+                    4, 23, 4, 19, 4, -1, true, EFFECT_BYTE, 21, 22, 20, -1, EMP_SETTINGS, nullptr, EMP_TYPES, EMP_INPUTS, EMP_LIGHTS,
+                    12, 1, 0x1e, 3, EMP_PALETTE};
 
 // Kone Pure Owl-Eye: the EMP layout with one light and the Kone Pure buttons. Swarm monitor class kone_pure_owl_eye_device_c
 // (settings 0x23, buttons 0x3b, halves macros) and module kone_pure_owl-eye.dll (reset FUN_6b798ef0 / FUN_6b7a30c0, colour
@@ -541,11 +553,34 @@ struct classic_profile final : rockcat_profile {
         if (led < 0 || led >= L.leds)
             return ROCKCAT_ERR_ARGUMENT;
         const uint8_t *l = settings.data() + L.light_at + L.light_stride * led;
-        if (c)
+        const bool on = (settings[L.lights_on_at] >> led) & 1;
+        if (c) {
             *c = rockcat_color{255, l[1], l[2], l[3]};
+            // (a light thats off is black with its colour remembered in the index, see set_led)
+            if (L.palette && l[0] < 30) {
+                const bool own = (settings[L.lights_on_at] >> (L.custom_bit + led)) & 1;
+                if (!own || (!on && !(l[1] | l[2] | l[3])))
+                    *c = rockcat_color{255, L.palette[l[0]][0], L.palette[l[0]][1], L.palette[l[0]][2]};
+            }
+        }
         if (enabled)
-            *enabled = L.effects == SAVU_MASK ? settings[L.lights_on_at] & 1 : (settings[L.lights_on_at] >> led) & 1;
+            *enabled = L.effects == SAVU_MASK ? settings[L.lights_on_at] & 1 : on;
         return ROCKCAT_OK;
+    }
+
+    static uint8_t closest(const uint8_t (*palette)[3], const uint8_t *rgb)
+    {
+        int best = 0, off = 1 << 30;
+        for (int i = 0; i < 30; ++i) {
+            int d = 0;
+            for (int k = 0; k < 3; ++k)
+                d += (palette[i][k] - rgb[k]) * (palette[i][k] - rgb[k]);
+            if (d < off) {
+                off = d;
+                best = i;
+            }
+        }
+        return static_cast<uint8_t>(best);
     }
 
     int set_led(int led, rockcat_color c, int enabled) override
@@ -560,8 +595,23 @@ struct classic_profile final : rockcat_profile {
         // tell the mouse to take our rgb and not the palette entry in front of it
         if (L.custom_index)
             l[0] = L.custom_value;
+        // one switch for all lights in the mouse, so a single one only goes off by being black. the index doesnt matter
+        // with the custom bit set, the closest palette colour waits there for when its turned on again
+        if (L.palette && !enabled && (l[1] | l[2] | l[3])) {
+            l[0] = closest(L.palette, l + 1);
+            l[1] = l[2] = l[3] = 0;
+        }
+        // a palette colour goes in as one: the mouse then shows its own version of it, which looks right on these leds
+        bool own = true;
+        if (L.palette && enabled) {
+            const uint8_t i = closest(L.palette, l + 1);
+            if (std::memcmp(L.palette[i], l + 1, 3) == 0) {
+                l[0] = i;
+                own = false;
+            }
+        }
         if (L.custom_bit >= 0)
-            set_bit(L.lights_on_at, L.custom_bit + led, true);
+            set_bit(L.lights_on_at, L.custom_bit + led, own);
         if (L.custom_bit_all >= 0)
             set_bit(L.lights_on_at, L.custom_bit_all, true);
         set_bit(L.lights_on_at, L.effects == SAVU_MASK ? 0 : led, enabled != 0);
@@ -860,6 +910,66 @@ constexpr family_ops ops = {firmware,  get_active,    set_active,   new_profile,
 template <const layout &L>
 constexpr family_ops talk_ops = {firmware,    get_active,  set_active,   new_profile,    talk_begin,     talk_frame<L>, talk_end,
                                  talk_switch, talk_active, decode_event, input_label<L>, led_label<L>, layer_label};
+
+// the Kone EMP takes the talk report too, but also two simpler ones (firmware 1.17, set report handler 3896): [11 03 on]
+// hands the lights to the pc, [12 08 r g b r g b] is the left and the right side, so top and bottom only
+// differ in what the mouse has stored. Swarm doesnt use them. off = the effect in the mouse carries on. holding Easy-Shift still shows blue on all four
+constexpr uint8_t REPORT_PC_LIGHTS = 0x11, REPORT_PC_COLORS = 0x12;
+
+int emp_lights(rockcat_device *dev, bool pc)
+{
+    const uint8_t rep[3] = {REPORT_PC_LIGHTS, 3, static_cast<uint8_t>(pc)};
+    int r = set_raw(dev, rep, sizeof rep, false);
+    return r == ROCKCAT_OK ? wait_ready_after(dev, 0) : r;
+}
+
+int emp_begin(rockcat_device *dev)
+{
+    return emp_lights(dev, true);
+}
+
+// the green leds are way too strong, so blue from the pc came out cyan. the mouse shows 0048ff as 0a28ff when its a palette
+// colour but takes the frames as they are, so its done here. 1.4 is what fits the blues of its palette best (962c against
+// EMP_PALETTE). the brightest channel stays as it is, so pure colours, white and the brightness dont change
+rockcat_color emp_tune(rockcat_color c)
+{
+    const int top = std::max({c.r, c.g, c.b});
+    if (!top)
+        return c;
+    auto tune = [top](uint8_t v) { return static_cast<uint8_t>(std::lround(top * std::pow(static_cast<double>(v) / top, 1.4))); };
+    return rockcat_color{c.a, tune(c.r), tune(c.g), tune(c.b)};
+}
+
+int emp_frame(rockcat_device *dev, const rockcat_color *colors, int count)
+{
+    if (!colors || count != EMP.leds)
+        return ROCKCAT_ERR_ARGUMENT;
+    uint8_t rep[8] = {REPORT_PC_COLORS, 8};
+    for (int side = 0; side < 2; ++side) {
+        // (two different ones on a side: the average, thats what ROCKCAT_DIRECT_PAIRS promises)
+        const rockcat_color &a = colors[side * 2], &b = colors[side * 2 + 1];
+        auto mix = [&a, &b](uint8_t x, uint8_t y) { return static_cast<uint8_t>((x * a.a + y * b.a + 255) / 510); };
+        const rockcat_color c = emp_tune(rockcat_color{255, mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b)});
+        rep[2 + 3 * side] = c.r;
+        rep[3 + 3 * side] = c.g;
+        rep[4 + 3 * side] = c.b;
+    }
+    int r = set_raw(dev, rep, sizeof rep, false);
+    return r == ROCKCAT_OK ? wait_ready_after(dev, 0) : r;
+}
+
+int emp_end(rockcat_device *dev)
+{
+    return emp_lights(dev, false);
+}
+
+int emp_switch(rockcat_device *dev, bool host)
+{
+    return emp_lights(dev, host);
+}
+
+constexpr family_ops emp_ops = {firmware,   get_active,  set_active,   new_profile,      emp_begin,      emp_frame, emp_end,
+                                emp_switch, talk_active, decode_event, input_label<EMP>, led_label<EMP>, layer_label};
 
 // the Nyth sensor: tracking control unit (TCU, calibrated to the surface or not) and distance control unit (DCU, the
 // lift-off distance) in one report, out of roccat-tools nyth_control_unit.c and nyth_tcu_calibration_assistant.c:
@@ -1260,7 +1370,9 @@ const device_desc DEVICES[] = {
      TYON_CAPS(ROCKCAT_TESTED_HARDWARE, "1.33")},
     {0x2e4b, "ROCCAT Tyon White", &tyon_ops, nullptr, 0x06, TYON_CAPS(ROCKCAT_TESTED_NO, "")},
     {0x2c38, "ROCCAT Kiro", &ops<KIRO>, nullptr, 0x06, CLASSIC_CAPS(KIRO, MOUSE, 1, THREE, 3)},
-    {0x2e24, "ROCCAT Kone EMP", &ops<EMP>, nullptr, 0x06, CLASSIC_CAPS(EMP, MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, FIVE, 3)},
+    // firmware 1.17 was here: everything written and read back
+    {0x2e24, "ROCCAT Kone EMP", &emp_ops, nullptr, 0x06,
+     TALK_CAPS(EMP, ROCKCAT_TESTED_HARDWARE, "1.17", MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT | ROCKCAT_HAS_SENSITIVITY | ROCKCAT_DIRECT_PAIRS, 5, FIVE, 3)},
     {0x2dcd, "ROCCAT Kone Pure Owl-Eye", &ops<OWL>, nullptr, 0x06, CLASSIC_CAPS(OWL, MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, FIVE, 3)},
     // two ids in Swarms list, which one is the dongle and which the cable nobody here knows
     {0x2e4c, "ROCCAT Leadr", &ops<LEADR>, nullptr, 0x06, CLASSIC_CAPS(LEADR, MOUSE | ROCKCAT_HAS_MACROS | ROCKCAT_HAS_EASYSHIFT, 5, FIVE, 3)},

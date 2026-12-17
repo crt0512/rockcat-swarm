@@ -1,12 +1,12 @@
-// Suora and Suora FX: keyboards that dont do feature reports at all. everything goes as output reports to its vendor interface (2):
+// Suora: a keyboard that doesnt do feature reports at all. everything goes as output reports to its vendor interface (2):
 // [action payload(6) checksum], action = request, | 0x80 to ask for something, checksum = byte sum ^ 0x8b. answers come back as
 // 8 byte input reports in the same shape, keys and macros as 64 byte packets after the answer. one setup, no profiles.
-// the Suora out of roccat-tools 5.9.1 (suora/), the Suora FX out of ROCCAT_Swarm_Monitor.exe (suora_fx_device_c) and its firmware.
-// never seen here. docs/protocol/suora.md
+// out of roccat-tools 5.9.1 (suora/), never seen here. the Suora FX is another story, suora_fx.cpp. docs/protocol/suora.md
 
 #include "../internal.h"
 #include "../keyboards.h"
 #include "../transport.h"
+#include "suora_slots.h"
 
 #include <algorithm>
 #include <chrono>
@@ -20,41 +20,15 @@
 
 namespace {
 
+using namespace suora;
+
 #include "suora_keys.inc"
 #include "suora_tables.inc"
-#include "suora_fx_keys.inc"
 
 // key coordinates are in the space of Swarms 1024x768 picture set, which is 676 x 270 for this board
 const keyboard_layout SUORA_KEYBOARD = {SUORA_REGIONS, static_cast<int>(sizeof SUORA_REGIONS / sizeof SUORA_REGIONS[0]), 676, 270};
-const keyboard_layout SUORA_FX_KEYBOARD = {SUORA_FX_REGIONS, static_cast<int>(sizeof SUORA_FX_REGIONS / sizeof SUORA_FX_REGIONS[0]), 676, 270};
 
-// room for the bigger one (the Suora: 160 slots in 10 packets)
 constexpr int KEYS = 160, PACKET = 64, KEY_BYTES = KEYS * 4, KEY_PACKETS = KEY_BYTES / PACKET;
-
-// what differs. the Suora FX (firmware V3.00): 126 key slots in 8 packets (504 bytes and 8 spare), checksum 0xff - sum (byte sum
-// xor ff), macros are type 04 there, and the light is per key rgb in a layout not worked out yet (rockcat leaves it alone).
-// the firmware has no profiles either, Swarm kept five on the pc
-struct model {
-    uint16_t pid;
-    int keys, packets;
-    uint8_t xor_with;
-    bool light;                 // the Suora illumination (effect, brightness) is understood
-    const uint8_t *factory;     // nullptr: nobody knows the factory keys
-    const keyboard_region *regions;
-    int region_count;
-};
-const model MODELS[] = {
-    {0x2fa8, 160, 10, 0x8b, true, FACTORY_KEYS, SUORA_REGIONS, static_cast<int>(sizeof SUORA_REGIONS / sizeof SUORA_REGIONS[0])},
-    {0x3246, 126, 8, 0xff, false, nullptr, SUORA_FX_REGIONS, static_cast<int>(sizeof SUORA_FX_REGIONS / sizeof SUORA_FX_REGIONS[0])},
-};
-const model &model_of(uint16_t pid)
-{
-    for (const model &m : MODELS)
-        if (m.pid == pid)
-            return m;
-    return MODELS[0];
-}
-const model &model_of(const rockcat_device *dev) { return model_of(dev->info.product_id); }
 enum : uint8_t { REQ_INFO = 0x00, REQ_GAME_MODE = 0x02, REQ_LIGHT = 0x08, REQ_KEYS = 0x0d, REQ_MACRO = 0x11, GET = 0x80 };
 
 // illumination: [? effect ? brightness ? ?]. brightness 0 to 10, 0x0b while breathing. roccat-tools default: breathing
@@ -62,12 +36,12 @@ enum : size_t { L_EFFECT = 1, L_BRIGHTNESS = 3, LIGHT_SIZE = 6 };
 constexpr uint8_t BREATHING_LEVEL = 0x0b, LEVEL_MAX = 10;
 constexpr uint8_t FACTORY_LIGHT[LIGHT_SIZE] = {0x00, 0x02, 0x00, 0x0b, 0x00, 0x00};
 
-uint8_t checksum(const uint8_t *cmd, uint8_t xor_with) // the 7 bytes in front of the checksum
+uint8_t checksum(const uint8_t *cmd) // the 7 bytes in front of the checksum
 {
     unsigned sum = 0;
     for (int i = 0; i < 7; ++i)
         sum += cmd[i];
-    return static_cast<uint8_t>((sum & 0xff) ^ xor_with);
+    return static_cast<uint8_t>((sum & 0xff) ^ 0x8b);
 }
 
 // one command, with the report id 0 in front for hidapi
@@ -75,7 +49,7 @@ int send(rockcat_device *dev, uint8_t action, const uint8_t *payload)
 {
     uint8_t out[9] = {0, action};
     std::memcpy(out + 2, payload, 6);
-    out[8] = checksum(out + 1, model_of(dev).xor_with);
+    out[8] = checksum(out + 1);
     return dev->io->write(out, sizeof out);
 }
 
@@ -159,48 +133,13 @@ constexpr uint8_t OWN_USAGE[25] = {0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x4
                                    0x47, 0x00, 0x48, 0x4c, 0x4a, 0x4d, 0x4b, 0x4e, 0x4f, 0x50, 0xe6, 0xe4};
 constexpr int RIGHT_ALT_SLOT = 105, RIGHT_CTRL_SLOT = 113;
 
-// consumer usages <-> Ryos function codes (the names rockcat uses for keyboards)
-constexpr uint16_t CONSUMER[][2] = {{0x18a, 0xc0}, {0x192, 0xc1}, {0x194, 0xc2}, {0x221, 0xc4}, {0x223, 0xc5}, {0x224, 0xc6},
-                                    {0x225, 0xc7}, {0x226, 0xc8}, {0x227, 0xc9}, {0x22a, 0xca}, {0x183, 0xcb}, {0x0cd, 0xcc}, {0x0b5, 0xcd},
-                                    {0x0b6, 0xce}, {0x0b7, 0xcf}, {0x0e9, 0xd0}, {0x0ea, 0xd1}, {0x0e2, 0xd2}};
-constexpr uint8_t SYSTEM[][2] = {{1, 0x81}, {2, 0x82}, {4, 0x83}};
-// modifiers as HID usages in the slot <-> Ryos shortcut mask (bit 0 ctrl, 1 shift, 2 alt, 3 win)
-constexpr uint8_t MODIFIER[][2] = {{0xe0, 0x01}, {0xe1, 0x02}, {0xe2, 0x04}, {0xe3, 0x08}};
-constexpr uint8_t KEPT = 0xfe; // anything else: [KEPT, type, key], stays as it is
-
-uint8_t mask_of(uint8_t usage)
+bool own_slot(int slot)
 {
-    for (const auto &m : MODIFIER)
-        if (m[0] == usage)
-            return m[1];
-    return 0;
+    return FACTORY_KEYS[4 * slot] == T_OWN && slot != RIGHT_ALT_SLOT && slot != RIGHT_CTRL_SLOT;
 }
 
-// the slots that are a key in some layout of the picture, the rest are empty places in the keyboard matrix
-bool on_board(const model &m, int slot)
+rockcat_assignment decode(const uint8_t *k)
 {
-    if (slot < 0 || slot >= m.keys)
-        return false;
-    for (int r = 0; r < m.region_count; ++r)
-        for (int i = 0; i < m.regions[r].count; ++i)
-            if (m.regions[r].keys[i].led == slot)
-                return true;
-    return false;
-}
-
-bool own_slot(const model &m, int slot)
-{
-    return m.factory && m.factory[4 * slot] == T_OWN && slot != RIGHT_ALT_SLOT && slot != RIGHT_CTRL_SLOT;
-}
-
-bool is_function(uint8_t t) { return RYOS_FAMILY.type_is_function(t); }
-
-rockcat_assignment decode(const model &m, const uint8_t *k)
-{
-    // on the Suora FX only plain keys, shortcuts and consumer usages are taken for what they are on the Suora. its type 01 goes
-    // through a table Swarm loads from its config, its macros are 04. both are kept
-    if (m.pid != 0x2fa8 && k[0] != T_KEY && k[0] != T_CONSUMER)
-        return rockcat_assignment{KEPT, k[0], k[2]};
     switch (k[0]) {
     case T_KEY:
         if (!k[1] && !k[3])
@@ -220,9 +159,8 @@ rockcat_assignment decode(const model &m, const uint8_t *k)
                 return rockcat_assignment{s[1], 0, 0};
         break;
     case T_CONSUMER:
-        for (const auto &c : CONSUMER)
-            if (c[0] == (k[2] | k[3] << 8))
-                return rockcat_assignment{static_cast<uint8_t>(c[1]), 0, 0};
+        if (uint8_t f = function_of(static_cast<uint16_t>(k[2] | k[3] << 8)))
+            return rockcat_assignment{f, 0, 0};
         break;
     default:
         break;
@@ -231,44 +169,31 @@ rockcat_assignment decode(const model &m, const uint8_t *k)
 }
 
 // false = cant be written into that slot
-bool encode(const model &m, int slot, const rockcat_assignment &a, uint8_t *k)
+bool encode(int slot, const rockcat_assignment &a, uint8_t *k)
 {
-    if (own_slot(m, slot))
+    if (own_slot(slot))
         return false;
     uint8_t out[4] = {T_KEY, 0, 0, 0};
     if (a.type == ROCKCAT_KF_SHORTCUT) {
-        uint8_t mods[2] = {0, 0};
-        int n = 0;
-        for (const auto &m : MODIFIER)
-            if (a.param1 & m[1]) {
-                if (n == 2)
-                    return false; // room for two modifiers
-                mods[n++] = m[0];
-            }
-        out[1] = mods[0];
+        if (!two_modifiers(a.param1, &out[1], &out[3]))
+            return false; // room for two
         out[2] = a.param2;
-        out[3] = mods[1];
     } else if (a.param1 || a.param2) {
         return false;
     } else if (!is_function(a.type) || a.type == 0x00) {
         out[2] = a.type;
         // right Alt and right Ctrl come as type 10 after a reset, Swarm writes them plain. plain it is
+    } else if (uint16_t usage = consumer_of(a.type)) {
+        out[0] = T_CONSUMER;
+        out[2] = usage & 0xff;
+        out[3] = static_cast<uint8_t>(usage >> 8);
     } else {
-        bool found = false;
         for (const auto &s : SYSTEM)
-            if (s[1] == a.type && m.pid == 0x2fa8) {
+            if (s[1] == a.type) {
                 out[0] = T_SYSTEM;
                 out[2] = s[0];
-                found = true;
             }
-        for (const auto &c : CONSUMER)
-            if (c[1] == a.type) {
-                out[0] = T_CONSUMER;
-                out[2] = c[0] & 0xff;
-                out[3] = static_cast<uint8_t>(c[0] >> 8);
-                found = true;
-            }
-        if (!found)
+        if (!out[0])
             return false;
     }
     std::memcpy(k, out, 4);
@@ -282,14 +207,12 @@ struct suora_profile final : rockcat_profile {
 
     using rockcat_profile::rockcat_profile;
     rockcat_profile *clone() const override { return new suora_profile(*this); }
-    const model &board() const { return model_of(desc->pid); }
-    int key_bytes() const { return board().packets * PACKET; }
 
     int read_light(rockcat_device *dev) override
     {
         const uint8_t zero[6] = {};
         light_dirty = false;
-        return board().light ? ask(dev, REQ_LIGHT, zero, light) : ROCKCAT_OK;
+        return ask(dev, REQ_LIGHT, zero, light);
     }
 
     int read(rockcat_device *dev) override
@@ -298,12 +221,12 @@ struct suora_profile final : rockcat_profile {
         if (r != ROCKCAT_OK)
             return r;
         keys_dirty = false;
-        return read_bulk(dev, REQ_KEYS, KEYS_DECLARATION, keys, board().packets);
+        return read_bulk(dev, REQ_KEYS, KEYS_DECLARATION, keys, KEY_PACKETS);
     }
 
     int write(rockcat_device *dev) override
     {
-        if (light_dirty && board().light) {
+        if (light_dirty) {
             int r = send(dev, REQ_LIGHT, light);
             if (r != ROCKCAT_OK)
                 return r;
@@ -311,7 +234,7 @@ struct suora_profile final : rockcat_profile {
             light_dirty = false;
         }
         if (keys_dirty) {
-            int r = write_bulk(dev, REQ_KEYS, KEYS_DECLARATION, keys, board().packets);
+            int r = write_bulk(dev, REQ_KEYS, KEYS_DECLARATION, keys, KEY_PACKETS);
             if (r != ROCKCAT_OK)
                 return r;
             dev->io->sleep_ms(100);
@@ -330,17 +253,16 @@ struct suora_profile final : rockcat_profile {
 
     void export_payload(std::vector<uint8_t> &out) const override
     {
-        out.insert(out.end(), keys, keys + key_bytes());
+        out.insert(out.end(), keys, keys + KEY_BYTES);
         out.insert(out.end(), light, light + LIGHT_SIZE);
     }
 
     int import_payload(const uint8_t *buf, size_t len) override
     {
-        const size_t kb = static_cast<size_t>(key_bytes());
-        if (len != kb + LIGHT_SIZE)
+        if (len != KEY_BYTES + LIGHT_SIZE)
             return ROCKCAT_ERR_ARGUMENT;
-        std::memcpy(keys, buf, kb);
-        std::memcpy(light, buf + kb, LIGHT_SIZE);
+        std::memcpy(keys, buf, KEY_BYTES);
+        std::memcpy(light, buf + KEY_BYTES, LIGHT_SIZE);
         return set_index(index);
     }
 
@@ -348,8 +270,6 @@ struct suora_profile final : rockcat_profile {
     {
         if (!value)
             return ROCKCAT_ERR_ARGUMENT;
-        if (!board().light)
-            return ROCKCAT_ERR_UNSUPPORTED;
         switch (which) {
         case ROCKCAT_SET_EFFECT:
             *value = light[L_EFFECT] == 2 ? ROCKCAT_EFFECT_BREATHING : light[L_EFFECT] == 1 ? ROCKCAT_EFFECT_FULLY_LIT : ROCKCAT_EFFECT_OFF;
@@ -365,8 +285,6 @@ struct suora_profile final : rockcat_profile {
 
     int set_int(rockcat_setting which, int value) override
     {
-        if (!board().light)
-            return ROCKCAT_ERR_UNSUPPORTED;
         switch (which) {
         case ROCKCAT_SET_EFFECT:
             if (value == ROCKCAT_EFFECT_OFF)
@@ -395,13 +313,13 @@ struct suora_profile final : rockcat_profile {
         return ROCKCAT_OK;
     }
 
-    bool known(int layer, int input) const { return layer == 0 && on_board(board(), input); }
+    bool known(int layer, int input) const { return layer == 0 && input >= 0 && input < KEYS && on_board(SUORA_KEYBOARD, input); }
 
     int get_input(int layer, int input, rockcat_assignment *a) const override
     {
         if (!a || !known(layer, input))
             return ROCKCAT_ERR_ARGUMENT;
-        *a = decode(board(), keys + 4 * input);
+        *a = decode(keys + 4 * input);
         return ROCKCAT_OK;
     }
 
@@ -410,10 +328,10 @@ struct suora_profile final : rockcat_profile {
         if (!a || !known(layer, input))
             return ROCKCAT_ERR_ARGUMENT;
         uint8_t *k = keys + 4 * input;
-        rockcat_assignment now = decode(board(), k);
+        rockcat_assignment now = decode(k);
         if (now.type == a->type && now.param1 == a->param1 && now.param2 == a->param2)
             return ROCKCAT_OK;
-        if (a->type == KEPT || !encode(board(), input, *a, k))
+        if (a->type == KEPT || !encode(input, *a, k))
             return ROCKCAT_ERR_ARGUMENT;
         keys_dirty = true;
         return ROCKCAT_OK;
@@ -423,24 +341,20 @@ struct suora_profile final : rockcat_profile {
     {
         if (!known(layer, input))
             return ROCKCAT_ERR_ARGUMENT;
-        return own_slot(board(), input) ? 0 : ROCKCAT_ROOM_KEY | ROCKCAT_ROOM_PARAMS;
+        return own_slot(input) ? 0 : ROCKCAT_ROOM_KEY | ROCKCAT_ROOM_PARAMS;
     }
 
     int factory_input(int layer, int input, rockcat_assignment *a) const override
     {
         if (!a || !known(layer, input))
             return ROCKCAT_ERR_ARGUMENT;
-        if (!board().factory)
-            return ROCKCAT_ERR_UNSUPPORTED;
-        *a = decode(board(), board().factory + 4 * input);
+        *a = decode(FACTORY_KEYS + 4 * input);
         return ROCKCAT_OK;
     }
 
     int reset_inputs() override
     {
-        if (!board().factory)
-            return ROCKCAT_ERR_UNSUPPORTED;
-        std::memcpy(keys, board().factory, static_cast<size_t>(key_bytes()));
+        std::memcpy(keys, FACTORY_KEYS, KEY_BYTES);
         keys_dirty = true;
         return ROCKCAT_OK;
     }
@@ -450,11 +364,6 @@ rockcat_profile *new_profile(const device_desc *desc, int index) { return new su
 
 int firmware(rockcat_device *dev, char *buf, size_t len)
 {
-    // the Suora FX has no info request anybody found, bcdDevice like on the Vulcans
-    if (model_of(dev).pid != 0x2fa8) {
-        std::snprintf(buf, len, "%x.%02x", dev->info.release >> 8, dev->info.release & 0xff);
-        return ROCKCAT_OK;
-    }
     const uint8_t zero[6] = {};
     uint8_t info[6];
     int r = ask(dev, REQ_INFO, zero, info);
@@ -469,8 +378,7 @@ int get_active(rockcat_device *dev, uint8_t *profile, uint8_t *count)
 {
     const uint8_t zero[6] = {};
     uint8_t game[6];
-    // the Suora FX gets asked for its light, which Swarm reads too
-    int r = ask(dev, model_of(dev).pid == 0x2fa8 ? REQ_GAME_MODE : REQ_LIGHT, zero, game);
+    int r = ask(dev, REQ_GAME_MODE, zero, game);
     if (r != ROCKCAT_OK)
         return r;
     if (profile)
@@ -491,8 +399,6 @@ bool decode_event(const uint8_t *, int, rockcat_event *) { return false; }
 const char *input_label(int) { return "?"; }
 const char *led_label(int) { return "?"; }
 const char *layer_label(int layer) { return layer == 0 ? "Normal" : "?"; }
-const char *type_label(uint8_t t) { return t == KEPT ? "kept" : RYOS_FAMILY.type_label(t); }
-bool type_is_function(uint8_t t) { return t == KEPT || is_function(t); }
 
 const family_ops SUORA_FAMILY = {firmware,     get_active,   set_active,    new_profile, direct_begin, direct_frame, direct_end,
                                  direct_switch, direct_active, decode_event, input_label, led_label,    layer_label,  type_label,
@@ -506,15 +412,12 @@ const device_desc DEVICES[] = {
      {ROCKCAT_KIND_KEYBOARD, "suora", ROCKCAT_TESTED_NO, "", 0, 1, KEYS, 1, 0, 0, 0, 0, 0, {0},
       bit(ROCKCAT_EFFECT_OFF) | bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BREATHING), 0, 0, 0, -1},
      &SUORA_KEYBOARD, 150, 2},
-    {0x3246, "ROCCAT Suora FX", &SUORA_FAMILY, nullptr, 0x00,
-     {ROCKCAT_KIND_KEYBOARD, "suora", ROCKCAT_TESTED_NO, "", 0, 1, 126, 1, 0, 0, 0, 0, 0, {0}, 0, 0, 0, 0, -1}, &SUORA_FX_KEYBOARD, 150, 2},
 };
 
 const device_registration reg(DEVICES, static_cast<int>(sizeof DEVICES / sizeof DEVICES[0]));
 
 // the pretend one: answers commands with 8 byte input reports, keys as ten 64 byte packets, takes them back the same way
 struct suora_sim final : transport {
-    const model &m;
     uint8_t keys[KEY_BYTES] = {};
     uint8_t light[LIGHT_SIZE];
     uint8_t game = 0;
@@ -523,12 +426,9 @@ struct suora_sim final : transport {
     std::vector<uint8_t> collected;
     std::mutex lock;
 
-    // the Suora FX pretends every key is itself where the picture has a key (nobody knows its factory table): A as 04 and so on
-    // would need a usage per slot, so it gets plain 00 entries except a few with something to read back
-    explicit suora_sim(const model &mm) : m(mm)
+    suora_sim()
     {
-        if (m.factory)
-            std::memcpy(keys, m.factory, static_cast<size_t>(m.keys) * 4);
+        std::memcpy(keys, FACTORY_KEYS, KEY_BYTES);
         std::memcpy(light, FACTORY_LIGHT, LIGHT_SIZE);
     }
 
@@ -537,7 +437,7 @@ struct suora_sim final : transport {
         std::vector<uint8_t> a(8, 0);
         a[0] = action;
         std::memcpy(a.data() + 1, payload, 6);
-        a[7] = checksum(a.data(), m.xor_with);
+        a[7] = checksum(a.data());
         queue.push_back(a);
     }
 
@@ -552,11 +452,11 @@ struct suora_sim final : transport {
             if (len != PACKET + 1)
                 return ROCKCAT_ERR_IO;
             collected.insert(collected.end(), buf + 1, buf + 1 + PACKET);
-            if (--incoming == 0 && collected.size() == static_cast<size_t>(m.packets * PACKET))
+            if (--incoming == 0 && collected.size() == sizeof keys)
                 std::memcpy(keys, collected.data(), collected.size());
             return ROCKCAT_OK;
         }
-        if (len != 9 || buf[8] != checksum(buf + 1, m.xor_with))
+        if (len != 9 || buf[8] != checksum(buf + 1))
             return ROCKCAT_ERR_IO; // a real one would probably just ignore it, this way a test notices
         const uint8_t action = buf[1], *p = buf + 2;
         const uint8_t request = action & 0x7f;
@@ -578,9 +478,9 @@ struct suora_sim final : transport {
             case REQ_KEYS: {
                 uint8_t decl[6];
                 std::memcpy(decl, p, 6);
-                decl[2] = static_cast<uint8_t>(m.packets);
+                decl[2] = static_cast<uint8_t>(KEY_PACKETS);
                 answer(action, decl);
-                for (int i = 0; i < m.packets; ++i)
+                for (int i = 0; i < KEY_PACKETS; ++i)
                     queue.emplace_back(keys + PACKET * i, keys + PACKET * (i + 1));
                 break;
             }
@@ -621,14 +521,12 @@ struct suora_sim final : transport {
     void sleep_ms(int) override {}
 };
 
-suora_sim &shared(uint16_t pid)
-{
-    static suora_sim suora(MODELS[0]), fx(MODELS[1]);
-    return pid == 0x3246 ? fx : suora;
-}
-
-template <uint16_t PID> struct door final : transport {
-    static suora_sim &shared() { return ::shared(PID); }
+struct door final : transport {
+    static suora_sim &shared()
+    {
+        static suora_sim s;
+        return s;
+    }
     int get_feature(uint8_t *buf, size_t len) override
     {
         std::lock_guard<std::mutex> g(shared().lock);
@@ -652,7 +550,6 @@ template <uint16_t PID> struct door final : transport {
     void sleep_ms(int) override {}
 };
 
-const sim_registration sim({"suora", 0x2fa8, "ROCCAT Suora", 2, [] { return std::unique_ptr<transport>(new door<0x2fa8>); }});
-const sim_registration sim_fx({"suora-fx", 0x3246, "ROCCAT Suora FX", 2, [] { return std::unique_ptr<transport>(new door<0x3246>); }});
+const sim_registration sim({"suora", 0x2fa8, "ROCCAT Suora", 2, [] { return std::unique_ptr<transport>(new door); }});
 
 } // namespace

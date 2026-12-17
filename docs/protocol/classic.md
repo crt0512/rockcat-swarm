@@ -8,6 +8,7 @@ Mice that talk like the Kova 2016 ([kova.md](kova.md)), just with reports of the
   - Nyth, Tyon, Kiro, Savu: roccat-tools 5.9.1 (`nyth/`, `tyon/`, `kiro/`, `savu/`)
   - the rest: Swarm
 - Tested on real ones: Nyth, Tyon and Kova AIMO, all black
+  - and the Kone EMP
   - the Kova 2016 I have is gray, see [kova.md](kova.md)
 
 ## Conversation
@@ -255,40 +256,71 @@ Talk fx report: `[10 10 ff ff ff on zone 00 effect speed r g b r g b]`
 
 ## Kone EMP
 
-`1e7d:2e24`, table `EMP`. NOT in roccat-tools, this is all Swarm.
+`1e7d:2e24`, table `EMP`. NOT in roccat-tools. Tested on a real one, firmware 1.17.
 
-| byte     | what                     | factory                |
-|----------|--------------------------|------------------------|
-| 3        | advanced sensitivity     | 0                      |
-| 4, 5     | sensitivity x, y         | 6, 6                   |
-| 6        | dpi levels on            | `1f`                   |
-| 7 to 11  | dpi x                    | 400 800 1200 1600 3200 |
-| 12 to 16 | dpi y                    |                        |
-| 17       | active level             | 1                      |
-| 18       | polling                  | 3                      |
-| 19       | lights on, bit per light | `0f`                   |
-| 20       | colour flow (GUESS)      | 1                      |
-| 21       | effect (GUESS)           | 3                      |
-| 22       | speed                    | 2                      |
-| 23 to 38 | 4 lights, index r g b    |                        |
-| 39       | checksum                 |                        |
+| byte     | what                                                      | factory                |
+|----------|-----------------------------------------------------------|------------------------|
+| 3        | x and y differ (only Swarm cares)                         | 0                      |
+| 4, 5     | sensitivity x, y, 1 to 11, 6 is the middle                | 6, 6                   |
+| 6        | dpi levels on                                             | `1f`                   |
+| 7 to 11  | dpi x                                                     | 400 800 1200 1600 3200 |
+| 12 to 16 | dpi y, the firmware never looks at it                     | same                   |
+| 17       | active level                                              | 1                      |
+| 18       | polling, bit 4 = talk fx                                  | 3                      |
+| 19       | bits 0 to 3 lights on, bits 4 to 7 own colour per light   | `0f`                   |
+| 20       | colour flow                                               | 1 (profile 1), 0       |
+| 21       | effect, same numbers as the Nyth                          | 3 (profile 1), 1       |
+| 22       | speed, 1 to 3                                             | 2                      |
+| 23 to 38 | 4 lights, index r g b                                     | `14 00 48 ff`          |
+| 39       | checksum                                                  |                        |
 
 - Dpi: (v + 1) x 100
-- Light index `1e` = custom rgb
-- Colour flow is guessed from the reset values, effect assumes the Nyth numbers
+- Lights: left top, left bottom, right top, right bottom
+  - own colour = index `1e` AND the bit in byte 19
+    - shown exactly as its stored, and the green leds are way too strong, so `0048ff` looks cyan
+    - rockcat only wrote the index before, so the mouse showed some other colour
+  - bit not set = colour out of the palette, the index says which of the 30
+    - the firmware has its own version of each with less green, `0048ff` is shown as `0a28ff`
+    - rockcat stores a colour thats in the palette that way, so it looks right. any other one goes in as its own
+    - the rgb behind it is leftovers then, mine had purple in there while being blue
+  - on and off is one switch for all four: any of the bits 0 to 3 = on
+    - rockcat makes a single light black to turn it off, its colour is kept as the closest index
+    - with colour flow on that doesnt work, the mouse cycles it anyway
+- Colour flow: jumps through the 30 palette colours, no fading, the speed says how long each one stays
 - Buttons: 11 on two layers, 71 bytes
   - left, right, wheel, side front, side back, tilt left, tilt right, wheel up, wheel down, two behind the wheel
-  - thats the order of the markers on Swarms picture, that the report has the same one is a GUESS
-  - factory buttons are unknown, so "reset buttons" says no
+  - factory: the two behind the wheel are dpi up and down, nothing on Easy-Shift
+- Macros: halves like on the Kova, 22 slots
+  - `04` only says ready once its in the flash, so no extra pauses like on the Tyon
+- Lights from the pc
+  - `[11 03 on]` hands them over, 0 gives them back
+  - `[12 08 r g b r g b]` left and right side
+    - only for frames from the pc, the stored colours are 4 separate ones
+    - shown as they are too, so rockcat takes green out itself: every channel is `max * (channel / max) ^ 1.4`
+      - fits the blues of the firmware palette, pure colours and white stay the same
+      - the 1.4 is out of the palette, not measured
+  - Top and bottom separately is NOT possible from the pc
+    - the talk report `10` has two colours at most as well: one per side, or one for all four
+    - only the settings report `06` has 4, and that one goes into the flash every time, so its no good for effects
+    - would need a changed firmware (`FUN_00008a08` copies each colour onto two lights)
+  - as long as its on the mouse shows nothing of its own, so no colour flow either
+  - 167 frames a second went through
+  - Swarm uses the talk report `10` instead, which the mouse has too
+  - holding Easy-Shift shows blue on all four, no matter what
+- Sensor, NOT done yet
+  - `[0f 06 mode what 00 00]`, mode 1 and 2 are lift-off distances, 3 = calibrated
+  - `0f 06 03 ff` starts a calibration (move the mouse for 10 s), the mouse sends event `30` with 1 = fine or `ff` = nope
+  - `0f 06 03 01` keeps it
 - Where to look
-  - `ROCCAT_Swarm_Monitor.exe` 1.9477, `kone_emp_device_c`, vtable `0x8cc51c`
-    - settings `0x29` bytes, buttons `0x47`
-    - `FUN_004f8880` writes settings
-    - `FUN_004f9050` reads macros for slots of type `30` (22 slots), halves go through the shared `FUN_004b0f40`
-    - `FUN_004f8240` lights from the pc, 16 byte `10` (not done)
+  - firmware `KONE_EMP_V1.17.bin`, loads at `2000`
+    - `FUN_00003896` set report, `FUN_0000377e` get report
+    - `FUN_00007c46` effect and colours, `FUN_00007130` factory settings
+    - `95f2` and `95de` factory settings, `9616` factory buttons, `962c` palette
   - `kone_emp.dll`
-    - resets: `FUN_6c119080` dpi and sensitivity, `FUN_6c123250` lights
-    - setters: `FUN_6c12e410` byte `14`, `FUN_6c12e110` `15`, `FUN_6c12e290` `16`, `FUN_6c12df70` custom colour
+    - `FUN_6c12df70` own colour, `FUN_6c1309f0` palette, `FUN_6c114ea0` factory buttons, `FUN_6c12ba30` which light is which
+  - `ROCCAT_Swarm_Monitor.exe`, `kone_emp_device_c`
+- Buttons and the 4 separate lights are checked by hand
+- Still open: the effects in the mouse (blinking, breathing, heartbeat) only read back fine so far
 
 ## Kone Pure Owl-Eye
 

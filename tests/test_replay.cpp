@@ -1805,6 +1805,82 @@ static int lua_checks()
     return failures ? 1 : 0;
 }
 
+// says yes to everything and keeps the last report it got
+struct emp_listener final : transport {
+    std::vector<uint8_t> last;
+    int get_feature(uint8_t *buf, size_t len) override
+    {
+        if (len >= 2)
+            buf[1] = 1; // ready
+        return static_cast<int>(len);
+    }
+    int set_feature(const uint8_t *buf, size_t len) override
+    {
+        last.assign(buf, buf + len);
+        return static_cast<int>(len);
+    }
+    int read(uint8_t *, size_t, int) override { return 0; }
+    void sleep_ms(int) override {}
+};
+
+// a real Kone EMP (firmware 1.17), read out with 'backup'
+static int emp_checks(const char *file)
+{
+    int failures = 0;
+    rockcat_device_info info;
+    std::unique_ptr<transport> rep = transport_replay(file, &info);
+    if (!rep)
+        return fail("cant read the recording");
+    rockcat_device *dev = device_from_transport(std::move(rep), info);
+    const rockcat_caps *caps = rockcat_get_caps(dev);
+    CHECK(caps && caps->tested == ROCKCAT_TESTED_HARDWARE);
+    rockcat_profile *p[5] = {};
+    for (int i = 0; i < 5; ++i)
+        CHECK(rockcat_profile_read(dev, i, &p[i]) == ROCKCAT_OK && p[i]);
+    CHECK(rockcat_replay_verdict(dev, 1) == ROCKCAT_OK);
+    for (rockcat_profile *x : p)
+        if (!x)
+            return 1;
+    int x = 0, en = -1, v = -1;
+    rockcat_color c{};
+    rockcat_assignment a{};
+    CHECK(rockcat_profile_get_dpi(p[0], 4, &x, nullptr, &en) == ROCKCAT_OK && x == 12000 && en == 1);
+    CHECK(rockcat_profile_get_int(p[0], ROCKCAT_SET_SENSITIVITY_X, &v) == ROCKCAT_OK && v == -5);
+    // 37 00 6e is written next to palette colour 14, the mouse shows the palette one
+    CHECK(rockcat_profile_get_led(p[0], 0, &c, &en) == ROCKCAT_OK && c.r == 0x00 && c.g == 0x48 && c.b == 0xff && en == 1);
+    // the only light with a colour of its own is the third one of profile 5
+    CHECK(rockcat_profile_get_led(p[4], 2, &c, &en) == ROCKCAT_OK && c.r == 0x00 && c.g == 0x03 && c.b == 0xbf && en == 1);
+    CHECK(rockcat_profile_get_led(p[4], 1, &c, &en) == ROCKCAT_OK && c.r == 0xf8 && c.g == 0xe8 && c.b == 0x00);
+    CHECK(rockcat_profile_get_int(p[2], ROCKCAT_SET_COLOR_FLOW, &v) == ROCKCAT_OK && v == 1);
+    CHECK(rockcat_profile_get_input(p[0], 0, 9, &a) == ROCKCAT_OK && a.type == ROCKCAT_BT_PROFILE_UP);
+    CHECK(rockcat_profile_reset_inputs(p[0]) == ROCKCAT_OK);
+    CHECK(rockcat_profile_get_input(p[0], 0, 9, &a) == ROCKCAT_OK && a.type == ROCKCAT_BT_DPI_UP);
+    // a palette colour goes back in as one (the mouse shows its own version of those), any other one as it is
+    uint8_t raw[8192] = {};
+    const size_t n = sizeof raw;
+    CHECK(rockcat_profile_set_led(p[4], 2, rockcat_color{255, 0x00, 0x48, 0xff}, 1) == ROCKCAT_OK);
+    CHECK(rockcat_profile_get_led(p[4], 2, &c, &en) == ROCKCAT_OK && c.r == 0x00 && c.g == 0x48 && c.b == 0xff && en == 1);
+    CHECK(rockcat_profile_export(p[4], raw, n) > 0 && raw[8 + 31] == 0x14 && !(raw[8 + 19] & 0x40));
+    CHECK(rockcat_profile_set_led(p[4], 2, rockcat_color{255, 0x00, 0x49, 0xff}, 1) == ROCKCAT_OK);
+    CHECK(rockcat_profile_get_led(p[4], 2, &c, &en) == ROCKCAT_OK && c.r == 0x00 && c.g == 0x49 && c.b == 0xff && en == 1);
+    CHECK(rockcat_profile_export(p[4], raw, n) > 0 && raw[8 + 31] == 0x1e && (raw[8 + 19] & 0x40));
+    for (rockcat_profile *q : p)
+        rockcat_profile_free(q);
+    rockcat_close(dev);
+
+    // frames: less green in the blue, pure colours and white stay. two leds are one side
+    auto *ear = new emp_listener;
+    dev = device_from_transport(std::unique_ptr<transport>(ear), info);
+    const rockcat_color blue{255, 0x00, 0x48, 0xff}, white{255, 255, 255, 255}, red{255, 255, 0, 0}, dark{255, 0, 0, 0};
+    const rockcat_color one[4] = {blue, blue, white, white}, two[4] = {red, red, dark, dark};
+    CHECK(rockcat_direct_frame(dev, one, 4) == ROCKCAT_OK);
+    CHECK((ear->last == std::vector<uint8_t>{0x12, 8, 0x00, 0x2b, 0xff, 0xff, 0xff, 0xff}));
+    CHECK(rockcat_direct_frame(dev, two, 4) == ROCKCAT_OK);
+    CHECK((ear->last == std::vector<uint8_t>{0x12, 8, 0xff, 0, 0, 0, 0, 0}));
+    rockcat_close(dev);
+    return failures ? 1 : 0;
+}
+
 // a real Kone AIMO Remastered (firmware 1.05) and a real Tyon (black, firmware 1.33), both read out with 'backup'. every
 // value checked here was also looked at on the mouse itself, see docs/protocol/kone-aimo.md and classic.md
 static int real_mouse_checks(const char *kone_file, const char *tyon_file)
@@ -1903,9 +1979,17 @@ static int classic_checks()
         mac.keys[1] = rockcat_keystroke{0x04, 2, 10};
         CHECK((rockcat_profile_set_macro(p, 0, 3, &mac) == ROCKCAT_OK) == m.macros);
         const bool tyon = std::strcmp(m.sim, "tyon") == 0;
-        // sensitivity: only the Tyon so far. one value for both axes until they differ
-        CHECK((rockcat_profile_set_int(p, ROCKCAT_SET_SENSITIVITY_X, -2) == ROCKCAT_OK) == tyon);
-        CHECK((rockcat_profile_set_int(p, ROCKCAT_SET_SENSITIVITY_Y, 4) == ROCKCAT_OK) == tyon);
+        const bool emp = std::strcmp(m.sim, "kone-emp") == 0;
+        // sensitivity: only the Tyon and the Kone EMP so far. one value for both axes until they differ
+        CHECK((rockcat_profile_set_int(p, ROCKCAT_SET_SENSITIVITY_X, -2) == ROCKCAT_OK) == (tyon || emp));
+        CHECK((rockcat_profile_set_int(p, ROCKCAT_SET_SENSITIVITY_Y, 4) == ROCKCAT_OK) == (tyon || emp));
+        if (emp) {
+            // out of the factory its palette colours, and the red above is one too. an own one needs the bit next to the index, and a light alone goes
+            // off by being black, with its colour kept as the closest one of the palette
+            rockcat_color was{};
+            CHECK(rockcat_profile_get_led(p, 1, &was, nullptr) == ROCKCAT_OK && was.r == 0x00 && was.g == 0x48 && was.b == 0xff);
+            CHECK(rockcat_profile_set_led(p, 3, rockcat_color{255, 250, 5, 5}, 0) == ROCKCAT_OK);
+        }
         CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_SENSITIVITY_X, 6) != ROCKCAT_OK);
         CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
         rockcat_profile_free(p);
@@ -1921,10 +2005,21 @@ static int classic_checks()
         rockcat_color c{};
         CHECK(rockcat_profile_get_led(p, 0, &c, &en) == ROCKCAT_OK && c.r == 255 && c.g == 0 && en == 1);
         CHECK(rockcat_profile_get_input(p, 0, 2, &a) == ROCKCAT_OK && a.type == 0x07);
-        if (tyon) {
+        if (tyon || emp) {
             int sx = 9, sy = 9;
             CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_SENSITIVITY_X, &sx) == ROCKCAT_OK && sx == -2);
             CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_SENSITIVITY_Y, &sy) == ROCKCAT_OK && sy == 4);
+        }
+        if (emp) {
+            // (the export is 8 bytes of our own, then the settings report)
+            std::vector<uint8_t> all(static_cast<size_t>(std::max(0, rockcat_profile_export(p, nullptr, 0))));
+            rockcat_profile_export(p, all.data(), all.size());
+            CHECK(all.size() > 8 + 41 && all[8] == 0x06 && all[9] == 0x29);
+            const uint8_t *raw = all.data() + 8;
+            CHECK(raw[19] == 0x87 && raw[23] == 0x01 && raw[35] == 0x01 && raw[36] == 0 && raw[37] == 0 && raw[38] == 0);
+            CHECK(rockcat_profile_get_led(p, 3, &c, &en) == ROCKCAT_OK && c.r == 255 && c.g == 0 && c.b == 0 && en == 0);
+        }
+        if (tyon) {
             // the sensor: five pictures, a try-out the mouse says yes to, then kept with what the pictures said
             rockcat_tdcu t{};
             int done = 0, level = -1;
@@ -1959,23 +2054,24 @@ static int classic_checks()
             CHECK(rockcat_paddle_calibration_start(dev) == ROCKCAT_ERR_UNSUPPORTED);
             CHECK(rockcat_paddle_calibration_poll(dev, &pad) == ROCKCAT_ERR_UNSUPPORTED);
         }
-        // lights from the pc through the talk report: Tyon, Nyth, Kova AIMO. those get the engine, the others dont
-        const bool talks = tyon || std::strcmp(m.sim, "nyth") == 0 || std::strcmp(m.sim, "kova-aimo") == 0;
+        // lights from the pc: Tyon, Nyth, Kova AIMO (talk report), Kone EMP. those get the engine, the others dont
+        const bool talks = tyon || emp || std::strcmp(m.sim, "nyth") == 0 || std::strcmp(m.sim, "kova-aimo") == 0;
         const rockcat_caps *caps = rockcat_get_caps(dev);
         CHECK(((caps->features & ROCKCAT_HAS_DIRECT_LIGHT) != 0) == talks);
         CHECK(((rockcat_engine_effects(caps) >> ROCKCAT_EFFECT_EQUALIZER) & 1) == (talks ? 1u : 0u));
         if (talks) {
-            const rockcat_color red[2] = {{255, 255, 0, 0}, {255, 255, 0, 0}};
+            const rockcat_color red[4] = {{255, 255, 0, 0}, {255, 255, 0, 0}, {255, 255, 0, 0}, {255, 255, 0, 0}};
             CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK);
-            CHECK(rockcat_direct_frame(dev, red, 2) == ROCKCAT_OK);
+            CHECK(rockcat_direct_frame(dev, red, caps->led_count) == ROCKCAT_OK);
             CHECK(rockcat_direct_end(dev) == ROCKCAT_OK);
         }
+        CHECK(((caps->features & ROCKCAT_DIRECT_PAIRS) != 0) == emp);
         if (m.macros) {
             rockcat_macro back;
             CHECK(rockcat_profile_get_macro(dev, p, 0, 3, &back) == ROCKCAT_OK && back.count == 2 && back.button == 3 && back.profile == m.profile);
         }
-        // (the Kone EMP has no factory buttons anybody knows, it has to say so and not make some up)
-        if (std::strcmp(m.sim, "kone-emp") == 0 || std::strcmp(m.sim, "kone-pure-owl-eye") == 0 || std::strcmp(m.sim, "leadr") == 0) {
+        // (these two have no factory buttons anybody knows, they have to say so and not make some up)
+        if (std::strcmp(m.sim, "kone-pure-owl-eye") == 0 || std::strcmp(m.sim, "leadr") == 0) {
             CHECK(rockcat_profile_reset_inputs(p) == ROCKCAT_ERR_UNSUPPORTED);
         } else {
             CHECK(rockcat_profile_reset_inputs(p) == ROCKCAT_OK);
@@ -2782,24 +2878,85 @@ static int suora_checks()
     CHECK(rockcat_profile_get_input(p, 0, 24, &a) == ROCKCAT_OK && a.type == 0x14);
     rockcat_profile_free(p);
     rockcat_close(dev);
+    return failures ? 1 : 0;
+}
 
-    // Suora FX: 126 slots in 8 packets, checksum 0xff - sum (the pretend one refuses anything else), no light settings, no factory table
+// Suora FX: the recording of a real one, then its pretend self (which refuses a wrong checksum)
+static int suora_fx_checks(const char *file)
+{
+    int failures = 0, v = 0;
+    rockcat_assignment a{};
+    rockcat_color c{};
+    rockcat_device_info info;
+    std::unique_ptr<transport> rep = transport_replay(file, &info);
+    if (!rep)
+        return fail("cant read the recording");
+    rockcat_device *dev = device_from_transport(std::move(rep), info);
+    rockcat_profile *p = nullptr;
+    CHECK(rockcat_profile_read(dev, 0, &p) == ROCKCAT_OK && p);
+    CHECK(rockcat_replay_verdict(dev, 1) == ROCKCAT_OK);
+    if (p) {
+        CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_FULLY_LIT);
+        CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT_SPEED, &v) == ROCKCAT_OK && v == 4); // 7, counted from the slow end
+        CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_BRIGHTNESS, &v) == ROCKCAT_OK && v == 255);
+        CHECK(rockcat_profile_get_led(p, 5, &c, nullptr) == ROCKCAT_OK && c.r == 0 && c.g == 255 && c.b == 255); // one colour for all: cyan
+        // the colours per key under it show up once the effect changes
+        CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_SNAIL) == ROCKCAT_OK);
+        CHECK(rockcat_profile_get_led(p, 5, &c, nullptr) == ROCKCAT_OK && c.r == 0x1f && c.g == 0x2b && c.b == 0x3a);
+        // fresh out of the box every key is itself
+        for (int i = 0; i < 126; ++i) {
+            rockcat_assignment f{};
+            if (rockcat_profile_get_input(p, 0, i, &a) == ROCKCAT_OK)
+                CHECK(rockcat_profile_factory_input(p, 0, i, &f) == ROCKCAT_OK && a.type == f.type);
+        }
+        CHECK(rockcat_profile_get_input(p, 0, 6, &a) == ROCKCAT_OK && a.type == 0xe3); // left windows, which has an extra 1 in its slot
+    }
+    rockcat_profile_free(p);
+    rockcat_close(dev);
+
     setenv("ROCKCAT_SIM", "suora-fx", 1);
     dev = nullptr;
     CHECK(rockcat_open(nullptr, &dev) == ROCKCAT_OK && dev);
     if (!dev)
         return 1;
+    char fw[16] = "";
+    CHECK(rockcat_get_firmware_version(dev, fw, sizeof fw) == ROCKCAT_OK && std::strcmp(fw, "3.00") == 0);
+    const rockcat_caps *caps = rockcat_get_caps(dev);
+    CHECK((caps->effects >> ROCKCAT_EFFECT_SCANNING) & 1); // past 32 bits
+    CHECK(rockcat_effect_takes(caps, ROCKCAT_EFFECT_WAVE, ROCKCAT_SET_EFFECT_DIRECTION) && !rockcat_effect_takes(caps, ROCKCAT_EFFECT_WAVE, ROCKCAT_SET_EFFECT_COLOR));
     p = nullptr;
     CHECK(rockcat_profile_read(dev, 0, &p) == ROCKCAT_OK && p);
     if (!p)
         return 1;
-    CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT, &v) == ROCKCAT_ERR_UNSUPPORTED);
-    CHECK(rockcat_profile_get_input(p, 0, 5, &a) == ROCKCAT_OK);   // Esc
+    const rockcat_assignment b{0x05, 0, 0}, sc{ROCKCAT_KF_SHORTCUT, 0x01, 0x06}, mute{ROCKCAT_KF_MUTE, 0, 0}, sleep{0x82, 0, 0}, macro{ROCKCAT_KF_MACRO, 0, 0};
     CHECK(rockcat_profile_get_input(p, 0, 126, &a) == ROCKCAT_ERR_ARGUMENT);
     CHECK(rockcat_profile_set_input(p, 0, 5, &b) == ROCKCAT_OK);
-    CHECK(rockcat_profile_set_input(p, 0, 17, &mute) == ROCKCAT_OK); // F1 -> mute, a consumer usage like on the Suora
+    CHECK(rockcat_profile_set_input(p, 0, 17, &mute) == ROCKCAT_OK);
     CHECK(rockcat_profile_set_input(p, 0, 23, &sc) == ROCKCAT_OK);
-    CHECK(rockcat_profile_reset_inputs(p) == ROCKCAT_ERR_UNSUPPORTED);
+    CHECK(rockcat_profile_set_input(p, 0, 29, &sleep) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_input(p, 0, 60, &b) == ROCKCAT_ERR_ARGUMENT && rockcat_profile_input_room(p, 0, 60) == 0);   // Fn
+    CHECK(rockcat_profile_set_input(p, 0, 125, &b) == ROCKCAT_ERR_ARGUMENT && rockcat_profile_input_room(p, 0, 125) == 0); // Mode
+    CHECK(rockcat_profile_set_input(p, 0, 80, &b) == ROCKCAT_ERR_ARGUMENT); // Enter of an ISO board
+    // two macros, one held, one with a wait that needs a word of its own
+    rockcat_macro m{}, n{}, back{};
+    m.count = 2;
+    m.loop = 3;
+    m.keys[0] = {0x04, ROCKCAT_KEY_PRESS, 1500};
+    m.keys[1] = {0x04, ROCKCAT_KEY_RELEASE, 0};
+    n = m;
+    n.mode = ROCKCAT_MACRO_WHILE_PRESSED;
+    n.keys[0].delay_ms = 0; // the keyboard cant do less than 10
+    CHECK(rockcat_profile_set_macro(p, 0, 8, &m) == ROCKCAT_OK && rockcat_profile_set_input(p, 0, 8, &macro) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_macro(p, 0, 9, &n) == ROCKCAT_OK && rockcat_profile_set_input(p, 0, 9, &macro) == ROCKCAT_OK);
+    n.count = 100;
+    CHECK(rockcat_profile_set_macro(p, 0, 10, &n) == ROCKCAT_ERR_ARGUMENT); // 94 events is all there is room for
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_WATER) == ROCKCAT_ERR_ARGUMENT);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_RADAR) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT_DIRECTION, ROCKCAT_FLOW_LEFT) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT_COLOR, ROCKCAT_EFFECT_COLORS) == ROCKCAT_ERR_ARGUMENT);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT_COLOR, ROCKCAT_EFFECT_COLORS - 1) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT_SPEED, 10) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_led(p, 8, rockcat_color{255, 1, 2, 3}, 1) == ROCKCAT_OK);
     CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
     rockcat_profile_free(p);
     p = nullptr;
@@ -2808,8 +2965,53 @@ static int suora_checks()
         return 1;
     CHECK(rockcat_profile_get_input(p, 0, 5, &a) == ROCKCAT_OK && a.type == 0x05);
     CHECK(rockcat_profile_get_input(p, 0, 17, &a) == ROCKCAT_OK && a.type == ROCKCAT_KF_MUTE);
-    CHECK(rockcat_profile_get_input(p, 0, 23, &a) == ROCKCAT_OK && a.type == ROCKCAT_KF_SHORTCUT && a.param2 == 0x06);
+    CHECK(rockcat_profile_get_input(p, 0, 23, &a) == ROCKCAT_OK && a.type == ROCKCAT_KF_SHORTCUT && a.param1 == 0x01 && a.param2 == 0x06);
+    CHECK(rockcat_profile_get_input(p, 0, 29, &a) == ROCKCAT_OK && a.type == 0x82);
+    CHECK(rockcat_profile_get_macro(dev, p, 0, 8, &back) == ROCKCAT_OK && back.count == 2 && back.loop == 3 && back.keys[0].delay_ms == 1500 &&
+          back.keys[1].action == ROCKCAT_KEY_RELEASE && back.mode == ROCKCAT_MACRO_ON_PRESS);
+    CHECK(rockcat_profile_get_macro(dev, p, 0, 9, &back) == ROCKCAT_OK && back.mode == ROCKCAT_MACRO_WHILE_PRESSED && back.keys[0].delay_ms == 10);
+    CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_RADAR);
+    CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT_DIRECTION, &v) == ROCKCAT_OK && v == ROCKCAT_FLOW_LEFT);
+    CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT_COLOR, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_COLORS - 1);
+    CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT_SPEED, &v) == ROCKCAT_OK && v == 10);
+    CHECK(rockcat_profile_get_led(p, 8, &c, nullptr) == ROCKCAT_OK && c.r == 1 && c.g == 2 && c.b == 3);
+    CHECK(rockcat_profile_reset_inputs(p) == ROCKCAT_OK);
+    CHECK(rockcat_profile_get_input(p, 0, 5, &a) == ROCKCAT_OK && a.type == 0x29);
     rockcat_profile_free(p);
+
+    // light from the pc goes through one colour of its palette: the whole board at once, nothing per key
+    CHECK((caps->features & ROCKCAT_HAS_DIRECT_LIGHT) && (caps->features & ROCKCAT_DIRECT_ONE_COLOUR));
+    const uint64_t drawn = rockcat_engine_effects(caps);
+    CHECK(((drawn >> ROCKCAT_EFFECT_COLOR_FLOW) & 1) && !((drawn >> ROCKCAT_EFFECT_WAVE) & 1) && !((drawn >> ROCKCAT_EFFECT_RIPPLE) & 1));
+    std::vector<rockcat_color> frame(static_cast<size_t>(caps->led_count), rockcat_color{255, 200, 100, 0});
+    CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK);
+    CHECK(rockcat_direct_frame(dev, frame.data(), caps->led_count) == ROCKCAT_OK);
+    CHECK(rockcat_direct_frame(dev, frame.data(), 1) == ROCKCAT_OK);
+    CHECK(rockcat_direct_frame(dev, frame.data(), 7) == ROCKCAT_ERR_ARGUMENT);
+    // meanwhile the profile shows what was picked and not what the pc put there, also to another program
+    auto radar_still = [&](rockcat_device *d, int speed) {
+        rockcat_profile *q = nullptr;
+        CHECK(rockcat_profile_read(d, 0, &q) == ROCKCAT_OK && q);
+        if (!q)
+            return;
+        CHECK(rockcat_profile_get_int(q, ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_RADAR);
+        CHECK(rockcat_profile_get_int(q, ROCKCAT_SET_EFFECT_COLOR, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_COLORS - 1);
+        CHECK(rockcat_profile_get_int(q, ROCKCAT_SET_EFFECT_SPEED, &v) == ROCKCAT_OK && v == speed);
+        rockcat_profile_free(q);
+    };
+    radar_still(dev, 10);
+    p = nullptr;
+    CHECK(rockcat_profile_read(dev, 0, &p) == ROCKCAT_OK && p);
+    if (!p)
+        return 1;
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT_SPEED, 3) == ROCKCAT_OK && rockcat_profile_write(dev, p) == ROCKCAT_OK);
+    rockcat_profile_free(p);
+    radar_still(dev, 3);
+    CHECK(rockcat_direct_frame(dev, frame.data(), 1) == ROCKCAT_OK); // still the pcs
+    CHECK(rockcat_direct_end(dev) == ROCKCAT_OK);
+    radar_still(dev, 3);
+    CHECK(rockcat_direct_end(dev) == ROCKCAT_OK); // twice is fine
+    radar_still(dev, 3);
     rockcat_close(dev);
     return failures ? 1 : 0;
 }
@@ -2846,6 +3048,8 @@ int main(int argc, char **argv)
         return vulcan_pro_checks();
     if (mode == "suora")
         return suora_checks();
+    if (mode == "suora-fx")
+        return argc > 2 ? suora_fx_checks(argv[2]) : fail("suora-fx needs the recording");
     if (mode == "horde-aimo")
         return argc > 2 ? horde_aimo_checks(argv[2]) : fail("horde-aimo needs the recording");
     if (mode == "skeltr")
@@ -2856,6 +3060,8 @@ int main(int argc, char **argv)
         return classic_checks();
     if (mode == "real-mice")
         return argc > 3 ? real_mouse_checks(argv[2], argv[3]) : fail("real-mice needs the Kone and the Tyon recording");
+    if (mode == "kone-emp")
+        return argc > 2 ? emp_checks(argv[2]) : fail("kone-emp needs the recording");
     if (mode == "lua")
         return lua_checks();
     if (mode == "ryos-mk")

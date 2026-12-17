@@ -55,7 +55,7 @@ G 06 28 : 06 1c 00 00 06 ff ... dd 03 @165
 - `S bytes` is a feature report thats sent. First byte is the report id.
 - `G id length : bytes` is a feature report that was asked for (id and how many bytes) and what came back.
 - `R bytes` is an input report the device sent by itself (mouse moved, key pressed, profile switched).
-- `W bytes` is an output report that was sent (only the Suora uses those so far). First byte is the report id, 0 when the device has none.
+- `W bytes` is an output report that was sent (only the Suora and the Suora FX use those so far). First byte is the report id, 0 when the device has none.
 - `!` instead of bytes means the transfer failed when it was recorded, the replay fails it the same way.
 - `@number` at the end is milliseconds since the device was opened. Only there for humans, the replay ignores it.
 
@@ -66,7 +66,9 @@ All bytes are hex, everything else is decimal. One transfer per line no matter h
 - `horde-aimo-readonly.cap`: a real Horde AIMO, firmware 1.28, made with `rockcat-cli capture FILE --device 303e backup FILE.rswb`
 - `kone-aimo-remastered-synthetic.cap`: NOT from a real mouse. Its the library talking to a pretend Kone AIMO Remastered (`src/lib/sim_kone.h`) that was written from `docs/protocol/kone-aimo.md`. It proves the library keeps sending the same bytes, writes and macros included, which a read out can not
 - `kone-aimo-remastered-readonly.cap`: a real Kone AIMO Remastered, firmware 1.05, made with `rockcat-cli capture FILE --device 2e2c backup FILE.rswb`
+- `kone-emp-readonly.cap`: a real Kone EMP, firmware 1.17, made with `rockcat-cli capture FILE --device 2e24 backup FILE.rswb`
 - `kova2016-gray-readonly.cap`: a real Kova 2016 Gray, firmware 1.18, made with `tools/capture/kova2016.sh`
 - `ryos-mk-fx-readonly.cap`: a real Ryos MK FX (swiss layout), made with `tools/capture/ryos-mk-fx.sh`
 - `skeltr-readonly.cap`: a real Skeltr, firmware 1.25, made with `rockcat-cli capture FILE --device 2fc6 backup FILE.rswb`
+- `suora-fx-readonly.cap`: a real Suora FX, firmware 3.00, made with `rockcat-cli capture FILE --device 3246 backup FILE.rswb`
 - `tyon-black-readonly.cap`: a real Tyon (black), firmware 1.33, made with `rockcat-cli capture FILE --device 2e4a backup FILE.rswb`

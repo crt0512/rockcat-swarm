@@ -250,14 +250,14 @@ bool two_choices(const rockcat_profile *p)
     return p->desc->caps.software_effects != 0;
 }
 
-uint32_t hardware_effects(const rockcat_profile *p)
+uint64_t hardware_effects(const rockcat_profile *p)
 {
     return p->desc->caps.effects & ~p->desc->caps.software_effects;
 }
 
-bool in_mask(uint32_t mask, int effect)
+bool in_mask(uint64_t mask, int effect)
 {
-    return effect >= 0 && effect < 32 && ((mask >> effect) & 1);
+    return effect >= 0 && effect < ROCKCAT_EFFECT_COUNT && ((mask >> effect) & 1);
 }
 
 int kept_number(const rockcat_profile *p, const char *key)
@@ -296,7 +296,7 @@ void legacy_effect(const rockcat_profile *p, int *effect, int *engine)
 
 int engine_effect_of(const rockcat_profile *p)
 {
-    const uint32_t software = p->desc->caps.software_effects;
+    const uint64_t software = p->desc->caps.software_effects;
     uint8_t picked = 0xff;
     rockcat_engine_effect_load(p->desc->pid, static_cast<uint8_t>(p->index), &picked);
     if (in_mask(rockcat_engine_effects(&p->desc->caps), picked))
@@ -305,7 +305,7 @@ int engine_effect_of(const rockcat_profile *p)
     legacy_effect(p, &e, &engine);
     if (in_mask(software, e))
         return e;
-    for (int i = 0; i < 32; ++i)
+    for (int i = 0; i < ROCKCAT_EFFECT_COUNT; ++i)
         if ((software >> i) & 1)
             return i;
     return -1;
@@ -323,7 +323,7 @@ bool engine_on(const rockcat_profile *p)
 
 int hardware_effect_of(const rockcat_profile *p)
 {
-    const uint32_t mask = hardware_effects(p);
+    const uint64_t mask = hardware_effects(p);
     const int kept = kept_number(p, "hw_effect"), stored = stored_effect(p);
     // what the device has counts first where it keeps the hardware effect whatever the engine does, and whenever the
     // engine is off. only a device that has the carrier in it right now has to be asked what it had before
@@ -336,7 +336,7 @@ int hardware_effect_of(const rockcat_profile *p)
         return stored;
     if (in_mask(mask, ROCKCAT_EFFECT_FULLY_LIT))
         return ROCKCAT_EFFECT_FULLY_LIT;
-    for (int i = 0; i < 32; ++i)
+    for (int i = 0; i < ROCKCAT_EFFECT_COUNT; ++i)
         if ((mask >> i) & 1)
             return i;
     return -1;
@@ -449,10 +449,10 @@ int rockcat_profile_set_hardware_effect(rockcat_profile *p, int effect)
 
 int rockcat_profile_select_effect(rockcat_profile *p, int effect, int by_engine)
 {
-    if (!p || effect < 0 || effect > 31 || !(p->desc->caps.effects & (1u << effect)))
+    if (!p || !in_mask(p->desc->caps.effects, effect))
         return ROCKCAT_ERR_ARGUMENT;
     const rockcat_caps &caps = p->desc->caps;
-    uint32_t software = caps.software_effects;
+    uint64_t software = caps.software_effects;
     if ((software >> effect) & 1)
         by_engine = 1;
     // "show this one": an effect the pc draws switches the engine on with it, one of the device switches it off
