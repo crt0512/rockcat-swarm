@@ -133,6 +133,7 @@ void build_pages(app_state *s)
     s->idle_fx_note = s->idle_hw_note = nullptr;
     s->shift_enable = s->shift_color = s->shift_style = s->shift_hint = s->engine_label = s->colors_panel = nullptr;
     s->effect_color = s->effect_direction = nullptr;
+    s->light_movement = s->random_colors = nullptr;
     s->all_color = s->color_flow = s->flow_way = s->idle_minutes = s->idle_style = s->idle_brightness = s->macro_feedback = nullptr;
     s->side_view = s->button_stack = nullptr;
     s->button_cells.clear();

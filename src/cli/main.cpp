@@ -43,6 +43,7 @@ void usage(FILE *f)
         "        color-flow=on|off  left-handed=on|off   (Kova)\n"
         "        color-flow=off|on|up|down|left|right  led=keys|top-left|bottom-left|top-right|bottom-right:#RRGGBB   (Skeltr)\n"
         "        led=strip-1..strip-6:#RRGGBB   from left to right (Horde AIMO)\n"
+        "        light-movement=none|clockwise|counterclockwise|vertical|horizontal  random-colors=on|off   (the first Kone)\n"
         "        sensitivity=N | sensitivity=XxY   -5 to 5 on top of the dpi (Tyon, Kone EMP)\n"
         "        effect=NAME|NUM        off, fully-lit, blinking, breathing, heartbeat, color-cycle,\n"
         "                               snake, breathing-2, heartbeat-2, aimo, colorwave\n"
@@ -83,7 +84,7 @@ void usage(FILE *f)
         "                               lighting while Easy-Shift[+] is held (needs the engine)\n"
         "  bluetooth [pair|stop]        is a phone connected to the keyboard, start or stop pairing (Skeltr)\n"
         "  calibrate                    TDCU sensor calibration for your mousepad\n"
-        "  calibrate off                forget it, back to the factory tracking (Nyth, Tyon)\n"
+        "  calibrate off                forget it, back to the factory tracking (Nyth, Tyon, the first Kone)\n"
         "  tdcu                         show the stored sensor calibration\n"
         "  lift-off [off|extra-low|low|normal]\n"
         "                               show or set how high the mouse can be lifted before it stops tracking (Nyth, Tyon)\n"
@@ -257,6 +258,9 @@ std::vector<int> led_selection(const std::string &s, const rockcat_caps *caps)
     return v;
 }
 
+// rockcat_light_movement, the way the cli spells it
+const char *const MOVEMENTS[5] = {"none", "clockwise", "counterclockwise", "vertical", "horizontal"};
+
 void print_color(const rockcat_color &c)
 {
     std::printf("#%02x%02x%02x@%d", c.r, c.g, c.b, c.a);
@@ -327,6 +331,10 @@ void print_profile(rockcat_device *dev, const rockcat_profile *p)
         const char *const ways[] = {"up", "down", "left", "right"};
         std::printf("  Direction:       %s\n", v >= ROCKCAT_FLOW_UP && v <= ROCKCAT_FLOW_RIGHT ? ways[v - ROCKCAT_FLOW_UP] : "?");
     }
+    if (rockcat_profile_get_int(p, ROCKCAT_SET_LIGHT_MOVEMENT, &v) == ROCKCAT_OK)
+        std::printf("  Light movement:  %s\n", v >= 0 && v < 5 ? MOVEMENTS[v] : "?");
+    if (rockcat_profile_get_int(p, ROCKCAT_SET_RANDOM_COLORS, &v) == ROCKCAT_OK)
+        std::printf("  Random colours:  %s\n", v ? "on" : "off");
     if (rockcat_profile_get_int(p, ROCKCAT_SET_BRIGHTNESS, &v) == ROCKCAT_OK)
         std::printf("  Brightness:      %d\n", v);
     if (rockcat_profile_get_int(p, ROCKCAT_SET_IDLE_MINUTES, &v) == ROCKCAT_OK) {
@@ -808,6 +816,11 @@ int cmd_udev_rules()
     for (int i = 0; rockcat_model_at(i, &pid, &name, nullptr) == ROCKCAT_OK; ++i)
         std::printf("# %s\nKERNEL==\"hidraw*\", ATTRS{idVendor}==\"%04x\", ATTRS{idProduct}==\"%04x\", MODE=\"0660\", TAG+=\"uaccess\"\n",
                     name, ROCKCAT_VID, pid);
+    // the first Kone gets talked to through the sysfs files of the kernels hid-roccat-kone, and uaccess only does device nodes.
+    // they come as root:root with the group allowed in already, so handing them to the input group is all it takes
+    std::printf("# ROCCAT Kone, the files of hid-roccat-kone. whoever is in the input group gets to use them\n"
+                "ACTION==\"add\", SUBSYSTEM==\"kone\", KERNEL==\"roccatkone*\", RUN+=\"/bin/sh -c 'cd /sys%%p && chgrp input profile1 profile2 "
+                "profile3 profile4 profile5 settings startup_profile tcu actual_profile actual_dpi firmware_version weight'\"\n");
     return 0;
 }
 
@@ -828,6 +841,9 @@ int cmd_info(const options &o)
     std::printf("Device:         %s\n", info.name);
     std::printf("USB ID:         %04x:%04x (interface %d)\n", info.vendor_id, info.product_id, info.interface_number);
     std::printf("Path:           %s\n", info.path);
+    int grams = 0;
+    if (rockcat_get_weight(dev, &grams) == ROCKCAT_OK)
+        std::printf(grams ? "Weight:         %d g\n" : "Weight:         none in it\n", grams);
     std::printf("Firmware:       %s\n", fw);
     if (r == ROCKCAT_OK)
         std::printf("Active profile: %d of %d\n", p + 1, count);
@@ -974,6 +990,16 @@ void apply_setting(rockcat_device *dev, rockcat_profile *p, const std::string &k
         if (way < 0)
             fail("effect-direction must be up, down, left or right");
         set_int(ROCKCAT_SET_EFFECT_DIRECTION, way);
+    } else if (key == "light-movement") {
+        int way = -1;
+        for (int i = 0; i < 5; ++i)
+            if (val == MOVEMENTS[i])
+                way = i;
+        if (way < 0)
+            fail("light-movement must be none, clockwise, counterclockwise, vertical or horizontal");
+        set_int(ROCKCAT_SET_LIGHT_MOVEMENT, way);
+    } else if (key == "random-colors") {
+        set_int(ROCKCAT_SET_RANDOM_COLORS, parse_bool(val) ? 1 : 0);
     } else if (key == "left-handed") {
         set_int(ROCKCAT_SET_LEFT_HANDED, parse_bool(val) ? 1 : 0);
     } else if (key == "sensitivity") {
@@ -1221,7 +1247,7 @@ int cmd_types(const options &o)
         if (own_types(caps)) {
             for (int c = 0; c < 256; ++c) {
                 const char *name = rockcat_assignment_name(caps, static_cast<uint8_t>(c));
-                if (std::strcmp(name, "?") != 0)
+                if (std::strcmp(name, "?") != 0 && rockcat_assignment_settable(caps, static_cast<uint8_t>(c)))
                     std::printf("  0x%02x  %s\n", c, name);
             }
             rockcat_close(dev);
@@ -1484,14 +1510,17 @@ int cmd_tdcu(const options &o)
     check(rockcat_read_tdcu(dev, &t), "read TDCU");
     std::printf("TDCU mode %d (%s), state %d, value 0x%04x\n", t.mode,
                 t.mode == 2 ? "custom calibration" : "factory", t.state, t.value);
+    int stored = 0, in_use = 0;
+    if (rockcat_get_laser_power(dev, &stored, &in_use) == ROCKCAT_OK)
+        std::printf("Laser power 0x%02x, running with 0x%02x\n", stored, in_use);
     rockcat_close(dev);
     return 0;
 }
 
-// the Tyon measures the surface from pictures its sensor takes, it has to lie still for that. the others want to be moved
+// the Tyon measures the surface from pictures its sensor takes, it has to lie still for that. so does the first Kone. the others want to be moved
 bool calibrates_still(const rockcat_caps *caps)
 {
-    return caps && std::strcmp(caps->family, "tyon") == 0;
+    return caps && (std::strcmp(caps->family, "tyon") == 0 || std::strcmp(caps->family, "kone") == 0);
 }
 
 int cmd_calibrate(const options &o)

@@ -100,6 +100,7 @@ struct connect_result {
     rockcat_device_info info{};
     const rockcat_caps *caps = nullptr;
     std::string firmware;
+    int weight = -1;
     int active = 0, edit = 0;
     rockcat_profile *profile = nullptr;
     ~connect_result() { rockcat_profile_free(profile); }
@@ -143,6 +144,9 @@ void connect_device(app_state *s)
         if (rockcat_get_firmware_version(res->dev, fw, sizeof fw) != ROCKCAT_OK)
             std::snprintf(fw, sizeof fw, "unknown");
         res->firmware = fw;
+        int grams = 0;
+        if (rockcat_get_weight(res->dev, &grams) == ROCKCAT_OK)
+            res->weight = grams;
         const int profiles = res->caps ? std::max(0, std::min(N_PROFILES, res->caps->profile_count)) : N_PROFILES;
         uint8_t active = 0;
         if (rockcat_get_active_profile(res->dev, &active, nullptr) == ROCKCAT_OK && active < profiles)
@@ -181,6 +185,7 @@ void connect_device(app_state *s)
         s->kb = nullptr;
         keyboard_load(s);
         s->firmware = res->firmware;
+        s->weight_grams = res->weight;
         char title[128];
         std::snprintf(title, sizeof title, "%s   |   FW %s", s->info.name, s->firmware.c_str());
         gtk_label_set_text(GTK_LABEL(s->device_label), title);

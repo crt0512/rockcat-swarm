@@ -25,6 +25,7 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 - [x] **Tyon** - `1E7D:2E4A`, no Swarm module - tested, firmware 1.33 (black)
 - [x] **Kone Pure Military** - `1E7D:2DBF`, no Swarm module - tested, firmware 1.12. (green)
 - [x] **Kone EMP** - `1E7D:2E24`, module `KONE_EMP` v1.0624 (3.2 MB) - tested, firmware 1.17. All 4 LEDs can be controlled when saving them to the mouse, lighting engine can only do one color per side live, would need firmware mod to fix.
+- [x] **Kone** (the first one) - `1E7D:2CED`, no Swarm module - tested, firmware 1.41. goes through the kernels `hid-roccat-kone`, you have to be in the `input` group
 
 ### Keyboard
 
@@ -101,8 +102,6 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 ## Todo 
 
 ### Mouse
-- [ ] **Kone** (the first one) - `1E7D:2CED`, no Swarm module -> roccat-tools talks to it through a kernel driver with usb control requests, hidraw cant send those, can be worked around though if they werent so hard to find for cheap :(
-    - Protocol is in [docs/protocol/kone.md](docs/protocol/kone.md), untested. The kernel driver can do all of it, so rockcat would only have to use its sysfs files
 - [ ] **Kova[+]** - `1E7D:2D50`, no Swarm module, The Kova but without any of the features the Kova series has lol
 - [ ] **Pyra** - `1E7D:2C24` (wired), `1E7D:2CF6` (wireless), no Swarm module, Will buy if I find a cheap one for auction just to be able to test what it can do.
 

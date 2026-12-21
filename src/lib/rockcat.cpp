@@ -193,9 +193,14 @@ std::unique_ptr<transport> open_transport(rockcat_device_info &info)
     if (const char *file = env("ROCKCAT_REPLAY"))
         return transport_replay(file, nullptr);
     const char *sim = env("ROCKCAT_SIM");
+    const bool pretend = sim || std::strncmp(info.path, "sim:", 4) == 0;
     std::unique_ptr<transport> io = sim ? transport_sim(sim, nullptr)
-                                    : std::strncmp(info.path, "sim:", 4) == 0 ? transport_sim(info.path + 4, nullptr)
-                                                                              : transport_open_hid(info.path);
+                                    : pretend ? transport_sim(info.path + 4, nullptr)
+                                              : transport_open_hid(info.path);
+    // under the recorder on purpose, so a recording of such a device plays back without whatever the door needs
+    const device_desc *desc = device_find(info.vendor_id, info.product_id);
+    if (io && !pretend && desc && desc->door)
+        io = desc->door(std::move(io), info.path);
     if (io)
         if (const char *file = env("ROCKCAT_CAPTURE"))
             io = transport_record(std::move(io), file, info);

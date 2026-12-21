@@ -8,6 +8,7 @@ One file per protocol family. A family is a bunch of devices that talk the same 
 | [kone-aimo](kone-aimo.md)                   | Kone AIMO Remastered                                        | Swarm                         | Remastered                      |
 | [kone-aimo-original](kone-aimo-original.md) | Kone AIMO                                                   | Swarm                         | nothing                         |
 | [kone-plus](kone-plus.md)                   | Kone[+], Kone XTD, Kone Pure and their variants             | roccat-tools                  | Kone Pure Military              |
+| [kone](kone.md)                             | Kone (the first one)                                        | firmware, kernel driver       | Kone                            |
 | [kova](kova.md)                             | Kova 2016                                                   | roccat-tools                  | gray                            |
 | [classic](classic.md)                       | Nyth, Tyon, Kiro, Savu, Kone EMP, Owl-Eye, Leadr, Kova AIMO | roccat-tools, Swarm           | Nyth, Tyon, Kova AIMO, Kone EMP |
 | [lua](lua.md)                               | Lua                                                         | roccat-tools                  | Lua                             |
@@ -23,11 +24,11 @@ One file per protocol family. A family is a bunch of devices that talk the same 
 
 "nothing" means nobody here ever had one, so the doc could be wrong in fun ways. Whats missing or a guess is in the doc of each family.
 
-No code yet, only a doc: [kone](kone.md) (the first one) and [valo](valo.md), from the vendor drivers and firmware.
+No code yet, only a doc: [valo](valo.md), from the vendor driver and firmware.
 
 What all of them have in common (the code for it is `src/lib/reports.cpp`):
 
-- everything goes through HID feature reports, first byte is the report id (except the Valo and the og Kone)
+- everything goes through HID feature reports, first byte is the report id (except the Valo and the og Kone, the Kone goes through the kernels hid-roccat-kone)
 - report `04` is the control report. Writing `[04 a b]` selects what the next read returns, usually `a` = profile and `b` = which kind of data
 - after every write you read `04` until byte 1 stops being `3`. `1` = done, `2` = the device didnt like what you sent, `3` = still busy
 - most data reports end in a 16 bit checksum, the plain sum of all bytes before it, little endian

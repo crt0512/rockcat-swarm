@@ -100,7 +100,7 @@ GtkWidget *button_combo(app_state *s, int idx)
         // a mouse with a list of its own (the Lua): only what it knows, under its names
         for (int t = 0; t < 256; ++t) {
             const char *name = rockcat_assignment_name(s->caps, static_cast<uint8_t>(t));
-            if (std::strcmp(name, "?") != 0)
+            if (std::strcmp(name, "?") != 0 && rockcat_assignment_settable(s->caps, static_cast<uint8_t>(t)))
                 types.push_back({t, name});
         }
     } else {

@@ -100,6 +100,9 @@ GtkWidget *dpi_spin(app_state *s)
     gtk_spin_button_set_snap_to_ticks(GTK_SPIN_BUTTON(sp), TRUE);
     gtk_spin_button_set_numeric(GTK_SPIN_BUTTON(sp), TRUE);
     gtk_entry_set_width_chars(GTK_ENTRY(sp), 6);
+    // every level has its one value on such a mouse, the box is only there to say which
+    if (s->caps->features & ROCKCAT_DPI_FIXED)
+        gtk_widget_set_sensitive(sp, FALSE);
     return sp;
 }
 
@@ -165,6 +168,10 @@ GtkWidget *device_panel(app_state *s)
         if (caps->features & ROCKCAT_HAS_DPI) {
             std::snprintf(text, sizeof text, "%d to %d dpi", caps->dpi_min, caps->dpi_max);
             fact("SENSOR", text);
+        }
+        if (s->weight_grams >= 0) {
+            std::snprintf(text, sizeof text, s->weight_grams ? "%d g in the bottom" : "none in it", s->weight_grams);
+            fact("WEIGHT", text);
         }
     }
     std::string can;
@@ -327,9 +334,13 @@ GtkWidget *build_settings_page(app_state *s)
             g_signal_connect(s->dpi_lock, "toggled", G_CALLBACK(on_dpi_lock_toggled), s);
             gtk_grid_attach(GTK_GRID(grid), s->dpi_lock, 0, levels + 1, 5, 1);
         }
-        char range[128];
-        std::snprintf(range, sizeof range, "%d - %d DPI in steps of %d. The DPI up/down buttons cycle through enabled levels.",
-                      caps->dpi_min, caps->dpi_max, caps->dpi_step);
+        char range[192];
+        if (caps->features & ROCKCAT_DPI_FIXED)
+            std::snprintf(range, sizeof range, "The levels of this mouse are fixed, they can only be switched on and off. "
+                                               "The DPI up/down buttons cycle through enabled levels.");
+        else
+            std::snprintf(range, sizeof range, "%d - %d DPI in steps of %d. The DPI up/down buttons cycle through enabled levels.",
+                          caps->dpi_min, caps->dpi_max, caps->dpi_step);
         GtkWidget *rh = label(range, "rc-hint");
         gtk_label_set_line_wrap(GTK_LABEL(rh), TRUE);
         gtk_label_set_xalign(GTK_LABEL(rh), 0);

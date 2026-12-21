@@ -1945,6 +1945,199 @@ static int real_mouse_checks(const char *kone_file, const char *tyon_file)
 }
 
 // Nyth, Tyon, Kiro, Savu against their pretend selves: what goes out has to come back, macros where there are some
+// a real first Kone, firmware 1.41, five profiles nobody ever touched: what its backup read looked like through the kernel files
+static int kone_og_real_checks(const char *file)
+{
+    int failures = 0;
+    rockcat_device_info info;
+    std::unique_ptr<transport> rep = transport_replay(file, &info);
+    if (!rep)
+        return fail("cant read the recording");
+    rockcat_device *dev = device_from_transport(std::move(rep), info);
+    const rockcat_caps *caps = rockcat_get_caps(dev);
+    CHECK(caps && caps->tested == ROCKCAT_TESTED_HARDWARE);
+    rockcat_profile *p[5] = {};
+    for (int i = 0; i < 5; ++i)
+        CHECK(rockcat_profile_read(dev, i, &p[i]) == ROCKCAT_OK && p[i]);
+    CHECK(rockcat_replay_verdict(dev, 1) == ROCKCAT_OK);
+    for (rockcat_profile *x : p)
+        if (!x)
+            return 1;
+    int x = 0, en = -1, v = -1;
+    rockcat_color c{};
+    rockcat_assignment a{};
+    CHECK(rockcat_profile_get_dpi(p[4], 5, &x, nullptr, &en) == ROCKCAT_OK && x == 3200 && en == 1);
+    CHECK(rockcat_profile_get_int(p[2], ROCKCAT_SET_POLLING_HZ, &v) == ROCKCAT_OK && v == 1000);
+    CHECK(rockcat_profile_get_int(p[2], ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_FULLY_LIT);
+    CHECK(rockcat_profile_get_int(p[2], ROCKCAT_SET_SENSITIVITY_Y, &v) == ROCKCAT_OK && v == 0);
+    CHECK(rockcat_profile_get_led(p[1], 4, &c, &en) == ROCKCAT_OK && c.r == 0x49 && c.g == 0x9e && c.b == 0xd7 && en == 1);
+    CHECK(rockcat_profile_get_input(p[3], 0, 0, &a) == ROCKCAT_OK && a.type == ROCKCAT_BT_WINDOWS_KEY);
+    CHECK(rockcat_profile_get_input(p[3], 0, 7, &a) == ROCKCAT_OK && a.type == ROCKCAT_BT_DPI_DOWN);
+    // the factory layout the library has is the one the mouse came with: a reset changes nothing
+    std::vector<uint8_t> before(8 + 975), after(8 + 975);
+    rockcat_profile_export(p[0], before.data(), before.size());
+    CHECK(rockcat_profile_reset_inputs(p[0]) == ROCKCAT_OK);
+    rockcat_profile_export(p[0], after.data(), after.size());
+    CHECK(before == after);
+    for (rockcat_profile *x : p)
+        rockcat_profile_free(x);
+    rockcat_close(dev);
+    return failures;
+}
+
+// the first Kone, against the pretend one: everything in one 975 byte profile, its own button numbers, macros inside the buttons
+static int kone_og_checks()
+{
+    int failures = 0;
+    setenv("ROCKCAT_SIM", "kone", 1);
+    rockcat_device *dev = nullptr;
+    CHECK(rockcat_open(nullptr, &dev) == ROCKCAT_OK && dev);
+    if (!dev)
+        return 1;
+    char fw[16] = "";
+    CHECK(rockcat_get_firmware_version(dev, fw, sizeof fw) == ROCKCAT_OK && std::strcmp(fw, "1.41") == 0);
+    uint8_t active = 9, count = 0;
+    CHECK(rockcat_get_active_profile(dev, &active, &count) == ROCKCAT_OK && active == 0 && count == 5);
+    // only what the mouse can do by itself gets offered, the media buttons need somebody on the pc
+    const rockcat_caps *kcaps = rockcat_get_caps(dev);
+    CHECK(rockcat_assignment_settable(kcaps, ROCKCAT_BT_SHORTCUT) == 1 && rockcat_assignment_settable(kcaps, ROCKCAT_BT_MACRO) == 1);
+    CHECK(rockcat_assignment_settable(kcaps, ROCKCAT_BT_DPI_UP) == 1 && rockcat_assignment_settable(kcaps, 0xe9) == 1);
+    CHECK(rockcat_assignment_settable(kcaps, ROCKCAT_BT_VOLUME_UP) == 0 && rockcat_assignment_settable(kcaps, ROCKCAT_BT_PLAY_PAUSE) == 0);
+    CHECK(rockcat_assignment_settable(kcaps, ROCKCAT_BT_EASYSHIFT) == 0 && rockcat_assignment_settable(kcaps, ROCKCAT_BT_UNUSED) == 0);
+    // the laser power is only looked at. no calibration on = the stored one is the one in use
+    int laser = -1, laser_now = -1;
+    CHECK(rockcat_get_laser_power(dev, &laser, &laser_now) == ROCKCAT_OK && laser == 0x3d && laser_now == laser);
+    CHECK(rockcat_set_active_profile(dev, 3) == ROCKCAT_OK);
+    CHECK(rockcat_get_active_profile(dev, &active, nullptr) == ROCKCAT_OK && active == 3);
+    CHECK(rockcat_set_active_profile(dev, 5) == ROCKCAT_ERR_ARGUMENT);
+    rockcat_profile *p = nullptr;
+    CHECK(rockcat_profile_read(dev, 2, &p) == ROCKCAT_OK && p);
+    if (!p)
+        return 1;
+    int v = -1, x = 0, en = 0;
+    CHECK(rockcat_profile_get_dpi(p, 5, &x, nullptr, &en) == ROCKCAT_OK && x == 3200 && en == 1);
+    CHECK(rockcat_profile_set_dpi(p, 5, 2800, 2800, 1) == ROCKCAT_ERR_ARGUMENT); // the levels are fixed
+    CHECK(rockcat_profile_set_dpi(p, 5, 3200, 3200, 0) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_DPI_ACTIVE, 2) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_POLLING_HZ, 500) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_POLLING_HZ, 250) == ROCKCAT_ERR_ARGUMENT);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_HEARTBEAT) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_OFF) == ROCKCAT_ERR_ARGUMENT);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT_SPEED, 9) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_SENSITIVITY_X, -2) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_SENSITIVITY_Y, 4) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_led(p, 4, rockcat_color{255, 250, 5, 5}, 0) == ROCKCAT_OK);
+    rockcat_assignment a{};
+    // the top button comes as the left windows key
+    CHECK(rockcat_profile_get_input(p, 0, 0, &a) == ROCKCAT_OK && a.type == ROCKCAT_BT_WINDOWS_KEY);
+    CHECK(rockcat_profile_get_input(p, 0, 6, &a) == ROCKCAT_OK && a.type == ROCKCAT_BT_DPI_UP);
+    CHECK(rockcat_profile_get_input(p, 1, 0, &a) == ROCKCAT_ERR_ARGUMENT); // no Easy-Shift on this one
+    rockcat_assignment key{ROCKCAT_BT_SHORTCUT, ROCKCAT_MOD_CTRL, 0x06};
+    CHECK(rockcat_profile_set_input(p, 0, 0, &key) == ROCKCAT_OK);
+    rockcat_assignment two{ROCKCAT_BT_SHORTCUT, ROCKCAT_MOD_CTRL | ROCKCAT_MOD_SHIFT, 0x06};
+    CHECK(rockcat_profile_set_input(p, 0, 1, &two) == ROCKCAT_ERR_ARGUMENT); // one modifier is all it has
+    rockcat_assignment up{ROCKCAT_BT_PROFILE_UP, 0, 0}, next{ROCKCAT_BT_NEXT_TRACK, 0, 0}, shift{ROCKCAT_BT_EASYSHIFT, 0, 0};
+    CHECK(rockcat_profile_set_input(p, 0, 1, &up) == ROCKCAT_OK);
+    // the media buttons need somebody on the pc to press the real key, and nobody does
+    CHECK(rockcat_profile_set_input(p, 0, 2, &next) == ROCKCAT_ERR_ARGUMENT);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_COLOR_FLOW, 1) == ROCKCAT_ERR_UNSUPPORTED);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_LIGHT_MOVEMENT, ROCKCAT_MOVEMENT_COUNTERCLOCKWISE) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_LIGHT_MOVEMENT, 5) == ROCKCAT_ERR_ARGUMENT);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_RANDOM_COLORS, 1) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_input(p, 0, 2, &shift) == ROCKCAT_ERR_ARGUMENT);
+    static rockcat_macro mac;
+    std::memset(&mac, 0, sizeof mac);
+    std::snprintf(mac.name, sizeof mac.name, "hi");
+    mac.count = 2;
+    mac.keys[0] = rockcat_keystroke{0x04, ROCKCAT_KEY_PRESS, 10};
+    mac.keys[1] = rockcat_keystroke{0x04, ROCKCAT_KEY_RELEASE, 300};
+    rockcat_assignment macro{ROCKCAT_BT_MACRO, 0, 0};
+    CHECK(rockcat_profile_set_macro(p, 0, 3, &mac) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_input(p, 0, 3, &macro) == ROCKCAT_OK);
+    mac.count = 21;
+    CHECK(rockcat_profile_set_macro(p, 0, 4, &mac) == ROCKCAT_ERR_ARGUMENT);
+    // a key turned into a macro without one being set: nothing left in it, not the key held down forever
+    CHECK(rockcat_profile_set_input(p, 0, 0, &macro) == ROCKCAT_OK);
+    CHECK(rockcat_profile_get_macro(dev, p, 0, 0, &mac) == ROCKCAT_OK && mac.count == 0);
+    CHECK(rockcat_profile_set_input(p, 0, 0, &key) == ROCKCAT_OK);
+    std::vector<uint8_t> blob(static_cast<size_t>(rockcat_profile_export(p, nullptr, 0)));
+    CHECK(blob.size() == 8 + 975 && rockcat_profile_export(p, blob.data(), blob.size()) == static_cast<int>(blob.size()));
+    CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
+    rockcat_profile_free(p);
+    p = nullptr;
+    CHECK(rockcat_profile_read(dev, 2, &p) == ROCKCAT_OK && p);
+    if (p) {
+        CHECK(rockcat_profile_get_dpi(p, 5, nullptr, nullptr, &en) == ROCKCAT_OK && en == 0);
+        CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_DPI_ACTIVE, &v) == ROCKCAT_OK && v == 2);
+        CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_POLLING_HZ, &v) == ROCKCAT_OK && v == 500);
+        CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_HEARTBEAT);
+        CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT_SPEED, &v) == ROCKCAT_OK && v == 9);
+        CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_SENSITIVITY_X, &v) == ROCKCAT_OK && v == -2);
+        CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_SENSITIVITY_Y, &v) == ROCKCAT_OK && v == 4);
+        rockcat_color c{};
+        CHECK(rockcat_profile_get_led(p, 4, &c, &en) == ROCKCAT_OK && c.r == 250 && c.g == 5 && en == 0);
+        CHECK(rockcat_profile_get_input(p, 0, 0, &a) == ROCKCAT_OK && a.type == ROCKCAT_BT_SHORTCUT && a.param1 == ROCKCAT_MOD_CTRL && a.param2 == 0x06);
+        CHECK(rockcat_profile_get_input(p, 0, 1, &a) == ROCKCAT_OK && a.type == ROCKCAT_BT_PROFILE_UP);
+        CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_LIGHT_MOVEMENT, &v) == ROCKCAT_OK && v == ROCKCAT_MOVEMENT_COUNTERCLOCKWISE);
+        CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_RANDOM_COLORS, &v) == ROCKCAT_OK && v == 1);
+        CHECK(rockcat_profile_get_input(p, 0, 3, &a) == ROCKCAT_OK && a.type == ROCKCAT_BT_MACRO);
+        CHECK(rockcat_profile_get_macro(dev, p, 0, 3, &mac) == ROCKCAT_OK && mac.count == 2 && mac.keys[1].action == ROCKCAT_KEY_RELEASE &&
+              mac.keys[1].delay_ms == 300 && std::strcmp(mac.name, "hi") == 0);
+        // what the gui does on every apply: hand every button back as it came. nothing may change from that
+        std::vector<uint8_t> before(blob.size()), after(blob.size());
+        rockcat_profile_export(p, before.data(), before.size());
+        for (int i = 0; i < 8; ++i)
+            CHECK(rockcat_profile_get_input(p, 0, i, &a) == ROCKCAT_OK && rockcat_profile_set_input(p, 0, i, &a) == ROCKCAT_OK);
+        rockcat_profile_export(p, after.data(), after.size());
+        CHECK(before == after);
+        CHECK(rockcat_profile_reset_inputs(p) == ROCKCAT_OK);
+        CHECK(rockcat_profile_get_input(p, 0, 0, &a) == ROCKCAT_OK && a.type == ROCKCAT_BT_WINDOWS_KEY);
+        // a backup of slot 3 into slot 5
+        rockcat_profile *q = nullptr;
+        CHECK(rockcat_profile_import(dev, blob.data(), blob.size(), &q) == ROCKCAT_OK && q);
+        if (q) {
+            CHECK(rockcat_profile_set_index(q, 4) == ROCKCAT_OK && rockcat_profile_write(dev, q) == ROCKCAT_OK);
+            rockcat_profile_free(q);
+        }
+        rockcat_profile_free(p);
+        p = nullptr;
+        CHECK(rockcat_profile_read(dev, 4, &p) == ROCKCAT_OK && p);
+        if (p) {
+            CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_POLLING_HZ, &v) == ROCKCAT_OK && v == 500);
+            rockcat_profile_free(p);
+        }
+    }
+    const rockcat_caps *caps = rockcat_get_caps(dev);
+    CHECK(caps && caps->input_count == 8 && caps->layer_count == 1 && caps->led_count == 5 && caps->dpi_levels == 6);
+    int grams = -1;
+    CHECK(rockcat_get_weight(dev, &grams) == ROCKCAT_OK && grams == 5);
+    // the TCU: off out of the box. a calibration switches it on in the settings and in byte 15 of every profile, and a
+    // profile that was read before that must not switch its own byte back when it gets written
+    rockcat_tdcu t{};
+    CHECK(rockcat_read_tdcu(dev, &t) == ROCKCAT_OK && t.mode == 0);
+    rockcat_profile *stale = nullptr;
+    CHECK(rockcat_profile_read(dev, 0, &stale) == ROCKCAT_OK && stale);
+    CHECK(rockcat_calibration_start(dev) == ROCKCAT_OK);
+    int finished = 0;
+    for (int i = 0; i < 200 && !finished; ++i) {
+        CHECK(rockcat_calibration_poll(dev, &finished) == ROCKCAT_OK);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(finished == 1 && rockcat_calibration_finish(dev, 1) == ROCKCAT_OK);
+    CHECK(rockcat_set_active_profile(dev, 0) == ROCKCAT_OK);
+    CHECK(rockcat_read_tdcu(dev, &t) == ROCKCAT_OK && t.mode == 2 && t.value != 0);
+    if (stale) {
+        CHECK(rockcat_profile_set_int(stale, ROCKCAT_SET_POLLING_HZ, 125) == ROCKCAT_OK && rockcat_profile_write(dev, stale) == ROCKCAT_OK);
+        rockcat_profile_free(stale);
+    }
+    CHECK(rockcat_read_tdcu(dev, &t) == ROCKCAT_OK && t.mode == 2);
+    CHECK(rockcat_calibration_off(dev) == ROCKCAT_OK);
+    CHECK(rockcat_read_tdcu(dev, &t) == ROCKCAT_OK && t.mode == 0);
+    rockcat_close(dev);
+    unsetenv("ROCKCAT_SIM");
+    return failures;
+}
+
 static int classic_checks()
 {
     int failures = 0;
@@ -3056,6 +3249,10 @@ int main(int argc, char **argv)
         return argc > 2 ? skeltr_checks(argv[2]) : fail("skeltr needs the recording");
     if (mode == "isku")
         return isku_checks();
+    if (mode == "kone-og")
+        return kone_og_checks();
+    if (mode == "kone-og-real")
+        return argc > 2 ? kone_og_real_checks(argv[2]) : fail("kone-og-real needs the recording");
     if (mode == "classic")
         return classic_checks();
     if (mode == "real-mice")

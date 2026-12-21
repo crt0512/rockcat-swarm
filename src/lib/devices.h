@@ -6,10 +6,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 struct device_desc;
 struct keyboard_layout;
+struct transport;
 
 // the thing behind the opaque rockcat_profile handle. each family keeps its raw reports in a subclass
 // whatever a family doesnt override answers ROCKCAT_ERR_UNSUPPORTED, so a keyboard never has to say "no dpi here" itself
@@ -100,6 +102,12 @@ struct family_ops {
     int (*bluetooth_pair)(rockcat_device *dev, bool on) = nullptr;
     // rockcat_effect_takes. nullptr = every setting counts for every effect
     int (*effect_takes)(int effect, rockcat_setting which) = nullptr;
+    // rockcat_get_weight, for the one mouse that knows what was put into it
+    int (*weight)(rockcat_device *dev, int *grams) = nullptr;
+    // false for a type a button of this device cant be set to, while it may still read back as one. nullptr = all of them can
+    bool (*type_settable)(uint8_t type) = nullptr;
+    // rockcat_get_laser_power, read only
+    int (*laser_power)(rockcat_device *dev, int *stored, int *in_use) = nullptr;
 };
 
 struct device_desc {
@@ -129,6 +137,9 @@ struct device_desc {
     bool engine_over_any = false;
     // a keyboard that keeps its key presses to itself, so nothing here can react to keys or tell that nobody is typing
     bool no_key_events = false;
+    // a device hidraw alone cant talk to (the first Kone) brings its own door: it gets the opened hidraw node and its path
+    // and hands back what the library should talk to instead. nullptr from it = cant be opened
+    std::unique_ptr<transport> (*door)(std::unique_ptr<transport> hid, const char *path) = nullptr;
 };
 
 // a family in a file of its own adds its devices from there, at file scope:

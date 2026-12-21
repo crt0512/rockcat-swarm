@@ -90,12 +90,34 @@ int rockcat_assignment_is_function(const rockcat_caps *caps, uint8_t type)
     return d && d->family->type_is_function ? d->family->type_is_function(type) : 1;
 }
 
+int rockcat_assignment_settable(const rockcat_caps *caps, uint8_t type)
+{
+    const device_desc *d = device_of(caps);
+    return d && d->family->type_settable ? d->family->type_settable(type) : 1;
+}
+
 int rockcat_get_firmware_version(rockcat_device *dev, char *buf, size_t len)
 {
     if (!dev || !buf || len == 0)
         return ROCKCAT_ERR_ARGUMENT;
     std::lock_guard<std::mutex> talking(device_mutex(dev));
     return dev->desc ? dev->desc->family->firmware(dev, buf, len) : ROCKCAT_ERR_UNSUPPORTED;
+}
+
+int rockcat_get_laser_power(rockcat_device *dev, int *stored, int *in_use)
+{
+    if (!dev || !stored || !in_use)
+        return ROCKCAT_ERR_ARGUMENT;
+    std::lock_guard<std::mutex> talking(device_mutex(dev));
+    return dev->desc && dev->desc->family->laser_power ? dev->desc->family->laser_power(dev, stored, in_use) : ROCKCAT_ERR_UNSUPPORTED;
+}
+
+int rockcat_get_weight(rockcat_device *dev, int *grams)
+{
+    if (!dev || !grams)
+        return ROCKCAT_ERR_ARGUMENT;
+    std::lock_guard<std::mutex> talking(device_mutex(dev));
+    return dev->desc && dev->desc->family->weight ? dev->desc->family->weight(dev, grams) : ROCKCAT_ERR_UNSUPPORTED;
 }
 
 int rockcat_get_active_profile(rockcat_device *dev, uint8_t *profile, uint8_t *count)

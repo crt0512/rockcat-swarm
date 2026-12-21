@@ -854,6 +854,23 @@ GtkWidget *build_illumination_page(app_state *s)
         gtk_grid_attach(GTK_GRID(eg), label("DIRECTION"), 0, row, 1, 1);
         gtk_grid_attach(GTK_GRID(eg), s->effect_direction, 1, row++, 1, 1);
     }
+    if (has_setting(s, ROCKCAT_SET_LIGHT_MOVEMENT)) {
+        s->light_movement = gtk_combo_box_text_new();
+        const char *const ways[] = {"None", "Clockwise", "Counterclockwise", "Up and down", "Left and right"};
+        for (int i = 0; i < 5; ++i)
+            gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->light_movement), std::to_string(i).c_str(), ways[i]);
+        gtk_widget_set_tooltip_text(s->light_movement, "The lights take turns doing the effect, in this order");
+        g_signal_connect(s->light_movement, "changed", G_CALLBACK(on_flow_way), s);
+        gtk_grid_attach(GTK_GRID(eg), label("MOVEMENT"), 0, row, 1, 1);
+        gtk_grid_attach(GTK_GRID(eg), s->light_movement, 1, row++, 1, 1);
+    }
+    if (has_setting(s, ROCKCAT_SET_RANDOM_COLORS)) {
+        s->random_colors = gtk_check_button_new_with_label("The mouse picks the colours itself");
+        gtk_widget_set_tooltip_text(s->random_colors, "Random colours, in place of the ones picked for its lights");
+        g_signal_connect(s->random_colors, "toggled", G_CALLBACK(on_flow_toggled), s);
+        gtk_grid_attach(GTK_GRID(eg), label("RANDOM COLOURS"), 0, row, 1, 1);
+        gtk_grid_attach(GTK_GRID(eg), s->random_colors, 1, row++, 1, 1);
+    }
     if (has_setting(s, ROCKCAT_SET_BRIGHTNESS)) {
         s->brightness = brightness_scale(s, ROCKCAT_SET_BRIGHTNESS);
         g_signal_connect(s->brightness, "value-changed", G_CALLBACK(on_light_changed), s);

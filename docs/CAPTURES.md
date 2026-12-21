@@ -66,6 +66,7 @@ All bytes are hex, everything else is decimal. One transfer per line no matter h
 - `horde-aimo-readonly.cap`: a real Horde AIMO, firmware 1.28, made with `rockcat-cli capture FILE --device 303e backup FILE.rswb`
 - `kone-aimo-remastered-synthetic.cap`: NOT from a real mouse. Its the library talking to a pretend Kone AIMO Remastered (`src/lib/sim_kone.h`) that was written from `docs/protocol/kone-aimo.md`. It proves the library keeps sending the same bytes, writes and macros included, which a read out can not
 - `kone-aimo-remastered-readonly.cap`: a real Kone AIMO Remastered, firmware 1.05, made with `rockcat-cli capture FILE --device 2e2c backup FILE.rswb`
+- `kone-readonly.cap`: a real Kone (the first one), firmware 1.41, made with `rockcat-cli capture FILE --device 2ced backup FILE.rswb`. the reports in it are made up, see `docs/protocol/kone.md`
 - `kone-emp-readonly.cap`: a real Kone EMP, firmware 1.17, made with `rockcat-cli capture FILE --device 2e24 backup FILE.rswb`
 - `kova2016-gray-readonly.cap`: a real Kova 2016 Gray, firmware 1.18, made with `tools/capture/kova2016.sh`
 - `ryos-mk-fx-readonly.cap`: a real Ryos MK FX (swiss layout), made with `tools/capture/ryos-mk-fx.sh`

@@ -94,6 +94,7 @@ struct app_state {
     GtkWidget *all_color = nullptr;  // keyboards: the colour that goes onto the picked keys
     GtkWidget *color_flow = nullptr;
     GtkWidget *effect_color = nullptr, *effect_direction = nullptr; // an effect the device colours and steers itself (Suora FX)
+    GtkWidget *light_movement = nullptr, *random_colors = nullptr;  // the first Kone: its lights chase each other, and it picks colours itself
     GtkWidget *flow_way = nullptr; // in place of color_flow where the device knows more than on and off (Skeltr)
     GtkWidget *idle_minutes = nullptr, *idle_style = nullptr, *idle_brightness = nullptr, *macro_feedback = nullptr;
     GtkWidget *group_color = nullptr;
@@ -175,6 +176,7 @@ struct app_state {
     bool scanning = false, rescan = false;
     rockcat_device_info info{};
     std::string firmware;
+    int weight_grams = -1; // what sits in the bottom of the first Kone, -1 = this device cant tell
     // what the connected device has. the pages are built from this, nullptr while nothing is connected
     const rockcat_caps *caps = nullptr;
     // its picture with markers and lights, nullptr for a device nobody made one for

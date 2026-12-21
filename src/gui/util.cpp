@@ -2,6 +2,7 @@
 
 #include "app.h"
 
+#include <cstring>
 #include <string>
 
 namespace gui {
@@ -89,7 +90,12 @@ void set_status(app_state *s, const char *text, const char *cls)
 void report_error(app_state *s, const char *what, int err)
 {
     char msg[256];
-    std::snprintf(msg, sizeof msg, "%s: %s", what, rockcat_strerror(err));
+    // the first Kone opens fine (hidraw) and then cant be talked to: thats the kernel drivers files, which the udev rule
+    // hands to the input group. "check udev permissions" would send people looking in the wrong place
+    if (err == ROCKCAT_ERR_ACCESS && s->caps && std::strcmp(s->caps->family, "kone") == 0)
+        std::snprintf(msg, sizeof msg, "%s: the Kone needs you in the 'input' group. Run 'sudo usermod -aG input $USER', then log out and back in", what);
+    else
+        std::snprintf(msg, sizeof msg, "%s: %s", what, rockcat_strerror(err));
     set_status(s, msg, "error");
 }
 

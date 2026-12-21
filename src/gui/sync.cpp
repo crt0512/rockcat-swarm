@@ -73,6 +73,10 @@ void collect(app_state *s)
         rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT_DIRECTION, combo_type(s->effect_direction));
     if (s->flow_way && combo_type(s->flow_way) >= 0)
         rockcat_profile_set_int(p, ROCKCAT_SET_COLOR_FLOW, combo_type(s->flow_way));
+    if (s->light_movement && combo_type(s->light_movement) >= 0)
+        rockcat_profile_set_int(p, ROCKCAT_SET_LIGHT_MOVEMENT, combo_type(s->light_movement));
+    if (s->random_colors)
+        rockcat_profile_set_int(p, ROCKCAT_SET_RANDOM_COLORS, gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(s->random_colors)));
     for (size_t i = 0; i < s->led_color.size(); ++i) {
         GdkRGBA rgba;
         gtk_color_chooser_get_rgba(GTK_COLOR_CHOOSER(s->led_color[i]), &rgba);
@@ -251,6 +255,10 @@ void fill(app_state *s)
         pick(s->effect_color, get(ROCKCAT_SET_EFFECT_COLOR));
     if (s->effect_direction)
         pick(s->effect_direction, get(ROCKCAT_SET_EFFECT_DIRECTION));
+    if (s->light_movement)
+        pick(s->light_movement, get(ROCKCAT_SET_LIGHT_MOVEMENT));
+    if (s->random_colors)
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(s->random_colors), get(ROCKCAT_SET_RANDOM_COLORS) != 0);
     if (s->flow_way) {
         char way[8];
         std::snprintf(way, sizeof way, "%d", get(ROCKCAT_SET_COLOR_FLOW));

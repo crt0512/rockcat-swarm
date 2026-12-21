@@ -102,6 +102,12 @@ ROCKCAT_API int  rockcat_get_info(rockcat_device *dev, rockcat_device_info *info
 
 /* Firmware version as reported by USB bcdDevice, e.g. 0x0105 -> "1.05". */
 ROCKCAT_API int rockcat_get_firmware_version(rockcat_device *dev, char *buf, size_t len);
+/* how many grams of weight sit in the mouse, 0 = none. only the first Kone can tell, ROCKCAT_ERR_UNSUPPORTED elsewhere */
+ROCKCAT_API int rockcat_get_weight(rockcat_device *dev, int *grams);
+/* the laser power of the sensor as its register value, to look at and nothing else. stored = what the factory gave
+ * this one mouse, in_use = what it runs with, the two differ while a surface calibration is on. only the first Kone
+ * has it, ROCKCAT_ERR_UNSUPPORTED elsewhere */
+ROCKCAT_API int rockcat_get_laser_power(rockcat_device *dev, int *stored, int *in_use);
 
 /* ------------------------------------------------------------------------ */
 /* Profiles (report 0x05)                                                    */
@@ -550,7 +556,8 @@ enum { /* rockcat_caps.features */
     ROCKCAT_HAS_BLUETOOTH      = 1 << 14, /* pairs with a phone: rockcat_bluetooth_* */
     ROCKCAT_DIRECT_ONE_COLOUR  = 1 << 15, /* goes with DIRECT_LIGHT: from the pc all leds only get one colour together,
                                            * a frame with more of them shows what they add up to on average */
-    ROCKCAT_DIRECT_PAIRS       = 1 << 16  /* the same two by two: leds 0 and 1 share a colour, 2 and 3 the next one */
+    ROCKCAT_DIRECT_PAIRS       = 1 << 16, /* the same two by two: leds 0 and 1 share a colour, 2 and 3 the next one */
+    ROCKCAT_DPI_FIXED          = 1 << 17  /* goes with DPI: every level has its one value, a profile only switches levels on and off */
 };
 
 typedef struct rockcat_caps {
@@ -591,6 +598,9 @@ ROCKCAT_API const char *rockcat_layer_label(const rockcat_caps *caps, int layer)
 ROCKCAT_API const char *rockcat_assignment_name(const rockcat_caps *caps, uint8_t type);
 /* 1 when the type byte is a function of the device, 0 when it is a key (a keyboard key set to be another key) */
 ROCKCAT_API int rockcat_assignment_is_function(const rockcat_caps *caps, uint8_t type);
+/* 0 when a button of this device cant be set to that type, even though one may read back as it (the media buttons of
+ * the first Kone). a list to pick from should leave those out */
+ROCKCAT_API int rockcat_assignment_settable(const rockcat_caps *caps, uint8_t type);
 
 /* Keyboards: which keys there are and where they sit, per regional layout (ROCCAT numbers them: 0 US, 1 DE, 3 FR, 5 nordic, 14 CZ).
  * A key sits at x/y/w/h in a coordinate space of rockcat_keyboard_size(), stretch your picture of the keyboard onto that.
@@ -653,8 +663,19 @@ typedef enum rockcat_setting {
     /* an effect the device colours and steers by itself (Suora FX). kept for every effect, whether it looks at it or not:
      * rockcat_effect_takes */
     ROCKCAT_SET_EFFECT_COLOR,     /* 0 to ROCKCAT_EFFECT_COLORS - 1, one of a fixed few: rockcat_effect_color */
-    ROCKCAT_SET_EFFECT_DIRECTION  /* ROCKCAT_FLOW_UP to ROCKCAT_FLOW_RIGHT */
+    ROCKCAT_SET_EFFECT_DIRECTION, /* ROCKCAT_FLOW_UP to ROCKCAT_FLOW_RIGHT */
+    /* the first Kone: its lights can chase each other while they do their effect, and it can pick the colours itself */
+    ROCKCAT_SET_LIGHT_MOVEMENT,   /* rockcat_light_movement */
+    ROCKCAT_SET_RANDOM_COLORS     /* 0 / 1, the mouse rolls dice in place of the colours picked for its lights */
 } rockcat_setting;
+
+typedef enum rockcat_light_movement {
+    ROCKCAT_MOVEMENT_NONE             = 0,
+    ROCKCAT_MOVEMENT_CLOCKWISE        = 1,
+    ROCKCAT_MOVEMENT_COUNTERCLOCKWISE = 2,
+    ROCKCAT_MOVEMENT_VERTICAL         = 3,
+    ROCKCAT_MOVEMENT_HORIZONTAL       = 4
+} rockcat_light_movement;
 
 typedef enum rockcat_color_flow {
     ROCKCAT_FLOW_OFF      = 0,

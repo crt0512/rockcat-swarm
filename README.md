@@ -19,7 +19,7 @@ You don't need this most likely, this is for Linux, the original drivers still w
 
 ## What works
 
-TLDR: 56 devices, 17 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into tested and working, assumed to work (siblings of tested ones), might work, basics might work and todo.
+TLDR: 56 devices, 18 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into tested and working, assumed to work (siblings of tested ones), might work, basics might work and todo.
 
 **Tested on a real hardware :**
 
@@ -40,11 +40,11 @@ TLDR: 56 devices, 17 of them tried on real hardware here so far. The full list i
 - Kone Pure Military (`1e7d:2dbf`) -> the Kone Pure, Pure Color and Pure Optical (and Optical Black) talk the same, so they probably work too
 - Kone EMP (`1e7d:2e24`)
 - Suora FX (`1e7d:3246`)
+- Kone, the first one from 2007/2008 (`1e7d:2ced`) -> needs you to be in the `input` group.
 
 **Soon to be tested/supported** (I made bad financial decissions) **:**
 - Mice
     - Kain 120 Aimo
-    - Kone (their first mouse from 2007/2008)
     - Kone AIMO (not the remaster, want to make sure it talks 1:1 the same as the remaster)
 - Keyboards
     - Valo (their first Keyboard from 2009)

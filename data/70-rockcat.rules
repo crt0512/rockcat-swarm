@@ -42,6 +42,8 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="319c", MODE="0660
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3264", MODE="0660", TAG+="uaccess"
 # ROCCAT Isku+
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="31e2", MODE="0660", TAG+="uaccess"
+# ROCCAT Kone
+KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2ced", MODE="0660", TAG+="uaccess"
 # ROCCAT Kone AIMO
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2e27", MODE="0660", TAG+="uaccess"
 # ROCCAT Kone[+]
@@ -186,3 +188,5 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="314c", MODE="0660
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3124", MODE="0660", TAG+="uaccess"
 # ROCCAT Magma Mini
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="69a0", MODE="0660", TAG+="uaccess"
+# ROCCAT Kone, the files of hid-roccat-kone. whoever is in the input group gets to use them
+ACTION=="add", SUBSYSTEM=="kone", KERNEL=="roccatkone*", RUN+="/bin/sh -c 'cd /sys%p && chgrp input profile1 profile2 profile3 profile4 profile5 settings startup_profile tcu actual_profile actual_dpi firmware_version weight'"

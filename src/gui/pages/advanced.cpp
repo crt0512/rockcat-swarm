@@ -15,8 +15,8 @@ void update_tdcu_label(app_state *s)
         return;
     struct sensor {
         rockcat_tdcu t{};
-        bool ok = false, has_level = false;
-        int level = 0;
+        bool ok = false, has_level = false, has_laser = false;
+        int level = 0, laser = 0, laser_now = 0;
     };
     auto got = std::make_shared<sensor>();
     rockcat_device *dev = s->dev;
@@ -25,12 +25,13 @@ void update_tdcu_label(app_state *s)
     device_job(s, [dev, lift_off, got] {
         got->ok = rockcat_read_tdcu(dev, &got->t) == ROCKCAT_OK;
         got->has_level = lift_off && rockcat_get_lift_off(dev, &got->level) == ROCKCAT_OK;
+        got->has_laser = rockcat_get_laser_power(dev, &got->laser, &got->laser_now) == ROCKCAT_OK;
     }, [s, gen, got] {
         // the page got built again for another device meanwhile
         if (gen != s->dev_gen || !s->tdcu_label)
             return;
         const rockcat_tdcu &t = got->t;
-        char msg[128];
+        char msg[192];
         if (!got->ok)
             std::snprintf(msg, sizeof msg, "Could not read the sensor calibration");
         else if (t.value) // the Kone AIMO has a number for it, the Nyth hasnt
@@ -38,6 +39,14 @@ void update_tdcu_label(app_state *s)
                                                        : "Factory calibration (value 0x%04x)", t.value);
         else
             std::snprintf(msg, sizeof msg, t.mode == 2 ? "Calibrated for your surface" : "Factory calibration");
+        // the first Kone: what its laser runs with. to look at, nothing sets it but the calibration
+        if (got->ok && got->has_laser) {
+            const size_t n = std::strlen(msg);
+            if (got->laser_now != got->laser)
+                std::snprintf(msg + n, sizeof msg - n, "\nLaser power 0x%02x for your surface, 0x%02x from the factory", got->laser_now, got->laser);
+            else
+                std::snprintf(msg + n, sizeof msg - n, "\nLaser power 0x%02x (factory)", got->laser);
+        }
         gtk_label_set_text(GTK_LABEL(s->tdcu_label), msg);
         if (s->calib_off)
             gtk_widget_set_visible(s->calib_off, got->ok && t.mode == 2);
@@ -168,7 +177,11 @@ gboolean calib_tick(gpointer data)
             return;
         calib_stop_timer(c);
         gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(c->progress), 1.0);
-        calib_set_text(c, c->still ? "Calibration complete, the mouse is trying it out: move it around. Save it to the mouse, "
+        // the first Kone has it stored the moment it is done, there is no going back to the one before
+        const bool kone_og = c->app->caps && std::strcmp(c->app->caps->family, "kone") == 0;
+        calib_set_text(c, kone_og  ? "Calibration complete and in the mouse. Save keeps it. Discard switches the TCU off, "
+                                     "the mouse then tracks the way it came from the factory."
+                        : c->still ? "Calibration complete, the mouse is trying it out: move it around. Save it to the mouse, "
                                      "or discard it to keep the previous calibration."
                                    : "Calibration complete. Save it to the mouse, or discard it to keep the previous calibration.");
         gtk_widget_set_sensitive(c->save, TRUE);
@@ -246,7 +259,8 @@ void on_calibrate(GtkButton *, gpointer data)
     // (the Nyth wants slow circles, roccat-tools says so. it takes about 8 s there)
     const bool nyth = s->caps && std::strcmp(s->caps->family, "nyth") == 0;
     // (the Tyon takes pictures of the surface with its sensor and has to lie still for them)
-    const bool still = s->caps && std::strcmp(s->caps->family, "tyon") == 0;
+    // (and the first Kone holds still for five seconds while the kernel driver counts)
+    const bool still = s->caps && (std::strcmp(s->caps->family, "tyon") == 0 || std::strcmp(s->caps->family, "kone") == 0);
     auto *c = new calib_state;
     c->app = s;
     c->dev = s->dev;
