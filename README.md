@@ -202,7 +202,7 @@ Upstream Codebase (rossat-swarm) which this project is originally based on was m
 
 To give you a better perspective heres a rundown of my dedication in regards to this project :
 - Purchasing alot of different models of whatever Roccat peripherals I am able to find
-  - I don't want to ship garbage, I dont trust my own spaghetti code and trust generated one even less, hence why I put great effort into testing against real hardware. (see list below)
+  - I don't want to ship garbage, I dont trust my own spaghetti code and trust generated one even less, hence why I put great effort into testing against real hardware. (see list above)
 - Sanity checking new code and changes (both mine and generated ones)
   - Reading a language you dont know doesnt bring the ability to understand it, since I do have some prior experience coding in C++ I would consider myself capable of judgine new code and changes fairly well. 
   - I try my best at making sure code doesnt look trash before commiting with the usual occasional exceptions where I might only skimp over code briefly such as : 
