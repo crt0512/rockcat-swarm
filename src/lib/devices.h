@@ -140,6 +140,9 @@ struct device_desc {
     // a device hidraw alone cant talk to (the first Kone) brings its own door: it gets the opened hidraw node and its path
     // and hands back what the library should talk to instead. nullptr from it = cant be opened
     std::unique_ptr<transport> (*door)(std::unique_ptr<transport> hid, const char *path) = nullptr;
+    // the device says what happens (profile, dpi, Easy-Shift) on another interface than the one with the feature reports
+    // (the Kain: report 03 on interface 2). rockcat_poll_event reads that node then. -1 = the node we talk to
+    int event_interface = -1;
 };
 
 // a family in a file of its own adds its devices from there, at file scope:

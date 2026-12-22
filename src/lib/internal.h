@@ -30,6 +30,8 @@ struct rockcat_device {
     // interface 3), and when the last frame went out there
     std::unique_ptr<transport> side;
     long long side_last_ms = 0;
+    // the node events come from when that isnt io (device_desc::event_interface), opened on the first poll
+    std::unique_ptr<transport> events;
     // a calibration that takes several calls keeps its notes here (the Tyon sensor and paddle), what is what is the familys business
     int cal[12] = {};
     // what a family dims frames from the pc by on top of what the device does itself (Ryos MK FX: the part of the

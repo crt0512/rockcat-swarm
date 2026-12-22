@@ -767,6 +767,7 @@ void run_keyboard(rockcat_engine *e)
             mono = single || one_colour(dev->desc->caps);
             grey = single || grey_levels(dev->desc->caps);
             board.grey = grey;
+            board.on_off = mono && !grey;
             // (a keyboard with a few big lights shows music the way a mouse does, it has no keys to build bars from)
             const light_zone *zones = dev->desc->keyboard ? dev->desc->keyboard->zones : nullptr;
             board.mouse = !dev->desc->keyboard || one || zones;

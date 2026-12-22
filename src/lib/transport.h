@@ -37,6 +37,10 @@ void hid_backend_exit();
 std::vector<hid_node> hid_nodes(uint16_t vid);
 // report ids the node declares in its descriptor, empty if it cant be opened or read
 std::vector<uint8_t> hid_report_ids(const std::string &path);
+// the same, only those a Feature item uses (the ones a control report can be)
+std::vector<uint8_t> hid_feature_report_ids(const std::string &path);
+// the sysfs path of the usb device the node belongs to: nodes with the same one are interfaces of one device. "" if unknown
+std::string hid_usb_device(const std::string &path);
 std::unique_ptr<transport> transport_open_hid(const std::string &path);
 // the hidraw node of another interface of the same usb device as the node at path, "" if there is none (or not on linux)
 std::string hid_sibling(const std::string &path, int interface_number);

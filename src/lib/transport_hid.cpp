@@ -101,21 +101,25 @@ static std::vector<unsigned char> sysfs_descriptor(const std::string &path)
     return desc;
 }
 
-std::vector<uint8_t> hid_report_ids(const std::string &path)
+// every report id the descriptor declares, and the ones of them a Feature item uses
+static void report_ids(const std::string &path, std::vector<uint8_t> *all, std::vector<uint8_t> *feature)
 {
-    std::vector<uint8_t> ids;
     std::vector<unsigned char> desc = sysfs_descriptor(path);
     if (desc.empty()) {
         hid_device *h = hid_open_path(path.c_str());
         if (!h)
-            return ids;
+            return;
         desc.resize(HID_API_MAX_REPORT_DESCRIPTOR_SIZE);
         int got = hid_get_report_descriptor(h, desc.data(), desc.size());
         hid_close(h);
         desc.resize(got > 0 ? static_cast<size_t>(got) : 0);
     }
+    auto add = [](std::vector<uint8_t> *to, uint8_t id) {
+        if (to && std::find(to->begin(), to->end(), id) == to->end())
+            to->push_back(id);
+    };
     const int len = static_cast<int>(desc.size());
-    // global item "Report ID" is encoded as 0x85 <id>
+    int current = -1; // the report id the items below belong to
     for (int i = 0; i < len;) {
         unsigned char prefix = desc[i];
         if (prefix == 0xfe) { // long item
@@ -127,12 +131,48 @@ std::vector<uint8_t> hid_report_ids(const std::string &path)
         int size = prefix & 0x03;
         if (size == 3)
             size = 4;
-        if ((prefix & 0xfc) == 0x84 && size == 1 && i + 1 < len &&
-            std::find(ids.begin(), ids.end(), desc[i + 1]) == ids.end())
-            ids.push_back(desc[i + 1]);
+        // global item "Report ID" is 0x85 <id>, main item "Feature" is 0xb0 to 0xb3
+        if ((prefix & 0xfc) == 0x84 && size == 1 && i + 1 < len) {
+            current = desc[i + 1];
+            add(all, desc[i + 1]);
+        } else if ((prefix & 0xfc) == 0xb0 && current >= 0) {
+            add(feature, static_cast<uint8_t>(current));
+        }
         i += 1 + size;
     }
+}
+
+std::vector<uint8_t> hid_report_ids(const std::string &path)
+{
+    std::vector<uint8_t> ids;
+    report_ids(path, &ids, nullptr);
     return ids;
+}
+
+std::vector<uint8_t> hid_feature_report_ids(const std::string &path)
+{
+    std::vector<uint8_t> ids;
+    report_ids(path, nullptr, &ids);
+    return ids;
+}
+
+// /sys/class/hidraw/hidrawN/device is the hid device, two levels up is the usb device (".../2-8.3.2")
+std::string hid_usb_device(const std::string &path)
+{
+    const size_t slash = path.rfind('/');
+    const std::string link = "/sys/class/hidraw/" + (slash == std::string::npos ? path : path.substr(slash + 1)) + "/device";
+    char *real = realpath(link.c_str(), nullptr);
+    if (!real)
+        return "";
+    std::string dev(real);
+    std::free(real);
+    for (int up = 0; up < 2; ++up) {
+        const size_t at = dev.rfind('/');
+        if (at == std::string::npos)
+            return "";
+        dev.resize(at);
+    }
+    return dev;
 }
 
 std::unique_ptr<transport> transport_open_hid(const std::string &path)

@@ -26,6 +26,7 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 - [x] **Kone Pure Military** - `1E7D:2DBF`, no Swarm module - tested, firmware 1.12. (green)
 - [x] **Kone EMP** - `1E7D:2E24`, module `KONE_EMP` v1.0624 (3.2 MB) - tested, firmware 1.17. All 4 LEDs can be controlled when saving them to the mouse, lighting engine can only do one color per side live, would need firmware mod to fix.
 - [x] **Kone** (the first one) - `1E7D:2CED`, no Swarm module - tested, firmware 1.41. goes through the kernels `hid-roccat-kone`, you have to be in the `input` group
+- [x] **Kain 120 AIMO** - `1E7D:2D5C`, module `KAIN` v1.0015 (2.4 MB) - tested, firmware 1.15 (gray) - no macros yet
 
 ### Keyboard
 
@@ -53,6 +54,7 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 - [x] **Kone Pure** - `1E7D:2DBE`, no Swarm module - untested, sibling of the tested Military, same reports (only the settings layout is shuffled a bit). the Kone Pure Color is this one in other colours, same id
 - [x] **Kone Pure Optical** - `1E7D:2DB4`, no Swarm module - untested, same reports as the tested Military, the dpi is seven fixed steps
 - [x] **Kone Pure Optical Black** - `1E7D:2DC2`, no Swarm module - untested, roccat-tools runs it with the Military code so its the tested one as far as the reports go
+- [x] **Kain 100 AIMO** - `1E7D:2D00`, module `KAIN` v1.0016 (2.4 MB) - untested, same class in the Swarm monitor as the tested 120, only the dpi goes through the table the monitor has for its sensor (200 to 8500)
 
 ### Keyboard
 
@@ -130,8 +132,6 @@ Most in here are of the very new ish types of devices made by Roccat in cooperat
 - [ ] **Burst Pro** - `1E7D:2DE1`, module `BURST` v1.0011 (2.4 MB)
 - [ ] **Burst Pro Air** - `1E7D:2CA6`, module `BURST_PRO_AIR` v1.0014 (6.7 MB)
 - [ ] **Burst Pro Air** - `1E7D:2CAB`, module `BURST_PRO_AIR` v1.0014 (6.7 MB)
-- [ ] **Kain 100 AIMO** - `1E7D:2D00`, module `KAIN` v1.0016 (2.4 MB)
-- [ ] **Kain 120 AIMO** - `1E7D:2D5C`, module `KAIN` v1.0015 (2.4 MB)
 - [ ] **Kain 200 AIMO** - `1E7D:2D5F`, module `KAIN_200` v1.0018 (2.0 MB)
 - [ ] **Kain 200 AIMO** - `1E7D:2D60`, module `KAIN_200` v1.0018 (2.0 MB)
 - [ ] **Kone Air** - `1E7D:AFC9`, module `KONE_AIR` v1.0005 (0.4 MB)

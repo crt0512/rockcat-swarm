@@ -42,6 +42,10 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="319c", MODE="0660
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3264", MODE="0660", TAG+="uaccess"
 # ROCCAT Isku+
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="31e2", MODE="0660", TAG+="uaccess"
+# ROCCAT Kain 120 AIMO
+KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2d5c", MODE="0660", TAG+="uaccess"
+# ROCCAT Kain 100 AIMO
+KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2d00", MODE="0660", TAG+="uaccess"
 # ROCCAT Kone
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2ced", MODE="0660", TAG+="uaccess"
 # ROCCAT Kone AIMO
@@ -116,10 +120,6 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2de1", MODE="0660
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2ca6", MODE="0660", TAG+="uaccess"
 # ROCCAT Burst Pro Air
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2cab", MODE="0660", TAG+="uaccess"
-# ROCCAT Kain 100 AIMO
-KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2d00", MODE="0660", TAG+="uaccess"
-# ROCCAT Kain 120 AIMO
-KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2d5c", MODE="0660", TAG+="uaccess"
 # ROCCAT Kain 200 AIMO
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2d5f", MODE="0660", TAG+="uaccess"
 # ROCCAT Kain 200 AIMO

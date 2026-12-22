@@ -45,8 +45,6 @@ The rest of this is a head start for whoever picks one up, NOT checked.
 | Burst Core            | `2de6`         | mouse      | `config/burst/`            |
 | Burst Pro             | `2de1`         | mouse      | `config/burst/`            |
 | Burst Pro Air         | `2ca6`, `2cab` | mouse      | `config/burst/`            |
-| Kain 100              | `2d00`         | mouse      | `config/kain/`             |
-| Kain 120              | `2d5c`         | mouse      | `config/kain/`             |
 | Kain 200              | `2d5f`, `2d60` | mouse      | `config/kain/`             |
 | Kone Air              | `afc9`, `afca` | mouse      | `kone_air_device_c`        |
 | Pure Air              | `2ccc`, `3c6e` | mouse      | `pure_air_device_c`        |
@@ -65,7 +63,7 @@ The rest of this is a head start for whoever picks one up, NOT checked.
 - Kone Pure Ultra: module is `2DD2.dll`
 - Classes of the ones that only have a folder in the table
   - Burst: `burst_pro_air_device_c`
-  - Kain: `kain_100_device_c`, `kain_120_device_c`, `kain_200_device_c`
+  - Kain: `kain_100_device_c` and `kain_120_device_c` on `kain_base_c` (their own family now, see [kain.md](kain.md)), `kain_200_device_c` on `kain_200_base_c`, its own thing
   - Khan AIMO: `khan_aimo_device_c`
   - Syn: `syn_pro_air_device_c`, `syn_max_air_device_c`
 - Elo 7.1 USB: has a C-Media sound chip, so `cmedia_device_c` probably belongs to it too

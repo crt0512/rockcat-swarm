@@ -306,8 +306,10 @@ void legacy_effect(const rockcat_profile *p, int *effect, int *engine)
     if (caps.carrier_effect >= 0 && e == caps.carrier_effect) {
         uint8_t picked = static_cast<uint8_t>(e);
         rockcat_engine_effect_load(p->desc->pid, static_cast<uint8_t>(p->index), &picked);
-        // nothing remembered (the default that comes back is the Kone's) or something this device cant do: then its just the carrier
-        if (in_mask(caps.effects, picked))
+        // nothing remembered (the default that comes back is the Kone's) or something this device cant do: then its just the
+        // carrier. a device that has AIMO among its effects (Kain) would otherwise read "fully lit, nothing remembered" as AIMO
+        const bool remembered = kept_number(p, "engine_effect") >= 0 || caps.carrier_effect == ROCKCAT_EFFECT_AIMO;
+        if (remembered && in_mask(caps.effects, picked))
             e = picked;
         // on a Kone AIMO the carrier always means "the pc draws". elsewhere the carrier can be a plain effect of the
         // device too (fully lit on a Kova), then it depends on what was remembered
@@ -543,8 +545,19 @@ int rockcat_poll_event(rockcat_device *dev, rockcat_event *ev, int timeout_ms)
     if (!dev || !dev->io || !ev)
         return ROCKCAT_ERR_ARGUMENT;
     *ev = rockcat_event{ROCKCAT_EVENT_NONE, 0, 0};
+    transport *from = dev->io.get();
+    // a real node whose events come out of a sibling. a recording or a pretend device has one door for everything
+    if (dev->desc && dev->desc->event_interface >= 0 && std::strncmp(dev->info.path, "/dev/", 5) == 0) {
+        if (!dev->events) {
+            const std::string path = hid_sibling(dev->info.path, dev->desc->event_interface);
+            if (!path.empty())
+                dev->events = transport_open_hid(path);
+        }
+        if (dev->events)
+            from = dev->events.get();
+    }
     uint8_t in[64];
-    int n = dev->io->read(in, sizeof in, timeout_ms);
+    int n = from->read(in, sizeof in, timeout_ms);
     if (n <= 0)
         return n;
     if (dev->desc)

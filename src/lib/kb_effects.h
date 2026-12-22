@@ -23,6 +23,7 @@ struct kb_board {
     bool strips = false;             // light strips side by side under the keys (Horde AIMO), x is all they differ in
     bool silent = false;             // the device says nothing when it is used (a mouse): it never goes idle, nothing would wake it
     bool grey = false;               // one colour with levels (Sova MK): only how bright counts, so ramps go by brightness
+    bool on_off = false;             // every key only lit or dark (Ryos MK Pro): anything dimmed ends up dark
 };
 
 // effects a keyboard has itself that the pc can draw the same way. the engine offers them next to its own, so the board

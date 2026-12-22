@@ -76,6 +76,13 @@ std::vector<rockcat_device_info> scan_raw_now()
 std::vector<rockcat_device_info> scan_now(const std::vector<rockcat_device_info> &raw)
 {
     std::vector<rockcat_device_info> found, fallback;
+    // a matching node, whether the probe report is a feature report on it, and which usb device it belongs to
+    struct hit {
+        size_t at;
+        bool feature;
+        std::string usb;
+    };
+    std::vector<hit> hits;
     // neither a recording nor a simulated device has a report descriptor to look at
     const bool all_pretend = env("ROCKCAT_REPLAY") || env("ROCKCAT_SIM");
     for (rockcat_device_info info : raw) {
@@ -93,12 +100,31 @@ std::vector<rockcat_device_info> scan_now(const std::vector<rockcat_device_info>
         std::vector<uint8_t> ids;
         if (!replay)
             ids = hid_report_ids(info.path);
-        if (replay || std::find(ids.begin(), ids.end(), m->probe_report) != ids.end())
+        if (replay || std::find(ids.begin(), ids.end(), m->probe_report) != ids.end()) {
+            if (!replay) {
+                const std::vector<uint8_t> feature = hid_feature_report_ids(info.path);
+                hits.push_back({found.size(), std::find(feature.begin(), feature.end(), m->probe_report) != feature.end(),
+                                hid_usb_device(info.path)});
+            }
             found.push_back(info);
-        else if (info.interface_number == 0)
+        } else if (info.interface_number == 0) {
             fallback.push_back(info);
+        }
     }
-    return found.empty() ? fallback : found;
+    // the probe report id can also turn up as an input report on another interface (the Kain 120: report 4 is the mouse
+    // on its keyboard interface and the control report on interface 3). where one node of a usb device has it as a
+    // feature report, the others of that device that only have it some other way are not the device a second time
+    std::vector<bool> drop(found.size(), false);
+    for (const hit &h : hits)
+        if (!h.feature && !h.usb.empty())
+            for (const hit &o : hits)
+                if (o.feature && o.usb == h.usb)
+                    drop[h.at] = true;
+    std::vector<rockcat_device_info> kept;
+    for (size_t i = 0; i < found.size(); ++i)
+        if (!drop[i])
+            kept.push_back(found[i]);
+    return kept.empty() ? fallback : kept;
 }
 
 // what /dev has in hidraw nodes right now: the name, inode and change time of each, and the pretend devices plugged in.

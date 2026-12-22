@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -1019,6 +1020,9 @@ struct kb_fx {
     int effect = ROCKCAT_EFFECT_OFF;
     // the equalizer on a mouse: how loud, as the lights show it (following the music at the speed of its fade)
     double shown_level = 0;
+    // the equalizer: since when nothing has been heard (-1 = something plays), and when the last new sound came in
+    double quiet_since = -1;
+    std::chrono::steady_clock::time_point heard_at{};
     std::map<std::string, int> opt;
     // ripple
     struct ring {
@@ -1263,10 +1267,18 @@ bool hear(kb_fx *fx, double *loud)
     }
     std::lock_guard<std::mutex> g(fx->ears->lock);
     // frames come faster than sound does, without anything new the last that was heard still counts
+    const auto now = std::chrono::steady_clock::now();
     if (fx->ears->chunks != fx->heard_chunk) {
         std::copy(fx->ears->band, fx->ears->band + BANDS, fx->heard);
         fx->heard_chunk = fx->ears->chunks;
         fx->ears->taken = true;
+        fx->heard_at = now;
+    } else if (now - fx->heard_at > std::chrono::milliseconds(500)) {
+        // a chunk is 23 ms of sound. none for half a second: the sound server stopped sending (a sink that went to
+        // sleep), and then the last chunk is not what is playing now, silence is
+        std::fill(fx->heard, fx->heard + BANDS, 0);
+        *loud = 0;
+        return true;
     }
     *loud = fx->ears->loud;
     return true;
@@ -1881,11 +1893,28 @@ void kb_fx_render(kb_fx *fx, const kb_board &b, double t, double dt, rockcat_col
         // how long a key takes from background to bar and back, so a bar that hovers around a key does not make it
         // flicker. 0 = there at once, 20 = a whole second
         const double fade = fx->o("fade") * 0.05, step = fade > 0 ? dt / fade : 1;
+        // a board whose keys are only lit or dark (Ryos MK Pro): a dimmed background is no background there, the engine
+        // turns anything under about half off. so the background is the whole board lit while nothing plays and dark
+        // while the bars run, a second of quiet before it comes back so a pause in a song does not flash it on. a
+        // background brightness of 0 keeps it dark
+        double top_band = 0;
+        for (int i = 0; i < BANDS; ++i)
+            top_band = std::max(top_band, band[i] * gain);
+        if (top_band > 0.03 || loud > 0.01)
+            fx->quiet_since = -1;
+        else if (fx->quiet_since < 0)
+            fx->quiet_since = t;
+        const bool resting = fx->quiet_since >= 0 && t - fx->quiet_since > 1.0;
+        auto background = [&](size_t k) {
+            if (!b.on_off)
+                return base_of(fx, b, k);
+            return resting && fx->o("base_level") > 0 ? rgb{1, 1, 1} : rgb{0, 0, 0};
+        };
         for (int i = 0; i < b.leds && !volume_only; ++i) {
             size_t k = static_cast<size_t>(i);
             if (b.x[k] < 0)
                 continue;
-            rgb c = base_of(fx, b, k);
+            rgb c = background(k);
             double at = clamp01(b.x[k]) * (BANDS - 1);
             int lo = static_cast<int>(at);
             double v = clamp01((band[lo] + (band[std::min(BANDS - 1, lo + 1)] - band[lo]) * (at - lo)) * gain);

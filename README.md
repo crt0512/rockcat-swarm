@@ -19,7 +19,7 @@ You don't need this most likely, this is for Linux, the original drivers still w
 
 ## What works
 
-TLDR: 56 devices, 18 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into tested and working, assumed to work (siblings of tested ones), might work, basics might work and todo.
+TLDR: 58 devices, 19 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into tested and working, assumed to work (siblings of tested ones), might work, basics might work and todo.
 
 **Tested on a real hardware :**
 
@@ -41,10 +41,10 @@ TLDR: 56 devices, 18 of them tried on real hardware here so far. The full list i
 - Kone EMP (`1e7d:2e24`)
 - Suora FX (`1e7d:3246`)
 - Kone, the first one from 2007/2008 (`1e7d:2ced`) -> needs you to be in the `input` group.
+- Kain 120 AIMO (`1e7d:2d5c`) -> no macros yet, the Kain 100 should work too
 
 **Soon to be tested/supported** (I made bad financial decissions) **:**
 - Mice
-    - Kain 120 Aimo
     - Kone AIMO (not the remaster, want to make sure it talks 1:1 the same as the remaster)
 - Keyboards
     - Valo (their first Keyboard from 2009)

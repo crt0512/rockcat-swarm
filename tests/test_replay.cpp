@@ -3209,6 +3209,90 @@ static int suora_fx_checks(const char *file)
     return failures ? 1 : 0;
 }
 
+// the Kain 120: a real one read out (firmware 1.15), the button slots both ways, and the events it sent while its buttons
+// got pressed one by one (docs/protocol/kain.md)
+static int kain_checks(const char *file)
+{
+    int failures = 0;
+    rockcat_device_info info;
+    std::unique_ptr<transport> rep = transport_replay(file, &info);
+    if (!rep)
+        return fail("cant read the recording");
+    rockcat_device *dev = device_from_transport(std::move(rep), info);
+    rockcat_profile *real[5] = {};
+    for (int i = 0; i < 5; ++i)
+        CHECK(rockcat_profile_read(dev, i, &real[i]) == ROCKCAT_OK && real[i]);
+    CHECK(rockcat_replay_verdict(dev, 1) == ROCKCAT_OK);
+    rockcat_close(dev);
+    int x = 0, y = 0, v = -1;
+    rockcat_assignment a{};
+    rockcat_color c{};
+    if (real[0]) {
+        // the profile somebody had changed: 1500 5400 2650 2650 3700, blue lights, fully lit
+        CHECK(rockcat_profile_get_dpi(real[0], 1, &x, &y, nullptr) == ROCKCAT_OK && x == 5400 && y == 5400);
+        CHECK(rockcat_profile_get_int(real[0], ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_FULLY_LIT);
+        CHECK(rockcat_profile_get_led(real[0], 1, &c, nullptr) == ROCKCAT_OK && c.a == 255 && c.r == 0x00 && c.g == 0x0b && c.b == 0xff);
+    }
+    if (real[1]) {
+        // factory: 400 800 1200 1600 3200, 800 picked, 1000 Hz, roccat blue, colour wave
+        CHECK(rockcat_profile_get_dpi(real[1], 4, &x, &y, nullptr) == ROCKCAT_OK && x == 3200);
+        CHECK(rockcat_profile_get_int(real[1], ROCKCAT_SET_DPI_ACTIVE, &v) == ROCKCAT_OK && v == 1);
+        CHECK(rockcat_profile_get_int(real[1], ROCKCAT_SET_POLLING_HZ, &v) == ROCKCAT_OK && v == 1000);
+        CHECK(rockcat_profile_get_int(real[1], ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_COLORWAVE);
+        CHECK(rockcat_profile_get_led(real[1], 0, &c, nullptr) == ROCKCAT_OK && c.r == 0x00 && c.g == 0x48 && c.b == 0xff);
+        CHECK(rockcat_profile_get_input(real[1], 0, 5, &a) == ROCKCAT_OK && a.type == ROCKCAT_BT_BROWSER_FORWARD);
+        CHECK(rockcat_profile_get_input(real[1], 0, 7, &a) == ROCKCAT_OK && a.type == ROCKCAT_BT_DPI_CYCLE);
+        CHECK(rockcat_profile_get_input(real[1], 1, 0, &a) == ROCKCAT_OK && a.type == ROCKCAT_BT_UNUSED);
+        // a shortcut goes in as [00 key hid-modifiers 06], the media keys only tell the pc and get refused
+        const rockcat_assignment copy{ROCKCAT_BT_SHORTCUT, ROCKCAT_MOD_CTRL | ROCKCAT_MOD_SHIFT, 0x06};
+        CHECK(rockcat_profile_set_input(real[1], 0, 5, &copy) == ROCKCAT_OK);
+        CHECK(rockcat_profile_get_input(real[1], 0, 5, &a) == ROCKCAT_OK && a.type == ROCKCAT_BT_SHORTCUT &&
+              a.param1 == (ROCKCAT_MOD_CTRL | ROCKCAT_MOD_SHIFT) && a.param2 == 0x06);
+        const rockcat_assignment play{ROCKCAT_BT_PLAY_PAUSE, 0, 0};
+        CHECK(rockcat_profile_set_input(real[1], 0, 5, &play) != ROCKCAT_OK);
+        const rockcat_assignment shift{ROCKCAT_BT_EASYSHIFT, 0, 0};
+        CHECK(rockcat_profile_set_input(real[1], 0, 6, &shift) == ROCKCAT_OK);
+        // the blob is a little header and then settings and buttons, so the buttons are the last 0x45 bytes
+        std::vector<uint8_t> raw(512);
+        const int n = rockcat_profile_export(real[1], raw.data(), raw.size());
+        CHECK(n > 0x3f + 0x45 && n <= static_cast<int>(raw.size()));
+        if (n > 0x3f + 0x45 && n <= static_cast<int>(raw.size())) {
+            const uint8_t *b = raw.data() + n - 0x45;
+            CHECK(b[3 + 4 * 5] == 0x00 && b[4 + 4 * 5] == 0x06 && b[5 + 4 * 5] == 0x03 && b[6 + 4 * 5] == 0x06);
+            CHECK(b[5 + 4 * 6] == 0x01 && b[6 + 4 * 6] == 0x0a);
+        }
+    }
+    for (rockcat_profile *p : real)
+        rockcat_profile_free(p);
+
+    const device_desc *desc = device_find(ROCKCAT_VID, 0x2d5c);
+    CHECK(desc && desc->event_interface == 2);
+    if (desc) {
+        struct seen {
+            std::vector<uint8_t> in;
+            rockcat_event_type type;
+            int value, pressed;
+        };
+        const seen events[] = {
+            {{0x03, 0x00, 0xb0, 0x03, 0x00, 0x00, 0x00, 0x00}, ROCKCAT_EVENT_CHANGED, 3, 0},
+            {{0x03, 0x00, 0x20, 0x04, 0x00, 0x00, 0x00, 0x00}, ROCKCAT_EVENT_CHANGED, 4, 0},
+            {{0x03, 0x00, 0xee, 0x00, 0xc7, 0x00, 0x00, 0x00}, ROCKCAT_EVENT_EASYSHIFT, 0, 1},
+            {{0x03, 0x00, 0xee, 0x00, 0xe7, 0x00, 0x00, 0x00}, ROCKCAT_EVENT_EASYSHIFT, 0, 0},
+            {{0x03, 0x00, 0xf0, 0x04, 0x06, 0x01, 0x00, 0x00}, ROCKCAT_EVENT_HOST_ACTION, 0x04, 1},
+            {{0x03, 0x00, 0xf1, 0x02, 0x06, 0x00, 0x00, 0x00}, ROCKCAT_EVENT_HOST_ACTION, 0x102, 0},
+        };
+        for (const seen &e : events) {
+            rockcat_event ev{};
+            CHECK(desc->family->decode_event(e.in.data(), static_cast<int>(e.in.size()), &ev) && ev.type == e.type &&
+                  ev.value == e.value && ev.pressed == e.pressed);
+        }
+    }
+    // the Kain 100 counts its dpi through a table, 200 to 8500 in steps of 100
+    const device_desc *hundred = device_find(ROCKCAT_VID, 0x2d00);
+    CHECK(hundred && hundred->caps.dpi_min == 200 && hundred->caps.dpi_max == 8500 && hundred->caps.input_count == 8);
+    return failures ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
     own_config config;
@@ -3249,6 +3333,8 @@ int main(int argc, char **argv)
         return argc > 2 ? skeltr_checks(argv[2]) : fail("skeltr needs the recording");
     if (mode == "isku")
         return isku_checks();
+    if (mode == "kain")
+        return argc > 2 ? kain_checks(argv[2]) : fail("kain needs the recording");
     if (mode == "kone-og")
         return kone_og_checks();
     if (mode == "kone-og-real")
