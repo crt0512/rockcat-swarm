@@ -478,15 +478,40 @@ void disconnect(app_state *s, const char *why)
     set_controls_sensitive(s, false);
 }
 
+// back to how the window looks with nothing plugged in: no name, no picture, no pages of a device that isnt there
+static void show_no_device(app_state *s)
+{
+    s->caps = nullptr;
+    std::memset(&s->info, 0, sizeof s->info);
+    view_free(s->view);
+    s->view = nullptr;
+    side_panel_free(s->side);
+    s->side = nullptr;
+    keyboard_free(s->kb);
+    s->kb = nullptr;
+    gtk_label_set_text(GTK_LABEL(s->device_label), "NO DEVICE");
+    show_device_icon(s, -1);
+    build_pages(s);
+    set_controls_sensitive(s, false);
+    set_status(s, "Plug in a ROCCAT device (rockcat-cli list says which ones work)", nullptr);
+}
+
 // after every look for devices: connects when there is something to connect to and nothing connected
 static void after_scan(app_state *s)
 {
+    // the device on screen is not in the list any more: unplugged. while the window just sits there nothing gets read
+    // or written, so no failing call says so, the list is the only one who knows
+    if (s->dev && s->listed.find(std::string(s->info.path) + "\n") == std::string::npos) {
+        disconnect(s, "Device disconnected");
+        show_no_device(s);
+    }
     // a tab of a device we cant talk to is showing on purpose, no s->dev is fine then. unless it got unplugged
     if (s->unsupported_pid) {
         if (s->listed.find(s->unsupported_path + "\n") != std::string::npos)
             return;
         s->unsupported_pid = 0;
         s->unsupported_path.clear();
+        show_no_device(s);
     }
     if (!s->dev && !s->listed.empty())
         connect_device(s);

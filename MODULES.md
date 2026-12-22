@@ -19,6 +19,8 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 ### Mouse
 
 - [x] **Kova** - `1E7D:2CEE`, module `KOVA` v1.2123 (3.7 MB) - tested, firmware 1.18 (gray)
+- [x] **Kova** - `1E7D:2CEF`, module `KOVA` v1.2123 (3.7 MB) - tested, same as above (white)
+- [x] **Kova AIMO** - `1E7D:2CF2`, module `KOVA_AIMO` v1.0017 (1.5 MB) - tested
 - [x] **Kone AIMO Remastered** - `1E7D:2E2C`, module `KONE_AIMO` v1.0009 (1.4 MB) - tested, firmware 1.05 (by upstream, and here since the fork: macros were broken until then)
 - [x] **Lua** - `1E7D:2C2E`, no Swarm module - settings get through on a real one, the mouse cant be read afaik, does what it should when configured from PC though.
 - [x] **Nyth** - `1E7D:2E7C`, module `NYTH` v1.7124 (6.2 MB) - tested, firmware 1.38 (black)
@@ -44,9 +46,8 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 
 ### Mouse
 
-- [x] **Kova** - `1E7D:2CEF`, module `KOVA` v1.2123 (3.7 MB) - untested, same mouse as the tested gray one in white
 - [x] **Kova** - `1E7D:2CF0`, module `KOVA` v1.2123 (3.7 MB) - untested, same mouse as the tested gray one in black
-- [x] **Kova AIMO** - `1E7D:2CF2`, module `KOVA_AIMO` v1.0017 (1.5 MB) - untested, another colour of the tested black one
+
 - [x] **Kova AIMO** - `1E7D:2CF3`, module `KOVA_AIMO` v1.0017 (1.5 MB) - untested, another colour of the tested black one
 - [x] **Kone AIMO** - `1E7D:2E27`, module `KONE_AIMO` v1.0135 (3.5 MB) - untested, the original of the Remastered
 - [x] **Nyth** - `1E7D:2E7D`, module `NYTH` v1.7124 (6.2 MB) - untested, same mouse as the tested black one in white
