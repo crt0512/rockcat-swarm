@@ -6,7 +6,7 @@ ROCCAT Swarm, but open source and on linux, because Turtle Beach kinda killed Sw
 
 ![alt text](docs/images/screenshot.png)
 
-This is a fork of [rossat-swarm](https://github.com/TheElevatedOne/rossat-swarm) by TheElevatedOne, who reverse engineered Swarm 1.9482 to get his Kone AIMO Remastered (mostly) working and then (fair enough) called it a day. 
+This was a fork of [rossat-swarm](https://github.com/TheElevatedOne/rossat-swarm) by TheElevatedOne, who reverse engineered Swarm 1.9482 to get his Kone AIMO Remastered (mostly) working and then (fair enough) called it a day. 
 
 The goal here is bigger: every device Swarm supported plus older ones it never did, in a UI that doesn't make you want to throw the mouse then bash your keyboard.
 
@@ -223,7 +223,7 @@ If you need help with repairs feel free to reach out, most of mine needed some c
 
 ## Credits and legal stuff
 
-- [TheElevatedOne](https://github.com/TheElevatedOne/rossat-swarm) wrote rossat-swarm, which this is forked from. The whole Kone AIMO Remastered protocol work is his (with exception of some fixes by my in regards to Macros)
+- [TheElevatedOne](https://github.com/TheElevatedOne/rossat-swarm) wrote the original rossat-swarm, which this is forked from. The whole Kone AIMO Remastered protocol work is his (with exception of some fixes by me in regards to Macros)
 - Not affiliated with ROCCAT or Turtle Beach in any way. No ROCCAT code is in here, the Swarm layout is rebuilt in GTK and the app icon is an original drawing.
 - The device pictures in `assets/roccat/` ARE ROCCATs, taken from Swarm, and they are not under the GPL like the rest. Where each one came from and how to build without them (`-DROCKCAT_ROCCAT_ASSETS=OFF`) is in [assets/roccat/ATTRIBUTION.md](assets/roccat/ATTRIBUTION.md). Rights holder and unhappy about it? Open an issue, they get removed.
 - License: [GPL-3.0-only](LICENSE) for everything except `assets/roccat/`.
