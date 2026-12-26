@@ -2262,6 +2262,34 @@ static int classic_checks()
             CHECK(rockcat_direct_end(dev) == ROCKCAT_OK);
         }
         CHECK(((caps->features & ROCKCAT_DIRECT_PAIRS) != 0) == emp);
+        if (emp) {
+            // the equalizer as a bar: one light on each side, both have to fill up with the volume
+            kb_board board;
+            board.leds = 2;
+            board.mouse = board.sides = true;
+            board.x = {0, 1};
+            board.y = {0.5, 0.5};
+            board.base.assign(2, rockcat_color{255, 1, 2, 200});
+            std::map<std::string, int> opt = kb_fx_options(0x2e24, 4, ROCKCAT_EFFECT_EQUALIZER);
+            opt["m_quiet"] = opt["m_loud"] = 0xff0000;
+            opt["m_floor"] = opt["m_rainbow"] = 0;
+            for (int style : {3, 4}) {
+                opt["m_style"] = style;
+                int before = -1;
+                for (double level : {0.0, 0.2, 0.45, 1.0}) {
+                    rockcat_color out[2];
+                    kb_fx *fx = kb_fx_new();
+                    kb_fx_pretend_sound(fx, level);
+                    kb_fx_setup(fx, ROCKCAT_EFFECT_EQUALIZER, opt);
+                    for (int i = 0; i < 300; ++i)
+                        kb_fx_render(fx, board, i * 0.03, 0.03, out);
+                    kb_fx_free(fx);
+                    CHECK(out[0].r == out[1].r && out[0].r > before);
+                    before = out[0].r;
+                }
+                CHECK(before == 255);
+            }
+        }
         if (m.macros) {
             rockcat_macro back;
             CHECK(rockcat_profile_get_macro(dev, p, 0, 3, &back) == ROCKCAT_OK && back.count == 2 && back.button == 3 && back.profile == m.profile);

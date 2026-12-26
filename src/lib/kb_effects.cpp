@@ -1853,7 +1853,8 @@ void kb_fx_render(kb_fx *fx, const kb_board &b, double t, double dt, rockcat_col
                     const bool two = mstyle == 4;
                     const double mine = !two ? level : b.x[k] < 0.4 ? lows : b.x[k] > 0.6 ? highs : std::max(lows, highs);
                     double &lit = fx->lit[k];
-                    if (zoned) {
+                    // (a light on each side has no way from back to front at all: each one is a whole bar by itself)
+                    if (zoned || b.sides) {
                         // two lights on top of each other are too few to go on and off as the bar passes: each one fills
                         // up over its part of the volume. m_split says how much the parts overlap or how far they are apart.
                         // music jumps from quiet to loud in no time, without a gap both mostly move at once.

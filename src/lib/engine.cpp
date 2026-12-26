@@ -773,6 +773,7 @@ void run_keyboard(rockcat_engine *e)
             board.mouse = !dev->desc->keyboard || one || zones;
             const int *borders = zones ? dev->desc->keyboard->borders : nullptr;
             board.strips = borders != nullptr;
+            board.sides = paired > 1;
             board.silent = !dev->desc->keyboard || dev->desc->no_key_events;
             lit.assign(static_cast<size_t>(board.leds), 0);
             board.x.assign(static_cast<size_t>(board.leds), -1);
