@@ -148,7 +148,7 @@ const layout SAVU = {0x2d5a, "savu", 0x80, 0x90, 16, 14, 2, 47, 45, 3, 7, 2, {0,
 const char *const EMP_INPUTS[11] = {"Left button", "Right button", "Middle button", "Side front", "Side back", "Tilt left",
                                     "Tilt right",  "Wheel up",     "Wheel down",    "Top front",  "Top back"};
 const char *const EMP_LIGHTS[4] = {"Left top", "Left bottom", "Right top", "Right bottom"};
-// Swarms colours (kone_emp.dll FUN_6c1309f0). the firmware has its own version of each at 962c, dimmed to look right on the leds
+// Swarms colours (kone_emp.dll FUN_6c1309f0). the firmware has its own version of each at 962c (EMP_FW_PALETTE)
 constexpr uint8_t EMP_PALETTE[30][3] = {
     {0xb3, 0x00, 0x00}, {0xff, 0x00, 0x00}, {0xff, 0x47, 0x00}, {0xff, 0x6a, 0x00}, {0xff, 0x9d, 0x47}, {0xf8, 0xe8, 0x00},
     {0xf6, 0xff, 0x4e}, {0xc9, 0xff, 0x4e}, {0xa5, 0xff, 0x4e}, {0x84, 0xff, 0x4e}, {0x00, 0xff, 0x00}, {0x00, 0xcf, 0x37},
@@ -168,6 +168,52 @@ const layout EMP = {0x2e24, "kone-emp", 0x80, 0x90, 41, 39, 2, 71, 69, 3, 11, 2,
                     18, 0x0f, -1, -1,
                     4, 23, 4, 19, 4, -1, true, EFFECT_BYTE, 21, 22, 20, -1, EMP_SETTINGS, nullptr, EMP_TYPES, EMP_INPUTS, EMP_LIGHTS,
                     12, 1, 0x1e, 3, EMP_PALETTE};
+// what the firmware really sends to the leds for each palette entry (962c)
+constexpr uint8_t EMP_FW_PALETTE[30][3] = {
+    {0x50, 0x00, 0x00}, {0xff, 0x00, 0x00}, {0xc8, 0x1e, 0x00}, {0xc8, 0x46, 0x00}, {0xc8, 0x50, 0x14}, {0xff, 0xc8, 0x00},
+    {0xff, 0xc8, 0x28}, {0xe6, 0xff, 0x1e}, {0xb4, 0xff, 0x14}, {0x96, 0xff, 0x14}, {0x00, 0xff, 0x00}, {0x50, 0xff, 0x32},
+    {0x32, 0xb4, 0x1e}, {0x0a, 0xdc, 0x50}, {0x19, 0xe6, 0x64}, {0x64, 0xf0, 0xb4}, {0x32, 0xff, 0xc8}, {0x32, 0x82, 0xc8},
+    {0x37, 0x64, 0xc8}, {0x0a, 0x50, 0xc8}, {0x0a, 0x28, 0xff}, {0x02, 0x14, 0xff}, {0x00, 0x00, 0x64}, {0x32, 0x02, 0xc8},
+    {0x64, 0x00, 0xff}, {0x96, 0x14, 0xff}, {0xf0, 0x78, 0xff}, {0xc8, 0x00, 0x82}, {0xfa, 0x0a, 0xb4}, {0xff, 0x02, 0x32}};
+
+// the leds of the Kone EMP, matched by eye on a real one (2026-12-23): the pwm is linear (0 to 255, firmware 351a), but one
+// step of green is about 36 times as bright as one of blue, and one of red about 14 times. green 1 next to full blue
+// already looks light blue, green 16 mint, and the firmwares own blue 0a28ff mint as well. white came out as 1207ff, cyan
+// as 0007ff, magenta as 1200ff. so a colour from the screen (srgb) goes linear, gets divided by that, and is scaled
+// back so its brightest channel keeps its value: pure colours and the brightness stay what they were
+constexpr double EMP_GAIN[3] = {14.0, 36.0, 1.0};
+constexpr double EMP_GAMMA = 2.2;
+
+rockcat_color emp_to_leds(rockcat_color c)
+{
+    const uint8_t in[3] = {c.r, c.g, c.b};
+    const int top = std::max({c.r, c.g, c.b});
+    if (!top)
+        return c;
+    double lin[3], most = 0;
+    for (int k = 0; k < 3; ++k) {
+        lin[k] = std::pow(in[k] / 255.0, EMP_GAMMA) / EMP_GAIN[k];
+        most = std::max(most, lin[k]);
+    }
+    auto out = [&](int k) { return static_cast<uint8_t>(std::lround(top * lin[k] / most)); };
+    return rockcat_color{c.a, out(0), out(1), out(2)};
+}
+
+// the other way: what a colour on the leds looks like on the screen
+rockcat_color emp_from_leds(rockcat_color c)
+{
+    const uint8_t in[3] = {c.r, c.g, c.b};
+    const int top = std::max({c.r, c.g, c.b});
+    if (!top)
+        return c;
+    double lin[3], most = 0;
+    for (int k = 0; k < 3; ++k) {
+        lin[k] = in[k] * EMP_GAIN[k];
+        most = std::max(most, lin[k]);
+    }
+    auto out = [&](int k) { return static_cast<uint8_t>(std::lround(top * std::pow(lin[k] / most, 1.0 / EMP_GAMMA))); };
+    return rockcat_color{c.a, out(0), out(1), out(2)};
+}
 
 // Kone Pure Owl-Eye: the EMP layout with one light and the Kone Pure buttons. Swarm monitor class kone_pure_owl_eye_device_c
 // (settings 0x23, buttons 0x3b, halves macros) and module kone_pure_owl-eye.dll (reset FUN_6b798ef0 / FUN_6b7a30c0, colour
@@ -556,11 +602,16 @@ struct classic_profile final : rockcat_profile {
         const bool on = (settings[L.lights_on_at] >> led) & 1;
         if (c) {
             *c = rockcat_color{255, l[1], l[2], l[3]};
-            // (a light thats off is black with its colour remembered in the index, see set_led)
-            if (L.palette && l[0] < 30) {
+            // Kone EMP: what the leds really show, see emp_to_leds. a light thats off is black with its colour remembered
+            // in the index (see set_led), a palette colour is the firmwares version of it
+            if (L.palette) {
                 const bool own = (settings[L.lights_on_at] >> (L.custom_bit + led)) & 1;
-                if (!own || (!on && !(l[1] | l[2] | l[3])))
+                if (l[0] < 30 && !on && !(l[1] | l[2] | l[3]))
                     *c = rockcat_color{255, L.palette[l[0]][0], L.palette[l[0]][1], L.palette[l[0]][2]};
+                else if (l[0] < 30 && !own)
+                    *c = emp_from_leds(rockcat_color{255, EMP_FW_PALETTE[l[0]][0], EMP_FW_PALETTE[l[0]][1], EMP_FW_PALETTE[l[0]][2]});
+                else
+                    *c = emp_from_leds(*c);
             }
         }
         if (enabled)
@@ -601,17 +652,16 @@ struct classic_profile final : rockcat_profile {
             l[0] = closest(L.palette, l + 1);
             l[1] = l[2] = l[3] = 0;
         }
-        // a palette colour goes in as one: the mouse then shows its own version of it, which looks right on these leds
-        bool own = true;
+        // Kone EMP: always as a colour of its own, matched to its leds. the palette colours of the firmware are no good on
+        // them (its blue comes out mint), so a palette index only remembers the colour of a light thats off
         if (L.palette && enabled) {
-            const uint8_t i = closest(L.palette, l + 1);
-            if (std::memcmp(L.palette[i], l + 1, 3) == 0) {
-                l[0] = i;
-                own = false;
-            }
+            const rockcat_color t = emp_to_leds(rockcat_color{255, l[1], l[2], l[3]});
+            l[1] = t.r;
+            l[2] = t.g;
+            l[3] = t.b;
         }
         if (L.custom_bit >= 0)
-            set_bit(L.lights_on_at, L.custom_bit + led, own);
+            set_bit(L.lights_on_at, L.custom_bit + led, true);
         if (L.custom_bit_all >= 0)
             set_bit(L.lights_on_at, L.custom_bit_all, true);
         set_bit(L.lights_on_at, L.effects == SAVU_MASK ? 0 : led, enabled != 0);
@@ -928,18 +978,6 @@ int emp_begin(rockcat_device *dev)
     return emp_lights(dev, true);
 }
 
-// the green leds are way too strong, so blue from the pc came out cyan. the mouse shows 0048ff as 0a28ff when its a palette
-// colour but takes the frames as they are, so its done here. 1.4 is what fits the blues of its palette best (962c against
-// EMP_PALETTE). the brightest channel stays as it is, so pure colours, white and the brightness dont change
-rockcat_color emp_tune(rockcat_color c)
-{
-    const int top = std::max({c.r, c.g, c.b});
-    if (!top)
-        return c;
-    auto tune = [top](uint8_t v) { return static_cast<uint8_t>(std::lround(top * std::pow(static_cast<double>(v) / top, 1.4))); };
-    return rockcat_color{c.a, tune(c.r), tune(c.g), tune(c.b)};
-}
-
 int emp_frame(rockcat_device *dev, const rockcat_color *colors, int count)
 {
     if (!colors || count != EMP.leds)
@@ -949,7 +987,7 @@ int emp_frame(rockcat_device *dev, const rockcat_color *colors, int count)
         // (two different ones on a side: the average, thats what ROCKCAT_DIRECT_PAIRS promises)
         const rockcat_color &a = colors[side * 2], &b = colors[side * 2 + 1];
         auto mix = [&a, &b](uint8_t x, uint8_t y) { return static_cast<uint8_t>((x * a.a + y * b.a + 255) / 510); };
-        const rockcat_color c = emp_tune(rockcat_color{255, mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b)});
+        const rockcat_color c = emp_to_leds(rockcat_color{255, mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b)});
         rep[2 + 3 * side] = c.r;
         rep[3 + 3 * side] = c.g;
         rep[4 + 3 * side] = c.b;

@@ -277,11 +277,11 @@ Talk fx report: `[10 10 ff ff ff on zone 00 effect speed r g b r g b]`
 - Dpi: (v + 1) x 100
 - Lights: left top, left bottom, right top, right bottom
   - own colour = index `1e` AND the bit in byte 19
-    - shown exactly as its stored, and the green leds are way too strong, so `0048ff` looks cyan
-    - rockcat only wrote the index before, so the mouse showed some other colour
+    - shown exactly as its stored, see "Colour balance" below
+    - rockcat always stores colours this way, matched to the leds
   - bit not set = colour out of the palette, the index says which of the 30
-    - the firmware has its own version of each with less green, `0048ff` is shown as `0a28ff`
-    - rockcat stores a colour thats in the palette that way, so it looks right. any other one goes in as its own
+    - the firmware has its own version of each, `0048ff` is sent to the leds as `0a28ff`
+    - those still look much too green, the firmware blue comes out mint
     - the rgb behind it is leftovers then, mine had purple in there while being blue
   - on and off is one switch for all four: any of the bits 0 to 3 = on
     - rockcat makes a single light black to turn it off, its colour is kept as the closest index
@@ -296,9 +296,7 @@ Talk fx report: `[10 10 ff ff ff on zone 00 effect speed r g b r g b]`
   - `[11 03 on]` hands them over, 0 gives them back
   - `[12 08 r g b r g b]` left and right side
     - only for frames from the pc, the stored colours are 4 separate ones
-    - shown as they are too, so rockcat takes green out itself: every channel is `max * (channel / max) ^ 1.4`
-      - fits the blues of the firmware palette, pure colours and white stay the same
-      - the 1.4 is out of the palette, not measured
+    - shown as they are too, so they go through the same colour balance
   - Top and bottom separately is NOT possible from the pc
     - the talk report `10` has two colours at most as well: one per side, or one for all four
     - only the settings report `06` has 4, and that one goes into the flash every time, so its no good for effects
@@ -307,6 +305,19 @@ Talk fx report: `[10 10 ff ff ff on zone 00 effect speed r g b r g b]`
   - 167 frames a second went through
   - Swarm uses the talk report `10` instead, which the mouse has too
   - holding Easy-Shift shows blue on all four, no matter what
+- Colour balance, matched by eye on a real one
+  - the pwm is linear, 0 to 255 per channel (firmware `351a`)
+  - one step of green is about 36 times as bright as one of blue, one of red about 14 times
+    - green 1 next to full blue already looks light blue, green 16 looks mint
+    - white is `1207ff`, cyan `0007ff`, magenta `1200ff`
+  - rockcat turns the colour linear (srgb, gamma 2.2), divides each channel by that, then scales it back so the brightest channel keeps its value
+    - pure colours and the brightness stay the same
+    - near blue there is little room: anything below about `004dff` ends up as pure blue, the next step up already looks light blue
+  - reading goes the other way, so a colour shows as what the leds really look like
+- Brightness: there is none
+  - not in the firmware, not in Swarm
+  - the two pwm timers drive two lights at a time and swap every tick, so each light is on half the time at most
+  - full brightness is a colour with a channel at 255, which is what rockcat sends anyway
 - Sensor, NOT done yet
   - `[0f 06 mode what 00 00]`, mode 1 and 2 are lift-off distances, 3 = calibrated
   - `0f 06 03 ff` starts a calibration (move the mouse for 10 s), the mouse sends event `30` with 1 = fine or `ff` = nope

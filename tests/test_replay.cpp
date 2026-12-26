@@ -1846,35 +1846,37 @@ static int emp_checks(const char *file)
     rockcat_assignment a{};
     CHECK(rockcat_profile_get_dpi(p[0], 4, &x, nullptr, &en) == ROCKCAT_OK && x == 12000 && en == 1);
     CHECK(rockcat_profile_get_int(p[0], ROCKCAT_SET_SENSITIVITY_X, &v) == ROCKCAT_OK && v == -5);
-    // 37 00 6e is written next to palette colour 14, the mouse shows the palette one
-    CHECK(rockcat_profile_get_led(p[0], 0, &c, &en) == ROCKCAT_OK && c.r == 0x00 && c.g == 0x48 && c.b == 0xff && en == 1);
-    // the only light with a colour of its own is the third one of profile 5
-    CHECK(rockcat_profile_get_led(p[4], 2, &c, &en) == ROCKCAT_OK && c.r == 0x00 && c.g == 0x03 && c.b == 0xbf && en == 1);
-    CHECK(rockcat_profile_get_led(p[4], 1, &c, &en) == ROCKCAT_OK && c.r == 0xf8 && c.g == 0xe8 && c.b == 0x00);
+    // 37 00 6e is written next to palette colour 14, the mouse shows the palette one: 0a28ff, which looks mint on its leds
+    CHECK(rockcat_profile_get_led(p[0], 0, &c, &en) == ROCKCAT_OK && c.r == 0x58 && c.g == 0xff && c.b == 0x74 && en == 1);
+    // the only light with a colour of its own is the third one of profile 5: 0003bf, the 3 green make it a light blue
+    CHECK(rockcat_profile_get_led(p[4], 2, &c, &en) == ROCKCAT_OK && c.r == 0x00 && c.g == 0x93 && c.b == 0xbf && en == 1);
+    // palette 5, ffc800 in the firmware: lime
+    CHECK(rockcat_profile_get_led(p[4], 1, &c, &en) == ROCKCAT_OK && c.r == 0xb9 && c.g == 0xff && c.b == 0x00);
     CHECK(rockcat_profile_get_int(p[2], ROCKCAT_SET_COLOR_FLOW, &v) == ROCKCAT_OK && v == 1);
     CHECK(rockcat_profile_get_input(p[0], 0, 9, &a) == ROCKCAT_OK && a.type == ROCKCAT_BT_PROFILE_UP);
     CHECK(rockcat_profile_reset_inputs(p[0]) == ROCKCAT_OK);
     CHECK(rockcat_profile_get_input(p[0], 0, 9, &a) == ROCKCAT_OK && a.type == ROCKCAT_BT_DPI_UP);
-    // a palette colour goes back in as one (the mouse shows its own version of those), any other one as it is
+    // every colour goes in as an own one, matched to the leds (white 1207ff, cyan 0007ff, blue with a bit of green: pure blue)
     uint8_t raw[8192] = {};
     const size_t n = sizeof raw;
     CHECK(rockcat_profile_set_led(p[4], 2, rockcat_color{255, 0x00, 0x48, 0xff}, 1) == ROCKCAT_OK);
-    CHECK(rockcat_profile_get_led(p[4], 2, &c, &en) == ROCKCAT_OK && c.r == 0x00 && c.g == 0x48 && c.b == 0xff && en == 1);
-    CHECK(rockcat_profile_export(p[4], raw, n) > 0 && raw[8 + 31] == 0x14 && !(raw[8 + 19] & 0x40));
-    CHECK(rockcat_profile_set_led(p[4], 2, rockcat_color{255, 0x00, 0x49, 0xff}, 1) == ROCKCAT_OK);
-    CHECK(rockcat_profile_get_led(p[4], 2, &c, &en) == ROCKCAT_OK && c.r == 0x00 && c.g == 0x49 && c.b == 0xff && en == 1);
+    CHECK(rockcat_profile_get_led(p[4], 2, &c, &en) == ROCKCAT_OK && c.r == 0x00 && c.g == 0x00 && c.b == 0xff && en == 1);
     CHECK(rockcat_profile_export(p[4], raw, n) > 0 && raw[8 + 31] == 0x1e && (raw[8 + 19] & 0x40));
+    CHECK(rockcat_profile_set_led(p[4], 2, rockcat_color{255, 0xff, 0xff, 0xff}, 1) == ROCKCAT_OK);
+    CHECK(rockcat_profile_export(p[4], raw, n) > 0 && raw[8 + 32] == 0x12 && raw[8 + 33] == 0x07 && raw[8 + 34] == 0xff);
+    CHECK(rockcat_profile_set_led(p[4], 2, rockcat_color{255, 0x00, 0xff, 0xff}, 1) == ROCKCAT_OK);
+    CHECK(rockcat_profile_export(p[4], raw, n) > 0 && raw[8 + 32] == 0x00 && raw[8 + 33] == 0x07 && raw[8 + 34] == 0xff);
     for (rockcat_profile *q : p)
         rockcat_profile_free(q);
     rockcat_close(dev);
 
-    // frames: less green in the blue, pure colours and white stay. two leds are one side
+    // frames: matched to the leds the same way, pure colours stay. two leds are one side
     auto *ear = new emp_listener;
     dev = device_from_transport(std::unique_ptr<transport>(ear), info);
     const rockcat_color blue{255, 0x00, 0x48, 0xff}, white{255, 255, 255, 255}, red{255, 255, 0, 0}, dark{255, 0, 0, 0};
     const rockcat_color one[4] = {blue, blue, white, white}, two[4] = {red, red, dark, dark};
     CHECK(rockcat_direct_frame(dev, one, 4) == ROCKCAT_OK);
-    CHECK((ear->last == std::vector<uint8_t>{0x12, 8, 0x00, 0x2b, 0xff, 0xff, 0xff, 0xff}));
+    CHECK((ear->last == std::vector<uint8_t>{0x12, 8, 0x00, 0x00, 0xff, 0x12, 0x07, 0xff}));
     CHECK(rockcat_direct_frame(dev, two, 4) == ROCKCAT_OK);
     CHECK((ear->last == std::vector<uint8_t>{0x12, 8, 0xff, 0, 0, 0, 0, 0}));
     rockcat_close(dev);
@@ -2177,10 +2179,11 @@ static int classic_checks()
         CHECK((rockcat_profile_set_int(p, ROCKCAT_SET_SENSITIVITY_X, -2) == ROCKCAT_OK) == (tyon || emp));
         CHECK((rockcat_profile_set_int(p, ROCKCAT_SET_SENSITIVITY_Y, 4) == ROCKCAT_OK) == (tyon || emp));
         if (emp) {
-            // out of the factory its palette colours, and the red above is one too. an own one needs the bit next to the index, and a light alone goes
-            // off by being black, with its colour kept as the closest one of the palette
+            // out of the factory its palette colours, shown as the leds show them: the firmwares blue 0a28ff comes out mint.
+            // a colour from us is always an own one, and a light alone goes off by being black, with its colour kept as the
+            // closest one of the palette
             rockcat_color was{};
-            CHECK(rockcat_profile_get_led(p, 1, &was, nullptr) == ROCKCAT_OK && was.r == 0x00 && was.g == 0x48 && was.b == 0xff);
+            CHECK(rockcat_profile_get_led(p, 1, &was, nullptr) == ROCKCAT_OK && was.r == 0x58 && was.g == 0xff && was.b == 0x74);
             CHECK(rockcat_profile_set_led(p, 3, rockcat_color{255, 250, 5, 5}, 0) == ROCKCAT_OK);
         }
         CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_SENSITIVITY_X, 6) != ROCKCAT_OK);
@@ -2209,7 +2212,7 @@ static int classic_checks()
             rockcat_profile_export(p, all.data(), all.size());
             CHECK(all.size() > 8 + 41 && all[8] == 0x06 && all[9] == 0x29);
             const uint8_t *raw = all.data() + 8;
-            CHECK(raw[19] == 0x87 && raw[23] == 0x01 && raw[35] == 0x01 && raw[36] == 0 && raw[37] == 0 && raw[38] == 0);
+            CHECK(raw[19] == 0x97 && raw[23] == 0x1e && raw[24] == 0xff && raw[25] == 0 && raw[35] == 0x01 && raw[36] == 0 && raw[37] == 0 && raw[38] == 0);
             CHECK(rockcat_profile_get_led(p, 3, &c, &en) == ROCKCAT_OK && c.r == 255 && c.g == 0 && c.b == 0 && en == 0);
         }
         if (tyon) {
