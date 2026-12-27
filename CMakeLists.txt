@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(rockcat-swarm VERSION 2.6.3 LANGUAGES C CXX)
+project(rockcat-swarm VERSION 2.6.5 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -119,14 +119,20 @@ if(ROCKCAT_BUILD_GUI)
     set(ASSET_DIR ${CMAKE_CURRENT_SOURCE_DIR}/assets/free)
   endif()
   # device icons, per mouse its picture with light masks and marker positions (views/), per keyboard the board, its keycaps and prints
-  file(GLOB ASSET_FILES RELATIVE ${ASSET_DIR} CONFIGURE_DEPENDS ${ASSET_DIR}/devices/*.png ${ASSET_DIR}/views/*/*.png ${ASSET_DIR}/views/*/*.ini ${ASSET_DIR}/keyboards/*/*.png
+  file(GLOB ASSET_FILES RELATIVE ${ASSET_DIR} CONFIGURE_DEPENDS ${ASSET_DIR}/views/*/*.ini
+       ${ASSET_DIR}/devices/*.svg ${ASSET_DIR}/views/*/*.svg ${ASSET_DIR}/keyboards/*/*.svg
        ${ASSET_DIR}/devices/*.webp ${ASSET_DIR}/views/*/*.webp ${ASSET_DIR}/keyboards/*/*.webp)
   set(ASSET_XML ${CMAKE_CURRENT_BINARY_DIR}/rockcat-assets.gresource.xml)
   set(ASSET_C ${CMAKE_CURRENT_BINARY_DIR}/rockcat-assets.c)
   set(ASSET_ENTRIES "")
   set(ASSET_DEPENDS "")
   foreach(f ${ASSET_FILES})
-    string(APPEND ASSET_ENTRIES "    <file>${f}</file>\n")
+    # svgs are text and shrink a lot, webp is packed already
+    if(f MATCHES "\\.svg$")
+      string(APPEND ASSET_ENTRIES "    <file compressed=\"true\">${f}</file>\n")
+    else()
+      string(APPEND ASSET_ENTRIES "    <file>${f}</file>\n")
+    endif()
     list(APPEND ASSET_DEPENDS ${ASSET_DIR}/${f})
   endforeach()
   file(WRITE ${ASSET_XML} "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gresources>\n  <gresource prefix=\"/org/rockcat/swarm/assets\">\n${ASSET_ENTRIES}  </gresource>\n</gresources>\n")
@@ -161,7 +167,8 @@ if(ROCKCAT_BUILD_GUI)
   if(ROCKCAT_ROCCAT_ASSETS)
     target_compile_definitions(rockcat-swarm PRIVATE ROCKCAT_ROCCAT_ASSETS)
   endif()
-  # the ROCCAT pictures are webp (tools/assets/to-webp.py), decoded by us so nobody needs the gdk-pixbuf webp loader
+  # the ROCCAT pictures are webp (tools/assets/to-webp.py), decoded by us so nobody needs the gdk-pixbuf webp loader.
+  # the free ones are svg, drawn by librsvgs gdk-pixbuf loader (only needed when it runs, every gtk desktop has it)
   pkg_check_modules(WEBP REQUIRED IMPORTED_TARGET libwebp)
   target_link_libraries(rockcat-swarm PRIVATE rockcat PkgConfig::GTK3 PkgConfig::WEBP)
   # System tray via StatusNotifierItem (works on Wayland bars like waybar)
@@ -254,6 +261,10 @@ set(CPACK_DEBIAN_PACKAGE_PRIORITY optional)
 set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://github.com/crt0512/rockcat-swarm")
 # dependencies come from what the binaries actually link against, nobody has to keep a list in sync
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+if(NOT ROCKCAT_ROCCAT_ASSETS)
+  # the svg pictures get loaded by a plugin, nothing links to it so shlibdeps doesnt see it
+  set(CPACK_DEBIAN_PACKAGE_DEPENDS librsvg2-common)
+endif()
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS_PRIVATE_DIRS ${CMAKE_BINARY_DIR})
 set(CPACK_DEBIAN_PACKAGE_GENERATE_SHLIBS ON)
 # control files get 644/755 no matter what umask the checkout was made with

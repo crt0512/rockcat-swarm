@@ -22,18 +22,20 @@ A little showcase of the drawings I've marked as finished sofar.
 
 ## Keyboards
 
-| <img src="showcase/keyboard-2f75.svg" alt="2f75" width="360"> | <img src="showcase/keyboard-300c.svg" alt="Horde" width="360"> |
+| <img src="showcase/keyboard-300c.svg" alt="Horde" width="360"> | <img src="showcase/keyboard-303e.svg" alt="Horde AIMO" width="360"> |
 | :---: | :---: |
-| **2f75**<br>[svg](showcase/keyboard-2f75.svg) | **Horde**<br>[svg](showcase/keyboard-300c.svg) |
-| <img src="showcase/keyboard-303e.svg" alt="Horde AIMO" width="360"> | <img src="showcase/keyboard-319c.svg" alt="Isku" width="360"> |
-| **Horde AIMO**<br>[svg](showcase/keyboard-303e.svg) | **Isku**<br>[svg](showcase/keyboard-319c.svg) |
-| <img src="showcase/keyboard-3138.svg" alt="Ryos MK" width="360"> | <img src="showcase/keyboard-2fa8.svg" alt="Suora" width="360"> |
-| **Ryos MK**<br>[svg](showcase/keyboard-3138.svg) | **Suora**<br>[svg](showcase/keyboard-2fa8.svg) |
-| <img src="showcase/keyboard-307a.svg" alt="Vulcan 100 AIMO" width="360"> | <img src="showcase/keyboard-305c.svg" alt="Vulcan 80" width="360"> |
-| **Vulcan 100 AIMO**<br>[svg](showcase/keyboard-307a.svg) | **Vulcan 80**<br>[svg](showcase/keyboard-305c.svg) |
-| <img src="showcase/keyboard-2f4e.svg" alt="Vulcan II" width="360"> | <img src="showcase/keyboard-2ee2.svg" alt="Vulcan II Max" width="360"> |
-| **Vulcan II**<br>[svg](showcase/keyboard-2f4e.svg) | **Vulcan II Max**<br>[svg](showcase/keyboard-2ee2.svg) |
-| <img src="showcase/keyboard-2f09.svg" alt="Vulcan II Mini" width="360"> | <img src="showcase/keyboard-3aa9.svg" alt="Vulcan II Mini Air" width="360"> |
-| **Vulcan II Mini**<br>[svg](showcase/keyboard-2f09.svg) | **Vulcan II Mini Air**<br>[svg](showcase/keyboard-3aa9.svg) |
-| <img src="showcase/keyboard-2fee.svg" alt="Vulcan TKL AIMO" width="360"> |
-| **Vulcan TKL AIMO**<br>[svg](showcase/keyboard-2fee.svg) |
+| **Horde**<br>[svg](showcase/keyboard-300c.svg) | **Horde AIMO**<br>[svg](showcase/keyboard-303e.svg) |
+| <img src="showcase/keyboard-319c.svg" alt="Isku" width="360"> | <img src="showcase/keyboard-3138.svg" alt="Ryos MK" width="360"> |
+| **Isku**<br>[svg](showcase/keyboard-319c.svg) | **Ryos MK**<br>[svg](showcase/keyboard-3138.svg) |
+| <img src="showcase/keyboard-2fda.svg" alt="Ryos MK FX" width="360"> | <img src="showcase/keyboard-31ce.svg" alt="Ryos MK Glow" width="360"> |
+| **Ryos MK FX**<br>[svg](showcase/keyboard-2fda.svg) | **Ryos MK Glow**<br>[svg](showcase/keyboard-31ce.svg) |
+| <img src="showcase/keyboard-2f75.svg" alt="Sova lap board" width="360"> | <img src="showcase/keyboard-2fa8.svg" alt="Suora" width="360"> |
+| **Sova lap board**<br>[svg](showcase/keyboard-2f75.svg) | **Suora**<br>[svg](showcase/keyboard-2fa8.svg) |
+| <img src="showcase/keyboard-3246.svg" alt="Suora FX" width="360"> | <img src="showcase/keyboard-307a.svg" alt="Vulcan 100 AIMO" width="360"> |
+| **Suora FX**<br>[svg](showcase/keyboard-3246.svg) | **Vulcan 100 AIMO**<br>[svg](showcase/keyboard-307a.svg) |
+| <img src="showcase/keyboard-305c.svg" alt="Vulcan 80" width="360"> | <img src="showcase/keyboard-2f4e.svg" alt="Vulcan II" width="360"> |
+| **Vulcan 80**<br>[svg](showcase/keyboard-305c.svg) | **Vulcan II**<br>[svg](showcase/keyboard-2f4e.svg) |
+| <img src="showcase/keyboard-2ee2.svg" alt="Vulcan II Max" width="360"> | <img src="showcase/keyboard-2f09.svg" alt="Vulcan II Mini" width="360"> |
+| **Vulcan II Max**<br>[svg](showcase/keyboard-2ee2.svg) | **Vulcan II Mini**<br>[svg](showcase/keyboard-2f09.svg) |
+| <img src="showcase/keyboard-3aa9.svg" alt="Vulcan II Mini Air" width="360"> | <img src="showcase/keyboard-2fee.svg" alt="Vulcan TKL AIMO" width="360"> |
+| **Vulcan II Mini Air**<br>[svg](showcase/keyboard-3aa9.svg) | **Vulcan TKL AIMO**<br>[svg](showcase/keyboard-2fee.svg) |

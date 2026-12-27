@@ -74,10 +74,10 @@ int rockcat_keyboard_key_light(const rockcat_caps *caps, const rockcat_key *key)
     if (!d || !d->keyboard || !key)
         return -1;
     const keyboard_layout &kb = *d->keyboard;
-    if (!kb.zones)
-        return key->led >= 0 && key->led < caps->led_count ? key->led : -1;
     if (key->led >= kb.dark_from && key->led < kb.dark_from + kb.dark_count)
         return -1;
+    if (!kb.zones)
+        return key->led >= 0 && key->led < caps->led_count ? key->led : -1;
     int light = 0;
     while (kb.borders && light + 1 < kb.zone_count && key->x + key->w / 2 >= kb.borders[light])
         ++light;

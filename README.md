@@ -59,7 +59,7 @@ Devices on here might disappear and not be tested if they arrive broken beyond w
 
 ## Building
 
-You need CMake 3.16 or newer, a C++17 compiler, `hidapi` 0.14 or newer, GTK 3, `libwebp` (the device pictures) and `glib-compile-resources`. `libayatana-appindicator3` is optional and gets you the tray icon.
+You need CMake 3.16 or newer, a C++17 compiler, `hidapi` 0.14 or newer, GTK 3, `libwebp` (the device pictures) and `glib-compile-resources`. `libayatana-appindicator3` is optional and gets you the tray icon. To run it wants the SVG loader of librsvg (`librsvg2-common` on Debian, `librsvg` on Arch), GTK desktops have that one anyway: the logo is an SVG, and so are all device pictures in a build with the free set (`-DROCKCAT_ROCCAT_ASSETS=OFF`).
 
 Debian (like me) :
 
@@ -100,6 +100,18 @@ make deb
 ```bash
 sudo apt install ./dist/rockcat-swarm_*.deb
 ```
+
+The same without any of ROCCATs artwork in it, only my own drawings (`assets/free`):
+
+```bash
+make deb FREE=1
+```
+
+```bash
+sudo apt install ./dist/rockcat-swarm_*-free.deb
+```
+
+Its the same package to apt either way, installing one replaces the other.
 
 Arch btw:
 

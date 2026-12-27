@@ -565,30 +565,31 @@ gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer data)
     int n = keyboard_key_count(s, &keys);
     for (int i = 0; i < n; ++i) {
         const rockcat_key &key = keys[i];
+        const key_box cap = keyboard_cap(s, i);
         const bool mine = changed(s, k->layer, key.led);
         const bool picked = key.led == k->selected, hover = key.led == k->hover;
         if (mine) {
             // a key that does something else than it did out of the box: tinted, with what it does now written on it
             cairo_set_source_rgba(cr, 0.20, 0.55, 0.95, 0.55);
-            key_fill(s->caps, keyboard_region_shown(s), cr, key, 1);
+            key_fill(cr, cap, 1);
             rockcat_assignment a{};
             get(s, k->layer, key.led, &a);
             std::string text = does(s->caps, a);
             cairo_save(cr);
-            cairo_rectangle(cr, key.x + 2, key.y, key.w - 4, key.h);
+            cairo_rectangle(cr, cap.x + 2, cap.y, cap.w - 4, cap.h);
             cairo_clip(cr);
             cairo_select_font_face(cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-            cairo_set_font_size(cr, std::min(9.0, key.h * 0.26));
+            cairo_set_font_size(cr, std::min(9.0, cap.h * 0.26));
             cairo_text_extents_t ext;
             cairo_text_extents(cr, text.c_str(), &ext);
-            double x = key.x + std::max(2.0, (key.w - ext.width) / 2 - ext.x_bearing);
-            cairo_move_to(cr, x, key.y + key.h - 4);
+            double x = cap.x + std::max(2.0, (cap.w - ext.width) / 2 - ext.x_bearing);
+            cairo_move_to(cr, x, cap.y + cap.h - 4);
             cairo_set_source_rgb(cr, 1, 1, 1);
             cairo_show_text(cr, text.c_str());
             cairo_restore(cr);
         }
         if (picked || hover) {
-            key_path(s->caps, keyboard_region_shown(s), cr, key, 0.75);
+            key_path(cr, cap, 0.75);
             cairo_set_line_width(cr, picked ? 2 : 1);
             cairo_set_source_rgba(cr, 1, 1, 1, picked ? 0.95 : 0.55);
             cairo_stroke(cr);

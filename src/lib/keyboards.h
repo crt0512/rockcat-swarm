@@ -38,7 +38,7 @@ struct keyboard_layout {
     // a board whose lights are strips from top to bottom, side by side (Horde AIMO): zone_count - 1 borders from left to right. a key has
     // the light of the strip its middle is in. nullptr = the keys have light 0 and the others sit next to them
     const int *borders = nullptr;
-    // keys on a board with zones that have no light at all: the first number and how many
+    // keys that have no light at all: the first number and how many
     int dark_from = 0, dark_count = 0;
 };
 

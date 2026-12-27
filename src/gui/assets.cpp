@@ -1,6 +1,7 @@
-// device pictures out of the built in assets. the ROCCAT set is webp (tools/assets/to-webp.py), the free set is still png,
+// device pictures out of the built in assets. the ROCCAT set is webp (tools/assets/to-webp.py), the free set is svg,
 // so everything asks for a name without caring and gets whichever of the two the build has.
-// webp goes through libwebp ourselves: the gdk-pixbuf webp loader is an extra package plenty of systems dont have
+// webp goes through libwebp ourselves: the gdk-pixbuf webp loader is an extra package plenty of systems dont have.
+// svg goes through the gdk-pixbuf loader of librsvg, the same one the logo and the icons of every gtk theme need
 
 #include "app.h"
 
@@ -31,16 +32,31 @@ GdkPixbuf *from_webp(const std::string &resource)
 
 GdkPixbuf *asset_pixbuf(const std::string &resource, int width, int height)
 {
-    // the name may come with .png or .webp on it (view.ini says top.png, it was written back when there was only png)
+    // the name may come with .png or .webp on it (view.ini says top.png, or top.svg in the free set)
     std::string base = resource;
-    for (const char *ext : {".png", ".webp"})
+    for (const char *ext : {".png", ".webp", ".svg"})
         if (base.size() > std::strlen(ext) && base.compare(base.size() - std::strlen(ext), std::string::npos, ext) == 0)
             base.resize(base.size() - std::strlen(ext));
 
     GdkPixbuf *pix = from_webp(base + ".webp");
-    if (!pix)
-        return width > 0 ? gdk_pixbuf_new_from_resource_at_scale((base + ".png").c_str(), width, height, TRUE, nullptr)
-                         : gdk_pixbuf_new_from_resource((base + ".png").c_str(), nullptr);
+    if (!pix) {
+        // an svg is drawn at the size asked for right away, nothing gets scaled afterwards
+        const std::string svg = base + ".svg";
+        if (!g_resources_get_info(svg.c_str(), G_RESOURCE_LOOKUP_FLAGS_NONE, nullptr, nullptr, nullptr))
+            return nullptr;
+        GError *err = nullptr;
+        pix = width > 0 ? gdk_pixbuf_new_from_resource_at_scale(svg.c_str(), width, height, TRUE, &err)
+                        : gdk_pixbuf_new_from_resource(svg.c_str(), &err);
+        if (err) {
+            // no svg loader on this system: say it once, every picture would say the same
+            static bool told = false;
+            if (!told)
+                g_printerr("rockcat-swarm: cant draw the device pictures (%s), is the svg loader of librsvg installed?\n", err->message);
+            told = true;
+            g_error_free(err);
+        }
+        return pix;
+    }
     if (width <= 0)
         return pix;
     // same as the png loader at_scale with aspect kept: fits into width x height, never stretched

@@ -285,11 +285,16 @@ std::string prefs_path();
 gui_prefs load_prefs();
 void save_prefs(const gui_prefs &p);
 void rounded_rect(cairo_t *cr, double x, double y, double w, double h, double r);
-// the path of a key in that layout: its outline if it has one (ISO enter, thumb keys), else its box moved in by inset with
+// where something sits in the coordinates of the key table, finer than the whole numbers the table has
+struct key_box {
+    double x = 0, y = 0, w = 0, h = 0;
+    std::vector<double> outline; // x, y, x, y .. of a key that is no rectangle (ISO enter, thumb keys)
+};
+// the path of a key: its outline if it has one, else its box moved in by inset with
 // round corners. true when it is an outline, those dont move in or out
-bool key_path(const rockcat_caps *caps, int region, cairo_t *cr, const rockcat_key &key, double inset);
+bool key_path(cairo_t *cr, const key_box &box, double inset);
 // fills a key that way. a negative inset grows it, for an outline too
-void key_fill(const rockcat_caps *caps, int region, cairo_t *cr, const rockcat_key &key, double inset);
+void key_fill(cairo_t *cr, const key_box &box, double inset);
 // the layout the board pictures show right now
 int keyboard_region_shown(const app_state *s);
 int combo_type(GtkWidget *combo);
@@ -407,6 +412,8 @@ GtkWidget *build_keyboard_view(app_state *s);
 void keyboard_draw_board(app_state *s, GtkWidget *w, cairo_t *cr, const std::function<void(const rockcat_key &, double *)> &print);
 const rockcat_key *keyboard_key_at(app_state *s, GtkWidget *w, double x, double y);
 int keyboard_key_count(app_state *s, const rockcat_key **keys);
+// where the cap of key number i is on the picture
+key_box keyboard_cap(const app_state *s, int i);
 double keyboard_aspect(app_state *s);
 void keyboard_keep_shape(app_state *s, GtkWidget *w);
 GtkWidget *keyboard_region_box(app_state *s);

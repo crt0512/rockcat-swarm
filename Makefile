@@ -54,16 +54,15 @@ clean:
 distclean: clean
 > rm -rf -- build-deb build-arch "$(DIST_DIR)"
 
-# .deb through cpack, the settings sit at the bottom of CMakeLists.txt
+# .deb through cpack, the settings sit at the bottom of CMakeLists.txt. FREE=1 = my own drawings in it and nothing of ROCCATs
 deb:
-> cmake -S . -B build-deb -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DROCKCAT_PACKAGE=deb -DROCKCAT_PACKAGE_VERSION=$(PKGVERSION)
+> cmake -S . -B build-deb -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DROCKCAT_PACKAGE=deb -DROCKCAT_PACKAGE_VERSION=$(PKGVERSION) -DROCKCAT_ROCCAT_ASSETS=$(if $(FREE),OFF,ON)
 > cmake --build build-deb -j $(JOBS)
 > ctest --test-dir build-deb --output-on-failure
 > rm -f build-deb/*.deb
 > cd build-deb && cpack -G DEB
 > mkdir -p $(DIST_DIR)
-> cp build-deb/*.deb $(DIST_DIR)/
-> @echo "Evoila! $$(ls $(DIST_DIR)/*_$(PKGVERSION)-*.deb)"
+> @for f in build-deb/*.deb; do n=$$(basename "$$f" .deb)$(if $(FREE),-free).deb; cp "$$f" "$(DIST_DIR)/$$n" && echo "Evoila! $(DIST_DIR)/$$n"; done
 
 # pacman package through makepkg. works on arch and on anything else that has makepkg + bsdtar lying around
 # the PKGBUILD gets generated into build-arch because makepkg loves scribbling into the folder its in
@@ -92,6 +91,7 @@ help:
 > @echo "make clean        delete $(BUILD_DIR)/"
 > @echo "make distclean    delete every build dir and $(DIST_DIR)/"
 > @echo "make deb          $(DIST_DIR)/rockcat-swarm_$(PKGVERSION)-1_<arch>.deb"
+> @echo "make deb FREE=1   the same without anything of ROCCATs, ends in -free.deb"
 > @echo "make arch         $(DIST_DIR)/rockcat-swarm-$(PKGVERSION)-1-<arch>.pkg.tar.zst"
 > @echo "make packages     both of them"
 > @echo "make udev-rules   regenerate data/70-rockcat.rules from the device table"

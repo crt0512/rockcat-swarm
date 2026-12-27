@@ -120,24 +120,22 @@ void rounded_rect(cairo_t *cr, double x, double y, double w, double h, double r)
     cairo_close_path(cr);
 }
 
-bool key_path(const rockcat_caps *caps, int region, cairo_t *cr, const rockcat_key &key, double inset)
+bool key_path(cairo_t *cr, const key_box &box, double inset)
 {
-    int xy[24];
-    const int n = std::min(rockcat_keyboard_key_outline(caps, region, key.name, xy, 12), 12);
-    if (n < 3) {
-        rounded_rect(cr, key.x + inset, key.y + inset, key.w - 2 * inset, key.h - 2 * inset, 3);
+    if (box.outline.size() < 6) {
+        rounded_rect(cr, box.x + inset, box.y + inset, box.w - 2 * inset, box.h - 2 * inset, 3);
         return false;
     }
     cairo_new_sub_path(cr);
-    for (int p = 0; p < n; ++p)
-        cairo_line_to(cr, xy[2 * p], xy[2 * p + 1]);
+    for (size_t p = 0; p + 1 < box.outline.size(); p += 2)
+        cairo_line_to(cr, box.outline[p], box.outline[p + 1]);
     cairo_close_path(cr);
     return true;
 }
 
-void key_fill(const rockcat_caps *caps, int region, cairo_t *cr, const rockcat_key &key, double inset)
+void key_fill(cairo_t *cr, const key_box &box, double inset)
 {
-    if (!key_path(caps, region, cr, key, inset)) {
+    if (!key_path(cr, box, inset)) {
         cairo_fill(cr);
         return;
     }

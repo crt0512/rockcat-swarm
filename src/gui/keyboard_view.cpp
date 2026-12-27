@@ -5,6 +5,7 @@
 #include "app.h"
 
 #include <algorithm>
+#include <cstring>
 #include <map>
 
 namespace gui {
@@ -19,6 +20,7 @@ struct keyboard_art {
     std::vector<int> regions;
     const rockcat_key *keys = nullptr;
     int key_count = 0;
+    std::vector<key_box> cap_at;       // by key: where its cap is on the picture, see find_caps
     double x0 = 0, y0 = 0, x1 = 0, y1 = 0; // the part of the space that gets shown
     double board[4] = {0, 0, 0, 0};    // where the board sits on its picture, in key table coordinates. all zero = unknown
     std::vector<char> picked;          // by led
@@ -69,11 +71,96 @@ cairo_surface_t *load(int pid, const char *name, int *box = nullptr)
     return surface;
 }
 
+// where the caps really are. the key table is a few pixels off the pictures, every key another way (with ROCCATs own ones too),
+// and light drawn by the table came out thick on one side of a key and not at all on the other.
+// from a bit inside of each edge of the table outwards until the cap ends, on some lines next to each other, the one in the
+// middle counts. an edge that cant be found stays where the table has it
+void find_caps(const rockcat_caps *device, keyboard_art *k, cairo_surface_t *caps)
+{
+    k->cap_at.clear();
+    for (int i = 0; i < k->key_count; ++i)
+        k->cap_at.push_back(key_box{double(k->keys[i].x), double(k->keys[i].y), double(k->keys[i].w), double(k->keys[i].h), {}});
+    for (int i = 0; i < k->key_count; ++i) {
+        int xy[24];
+        const int n = std::min(rockcat_keyboard_key_outline(device, k->region, k->keys[i].name, xy, 12), 12);
+        if (n >= 3)
+            k->cap_at[static_cast<size_t>(i)].outline.assign(xy, xy + 2 * n);
+    }
+    if (!caps || cairo_image_surface_get_format(caps) != CAIRO_FORMAT_ARGB32 || k->space_w <= 0 || k->space_h <= 0)
+        return;
+    cairo_surface_flush(caps);
+    const int w = cairo_image_surface_get_width(caps), h = cairo_image_surface_get_height(caps), stride = cairo_image_surface_get_stride(caps);
+    const unsigned char *px = cairo_image_surface_get_data(caps);
+    const double kx = w / static_cast<double>(k->space_w), ky = h / static_cast<double>(k->space_h);
+    auto alpha = [&](int x, int y) {
+        if (x < 0 || y < 0 || x >= w || y >= h)
+            return 0;
+        uint32_t v = 0;
+        std::memcpy(&v, px + y * stride + x * 4, 4);
+        return static_cast<int>(v >> 24);
+    };
+    // at = the edge, reach = how far it can be off, from .. to = the key along it, out = 1 or -1, which way is out of the key, upright = a left or right edge
+    auto edge = [&](double at, double from, double to, int out, bool upright, int reach) {
+        std::vector<double> found;
+        for (int line = 1; line <= 15; ++line) {
+            const int along = static_cast<int>(from + (to - from) * line / 16);
+            const int start = static_cast<int>(at) - out * reach;
+            auto here = [&](int p) { return upright ? alpha(p, along) : alpha(along, p); };
+            const int solid = here(start);
+            if (solid < 40)
+                continue; // the notch of an iso enter
+            for (int step = 1; step <= 2 * reach; ++step)
+                if (here(start + out * step) < solid / 2) {
+                    found.push_back(out > 0 ? start + step : start - step + 1);
+                    break;
+                }
+        }
+        if (found.size() < 3)
+            return at;
+        std::sort(found.begin(), found.end());
+        return found[found.size() / 2];
+    };
+    for (key_box &b : k->cap_at) {
+        const double l = b.x * kx, t = b.y * ky, r = (b.x + b.w) * kx, d = (b.y + b.h) * ky;
+        if (r - l < 24 || d - t < 24)
+            continue;
+        const key_box was = b;
+        const double x0 = edge(l, t, d, -1, true, 8), x1 = edge(r, t, d, 1, true, 8), y0 = edge(t, l, r, -1, false, 8), y1 = edge(d, l, r, 1, false, 8);
+        b.x = x0 / kx, b.y = y0 / ky, b.w = (x1 - x0) / kx, b.h = (y1 - y0) / ky;
+        // an outline: every level or upright side of it by itself, the notch of an iso enter is further off than the rest.
+        // the corners of the slanted sides go along with the box
+        const std::vector<double> o = b.outline;
+        double area = 0;
+        for (size_t p = 0; p < o.size(); p += 2) {
+            const size_t q = (p + 2) % o.size();
+            area += o[p] * o[q + 1] - o[q] * o[p + 1];
+            b.outline[p] = b.x + (o[p] - was.x) * b.w / was.w;
+            b.outline[p + 1] = b.y + (o[p + 1] - was.y) * b.h / was.h;
+        }
+        for (size_t p = 0; p < o.size(); p += 2) {
+            const size_t q = (p + 2) % o.size();
+            const bool upright = std::fabs(o[p] - o[q]) < 0.5;
+            if (!upright && std::fabs(o[p + 1] - o[q + 1]) > 0.5)
+                continue;
+            // going round with the area positive, right is out on the way down
+            const double run = upright ? o[q + 1] - o[p + 1] : o[p] - o[q];
+            const int out = (run > 0) == (area > 0) ? 1 : -1;
+            const size_t c = upright ? 0 : 1;
+            const double scale = upright ? kx : ky, along = upright ? ky : kx, at = o[p + c] * scale;
+            const double from = std::min(o[p + 1 - c], o[q + 1 - c]) * along, to = std::max(o[p + 1 - c], o[q + 1 - c]) * along;
+            const double side = c ? was.y : was.x, size = c ? was.h : was.w;
+            const bool notch = o[p + c] > side + 1 && o[p + c] < side + size - 1;
+            b.outline[p + c] = b.outline[q + c] = edge(at, from, to, out, upright, notch ? 14 : 8) / scale;
+        }
+    }
+}
+
 void pick_region(app_state *s, int region)
 {
     keyboard_art *k = s->kb;
     k->region = region;
     k->key_count = rockcat_keyboard_keys(s->caps, region, &k->keys);
+    find_caps(s->caps, k, k->caps[region == 0 ? 1 : 0]);
     // what gets shown: the keys and a bit of board around them, the pictures are mostly empty space
     double x0 = 1e9, y0 = 1e9, x1 = 0, y1 = 0;
     for (int i = 0; i < k->key_count; ++i) {
@@ -162,13 +249,13 @@ void fast_picture(const keyboard_art *k, GtkWidget *w, cairo_t *cr, const cairo_
 
 // what is printed on one key, in the colour that is set as source. clipped to the key, out of the scaled prints
 void fast_print(const keyboard_art *k, GtkWidget *w, cairo_t *cr, const cairo_matrix_t &base, cairo_surface_t *legends,
-                const rockcat_key &key)
+                const key_box &box)
 {
     if (!legends)
         return;
     cairo_surface_t *ready = scaled_picture(k, w, cr, legends);
     cairo_save(cr);
-    cairo_rectangle(cr, key.x, key.y, key.w, key.h);
+    cairo_rectangle(cr, box.x, box.y, box.w, box.h);
     cairo_clip(cr);
     cairo_set_matrix(cr, &base);
     cairo_mask_surface(cr, ready, 0, 0);
@@ -210,7 +297,8 @@ const rockcat_key *key_at(app_state *s, GtkWidget *w, double px, double py)
 // which light a key has: its own, or the one it sits on where there are a few big ones. -1 = none
 int light_of(const app_state *s, const rockcat_key &key)
 {
-    return !light_zones(s) ? key.led : rockcat_keyboard_key_light(s->caps, &key);
+    // (one light for the whole board: every key counts as one of its own on the picture)
+    return s->caps->led_count == 0 ? key.led : rockcat_keyboard_key_light(s->caps, &key);
 }
 
 bool has_light(const app_state *s, const rockcat_key &key)
@@ -523,7 +611,7 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
         if (top <= 0)
             continue;
         cairo_set_source_rgba(cr, c.r / top, c.g / top, c.b / top, 0.55 * level * top / 255.0 * c.a / 255.0);
-        key_fill(s->caps, k->region, cr, key, -1.5);
+        key_fill(cr, k->cap_at[static_cast<size_t>(i)], -1.5);
     }
     fast_picture(k, w, cr, base, k->caps[set]);
     // what is printed on the keys, each in the colour of its key. without ROCCATs pictures there is no print,
@@ -543,7 +631,7 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
             b = b * (1 - bright) + c.b / 255.0 * a;
         }
         cairo_set_source_rgb(cr, r, g, b);
-        fast_print(k, w, cr, base, k->legends[set], key);
+        fast_print(k, w, cr, base, k->legends[set], k->cap_at[static_cast<size_t>(i)]);
     }
     // the big lights next to the keys: a bright core and a glow around it
     for (int led = 0; zones && led < leds; ++led) {
@@ -582,7 +670,7 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
         bool hover = lamp(key) >= 0 && s->kb_hover == lamp(key);
         if (!picked && !hover)
             continue;
-        key_path(s->caps, k->region, cr, key, 0.75);
+        key_path(cr, k->cap_at[static_cast<size_t>(i)], 0.75);
         if (picked) {
             cairo_set_source_rgba(cr, 1, 1, 1, 0.16);
             cairo_fill_preserve(cr);
@@ -648,7 +736,7 @@ void keyboard_draw_board(app_state *s, GtkWidget *w, cairo_t *cr, const std::fun
         double rgb[3] = {0.7, 0.7, 0.72};
         print(key, rgb);
         cairo_set_source_rgb(cr, rgb[0], rgb[1], rgb[2]);
-        fast_print(k, w, cr, base, k->legends[set], key);
+        fast_print(k, w, cr, base, k->legends[set], k->cap_at[static_cast<size_t>(i)]);
     }
 }
 
@@ -668,6 +756,11 @@ int keyboard_key_count(app_state *s, const rockcat_key **keys)
         return 0;
     *keys = s->kb->keys;
     return s->kb->key_count;
+}
+
+key_box keyboard_cap(const app_state *s, int i)
+{
+    return s->kb && i >= 0 && i < s->kb->key_count ? s->kb->cap_at[static_cast<size_t>(i)] : key_box{};
 }
 
 double keyboard_aspect(app_state *s)
