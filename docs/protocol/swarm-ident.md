@@ -8,6 +8,8 @@
 - Pretend one: `ROCKCAT_SIM=vulcan-ii-mini-air`, answers nothing, to see how the gui copes
 - Product ids are from Swarms module list, see `MODULES.md`
 
+The Burst Core and Pro, Kone Pro and XP ([kone-pro.md](kone-pro.md)), the Sense AIMO pads ([sense.md](sense.md)) and the Burst Pro Air, Kone Pro Air and Elo 7.1 USB ([light-only.md](light-only.md)) moved out, at least their lights work.
+
 The rest of this is a head start for whoever picks one up, NOT checked.
 
 ## Where the protocol lives in Swarm
@@ -37,22 +39,14 @@ The rest of this is a head start for whoever picks one up, NOT checked.
 | Kone Pure SEL         | `2dcb`         | mouse      | `kone_pure_sel_device_c`   |
 | Kone Pure Ultra       | `2dd2`         | mouse      |                            |
 | Kone Pure Ultra iCafe | `2dd7`         | mouse      |                            |
-| Kone Pro              | `2c88`         | mouse      | `kone_pro_wired_device_c`  |
-| Kone Pro Air          | `2c8e`, `2c92` | mouse      | `kone_pro_air_device_c`    |
-| Kone XP               | `2c8b`         | mouse      | `kone_xp_device_c`         |
 | Kone XP Air           | `2cb2`, `2cb6` | mouse      | `kone_xp_air_device_c`     |
 | Kone XP Air dock      | `2cb8`         | pad        |                            |
-| Burst Core            | `2de6`         | mouse      | `config/burst/`            |
-| Burst Pro             | `2de1`         | mouse      | `config/burst/`            |
-| Burst Pro Air         | `2ca6`, `2cab` | mouse      | `config/burst/`            |
+| Burst Pro Air         | `2cab`         | mouse      | `config/burst/`            |
 | Kain 200              | `2d5f`, `2d60` | mouse      | `config/kain/`             |
 | Kone Air              | `afc9`, `afca` | mouse      | `kone_air_device_c`        |
 | Pure Air              | `2ccc`, `3c6e` | mouse      | `pure_air_device_c`        |
 | Pure SEL              | `2cc8`         | mouse      | `pure_sel_device_c`        |
-| Sense AIMO            | `343a`         | pad        | `aimo_pad_device_c`        |
-| Sense AIMO XXL        | `343b`         | pad        | `aimo_pad_wide_device_c`   |
 | Khan AIMO             | `39d0`         | headset    | `config/khan_aimo/`        |
-| Elo 7.1 USB           | `3a34`         | headset    | `elo_usb_device_c`         |
 | Elo 7.1 Air           | `3a37`, `3a39` | headset    | `ca300rx_device_c` (GUESS) |
 | Syn Pro Air           | `3a3b`, `3a3d` | headset    | `config/syn_series/`       |
 | Syn Max Air           | `3a3f`, `3a41` | headset    | `config/syn_series/`       |
@@ -66,7 +60,6 @@ The rest of this is a head start for whoever picks one up, NOT checked.
   - Kain: `kain_100_device_c` and `kain_120_device_c` on `kain_base_c` (their own family now, see [kain.md](kain.md)), `kain_200_device_c` on `kain_200_base_c`, its own thing
   - Khan AIMO: `khan_aimo_device_c`
   - Syn: `syn_pro_air_device_c`, `syn_max_air_device_c`
-- Elo 7.1 USB: has a C-Media sound chip, so `cmedia_device_c` probably belongs to it too
 - Elo 7.1 Air: probably `ca300rx_device_c` and `ca300tx_device_c` (receiver and headset)
   - GUESS because the CA300 battery pictures are the Elo Air ones
 - Torch: module is `TORCH`, a headset in the code because theres no microphone kind

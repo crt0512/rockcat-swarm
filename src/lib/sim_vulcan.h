@@ -29,7 +29,9 @@ struct vulcan_sim final : transport {
     std::vector<uint8_t> data[MAX_PROFILES][PARTS];
     int profiles;
     bool host_light = false; // 13 said the strips are ours
-    int frames = 0;
+    int frames = 0;          // light frames taken, on 18 or as packets on the stream interface
+    int packets = 0;         // of the frame that is coming in right now, 0 = waiting for a header
+    bool tkl_host = false;   // the TKL: what 15 said
     uint16_t sz[PARTS]; // per board: 0 = the board doesnt have it (09 on the Horde, 08 everywhere else)
     uint8_t profile_report[4] = {0x05, 0x04, 0x00, 0x04};
     uint8_t select_a = 0, select_b = 0;
@@ -106,6 +108,9 @@ struct vulcan_sim final : transport {
             int i = index_of(buf[0]);
             if (buf[0] == 0x0f && profiles > 1) {
                 out = {0x0f, 0x08, 0x80, 0x67, 0x00, 0x01, 0x03, 0x00};
+            } else if (buf[0] == 0x0f && light_size() == 443) {
+                // what the real 120 said, and the version of the firmware file for the TKL
+                out = {0x0f, 0x08, static_cast<uint8_t>(sz[1] == 143 ? 116 : 0x83), 0x66, 0x00, 0x01, 0x09, 0x0a};
             } else {
                 if (i < 0 || PART[i].request != select_b || select_a >= profiles)
                     return ROCKCAT_ERR_IO;
@@ -134,6 +139,10 @@ struct vulcan_sim final : transport {
             status_queue = {host_light ? 1 : 2};
             return ROCKCAT_OK;
         }
+        if (sz[1] == 143 && buf[0] == 0x15 && len == 3) {
+            tkl_host = buf[2] != 0;
+            return ROCKCAT_OK;
+        }
         if (buf[0] == 0x05) {
             if (len != 4 || (profiles > 1 && buf[2] >= profiles))
                 return ROCKCAT_ERR_IO;
@@ -160,6 +169,27 @@ struct vulcan_sim final : transport {
         }
         data[profiles > 1 ? in[2] : 0][i] = in;
         status_queue = {3};
+        return ROCKCAT_OK;
+    }
+
+    // the stream interface of the AIMO boards: [00] + 64 bytes, seven of them are a frame. the header gets compared like the firmware
+    // does it, and the TKL ignores everything while fully lit or colour wave is stored
+    int write(const uint8_t *buf, size_t len) override
+    {
+        if (light_size() != 443 || len != 65 || buf[0] != 0)
+            return ROCKCAT_ERR_IO;
+        const uint8_t effect = data[0][5][4];
+        if (sz[1] == 143 && (effect == 1 || effect == 10)) {
+            packets = 0;
+            return ROCKCAT_OK;
+        }
+        const uint8_t header[4] = {0xa1, 0x01, 0x01, 0xb4};
+        if (packets == 0 && std::memcmp(buf + 1, header, 4) != 0)
+            return ROCKCAT_OK;
+        if (++packets == 7) {
+            packets = 0;
+            ++frames;
+        }
         return ROCKCAT_OK;
     }
 

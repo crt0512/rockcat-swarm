@@ -2851,10 +2851,67 @@ static int isku_plus_checks()
     return failures ? 1 : 0;
 }
 
+// a pretend device with an ear on the wire: everything that gets sent ends up in wire, feature reports and output reports alike
+struct tap final : transport {
+    std::unique_ptr<transport> inner;
+    std::vector<std::vector<uint8_t>> &wire;
+    tap(std::unique_ptr<transport> t, std::vector<std::vector<uint8_t>> &w) : inner(std::move(t)), wire(w) {}
+    int get_feature(uint8_t *buf, size_t len) override { return inner->get_feature(buf, len); }
+    int set_feature(const uint8_t *buf, size_t len) override
+    {
+        wire.emplace_back(buf, buf + len);
+        return inner->set_feature(buf, len);
+    }
+    int read(uint8_t *buf, size_t len, int timeout_ms) override { return inner->read(buf, len, timeout_ms); }
+    int write(const uint8_t *buf, size_t len) override
+    {
+        wire.emplace_back(buf, buf + len);
+        return inner->write(buf, len);
+    }
+    void sleep_ms(int) override {}
+};
+
+static rockcat_device *open_tapped(const char *sim, std::vector<std::vector<uint8_t>> &wire)
+{
+    rockcat_device_info info{};
+    std::unique_ptr<transport> t = transport_sim(sim, &info);
+    return t ? device_from_transport(std::unique_ptr<transport>(new tap(std::move(t), wire)), info) : nullptr;
+}
+
+// what is on the wire with that report id, in order
+static std::vector<std::vector<uint8_t>> sent_as(const std::vector<std::vector<uint8_t>> &wire, uint8_t id)
+{
+    std::vector<std::vector<uint8_t>> out;
+    for (const auto &w : wire)
+        if (w[0] == id)
+            out.push_back(w);
+    return out;
+}
+
+static int stored_effect_of(rockcat_device *dev, int profile)
+{
+    rockcat_profile *p = nullptr;
+    int e = -1;
+    if (rockcat_profile_read(dev, profile, &p) == ROCKCAT_OK)
+        rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT, &e);
+    rockcat_profile_free(p);
+    return e;
+}
+
+// park_effect and the light only devices write to the config dir, which must not be the real one
+static std::string own_config_dir()
+{
+    std::string dir = "/tmp/rockcat-test-" + std::to_string(getpid());
+    mkdir(dir.c_str(), 0700);
+    setenv("XDG_CONFIG_HOME", dir.c_str(), 1);
+    return dir;
+}
+
 // Vulcan 120 AIMO, TKL AIMO and Vulcan 80 against their pretend boards: keys on all three layers, the light settings, a write and a read back
 static int vulcan_checks()
 {
     int failures = 0;
+    own_config_dir();
     for (const char *name : {"vulcan-120-aimo", "vulcan-tkl-aimo", "vulcan-80"}) {
         const bool v80 = std::strcmp(name, "vulcan-80") == 0, tkl = std::strcmp(name, "vulcan-tkl-aimo") == 0;
         const int one = tkl ? 23 : 19; // the key "1", the TKL counts like the Vulcan Pro
@@ -2907,7 +2964,9 @@ static int vulcan_checks()
             CHECK(rockcat_profile_set_led(p, 1, rockcat_color{128, 0x20, 0x60, 0xff}, 1) == ROCKCAT_OK);
             CHECK(rockcat_profile_set_led(p, 113, rockcat_color{255, 0, 0, 0}, 0) == ROCKCAT_OK);
         } else {
-            CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_FADE) == ROCKCAT_ERR_ARGUMENT);
+            // the TKL has 11 as its carrier, for when the pc draws
+            CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_FADE) == (tkl ? ROCKCAT_OK : ROCKCAT_ERR_ARGUMENT));
+            CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_COLORWAVE) == ROCKCAT_OK);
             CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_BREATHING) == ROCKCAT_OK);
             CHECK(rockcat_profile_set_led(p, 1, rockcat_color{255, 0xff, 0x10, 0x00}, 1) == ROCKCAT_OK);
         }
@@ -2940,6 +2999,39 @@ static int vulcan_checks()
         CHECK(rockcat_profile_get_input(p, 0, 1, &a) == ROCKCAT_OK && a.type == 0x29);
         CHECK(rockcat_profile_get_input(p, 1, one, &a) == ROCKCAT_OK && a.type == 0x1e && a.param1 == 0);
         rockcat_profile_free(p);
+        rockcat_close(dev);
+    }
+    // lights from the pc on the TKL: it only takes frames while neither fully lit nor colour wave is stored, so 11 goes in and what was
+    // there comes back. the Turtle Beach one is the same board under another vendor id
+    for (const char *name : {"vulcan-tkl-aimo", "vulcan-ii-tkl"}) {
+        std::fprintf(stderr, "%s, from the pc\n", name);
+        std::vector<std::vector<uint8_t>> wire;
+        rockcat_device *dev = open_tapped(name, wire);
+        CHECK(dev && dev->desc && dev->info.vendor_id == dev->desc->vid);
+        if (!dev || !dev->desc)
+            return 1;
+        CHECK((dev->desc->vid == ROCKCAT_VID_TURTLE_BEACH) == (std::strcmp(name, "vulcan-ii-tkl") == 0));
+        char fw[16] = "";
+        CHECK(rockcat_get_firmware_version(dev, fw, sizeof fw) == ROCKCAT_OK && std::strcmp(fw, "1.16") == 0);
+        rockcat_profile *p = nullptr;
+        CHECK(rockcat_profile_read(dev, 0, &p) == ROCKCAT_OK && rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_FULLY_LIT) == ROCKCAT_OK &&
+              rockcat_profile_write(dev, p) == ROCKCAT_OK);
+        rockcat_profile_free(p);
+        wire.clear();
+        CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK);
+        CHECK(stored_effect_of(dev, 0) == ROCKCAT_EFFECT_FADE);
+        std::vector<rockcat_color> all(static_cast<size_t>(dev->desc->caps.led_count), rockcat_color{255, 1, 2, 3});
+        CHECK(rockcat_direct_frame(dev, all.data(), static_cast<int>(all.size())) == ROCKCAT_OK);
+        const auto packets = sent_as(wire, 0);
+        CHECK(packets.size() == 7 && packets[0].size() == 65 && packets[0][1] == 0xa1 && packets[0][2] == 0x01 && packets[0][3] == 0x01 && packets[0][4] == 0xb4);
+        const auto host = sent_as(wire, 0x15);
+        CHECK(host.size() == 1 && host[0] == (std::vector<uint8_t>{0x15, 0x00, 0x01}));
+        CHECK(rockcat_direct_end(dev) == ROCKCAT_OK);
+        CHECK(sent_as(wire, 0x15).back() == (std::vector<uint8_t>{0x15, 0x00, 0x00}));
+        CHECK(stored_effect_of(dev, 0) == ROCKCAT_EFFECT_FULLY_LIT);
+        // nothing taken, nothing to give back: no light report goes out
+        wire.clear();
+        CHECK(rockcat_direct_end(dev) == ROCKCAT_OK && sent_as(wire, 0x0d).empty());
         rockcat_close(dev);
     }
     // the Horde boards: key number = slot, M keys in 08 (normal and Easy-Shift), Caps Lock in 0a. the plain one keeps its light as it is
@@ -2984,6 +3076,7 @@ static int vulcan_checks()
 static int vulcan_pro_checks()
 {
     int failures = 0;
+    own_config_dir();
     for (const char *name : {"vulcan-pro", "vulcan-tkl-pro", "vulcan-ii", "vulcan-ii-max", "vulcan-ii-mini", "pyro", "magma", "magma-mini"}) {
         const bool mmini = std::strcmp(name, "magma-mini") == 0;
         const bool mini = std::strcmp(name, "vulcan-ii-mini") == 0 || mmini, max = std::strcmp(name, "vulcan-ii-max") == 0;
@@ -3054,6 +3147,92 @@ static int vulcan_pro_checks()
         CHECK(rockcat_profile_get_input(p, 0, 46, &a) == ROCKCAT_OK && a.type == 0x14);
         CHECK(rockcat_profile_get_input(p, 1, es_key, &a) == ROCKCAT_OK && a.type == es1);
         rockcat_profile_free(p);
+        rockcat_close(dev);
+    }
+    // lights from the pc. size of a frame, how many packets that is, and where a key ends up in it
+    const struct {
+        const char *name;
+        int size, packets, key, packet, at;
+    } streams[] = {
+        {"vulcan-pro", 384, 6, 0, 0, 0},     {"vulcan-tkl-pro", 308, 5, 0, 0, 0}, {"vulcan-ii", 394, 7, 0, 0, 0},
+        {"vulcan-ii-max", 567, 9, 0, 0, 0},  {"vulcan-ii-mini", 345, 6, 0, 0, 0}, {"pyro", 378, 6, 0, 0, 0},
+        {"magma", 64, 1, 0, 0, 0},           {"magma-mini", 64, 1, 0, 0, 0},      {"vulcan-ii-tkl-pro", 320, 5, 1, 0, 4},
+    };
+    for (const auto &t : streams) {
+        std::fprintf(stderr, "%s, from the pc\n", t.name);
+        std::vector<std::vector<uint8_t>> wire;
+        rockcat_device *dev = open_tapped(t.name, wire);
+        CHECK(dev && dev->desc && dev->info.vendor_id == dev->desc->vid);
+        if (!dev || !dev->desc)
+            return 1;
+        uint8_t active = 0;
+        CHECK(rockcat_get_active_profile(dev, &active, nullptr) == ROCKCAT_OK);
+        rockcat_profile *p = nullptr;
+        CHECK(rockcat_profile_read(dev, active, &p) == ROCKCAT_OK && rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_HEARTBEAT) == ROCKCAT_OK &&
+              rockcat_profile_write(dev, p) == ROCKCAT_OK);
+        rockcat_profile_free(p);
+        wire.clear();
+        CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK && stored_effect_of(dev, active) == ROCKCAT_EFFECT_FADE);
+        CHECK(sent_as(wire, 0x0e) == (std::vector<std::vector<uint8_t>>{{0x0e, 0x05, 0x01, 0x00, 0x00}}));
+        // every light the same, so a shared one (Magma) has to come out as exactly that too
+        std::vector<rockcat_color> all(static_cast<size_t>(dev->desc->caps.led_count), rockcat_color{255, 9, 9, 9});
+        CHECK(rockcat_direct_frame(dev, all.data(), static_cast<int>(all.size())) == ROCKCAT_OK);
+        const auto packets = sent_as(wire, 0);
+        CHECK(static_cast<int>(packets.size()) == t.packets);
+        const int head = t.size > 255 ? 4 : 3;
+        for (size_t i = 0; i < packets.size(); ++i) {
+            const auto &w = packets[i];
+            CHECK(w.size() == 65 && w[1] == 0xa1 && w[2] == i + 1);
+            CHECK(w[3] == (i == 0 ? t.size & 0xff : 0) && (head == 3 || w[4] == (i == 0 ? t.size >> 8 : 0)));
+            for (size_t k = 1 + static_cast<size_t>(head); k < w.size(); ++k)
+                CHECK(w[k] == 0 || w[k] == 9);
+        }
+        if (t.key) {
+            wire.clear();
+            std::fill(all.begin(), all.end(), rockcat_color{255, 0, 0, 0});
+            all[static_cast<size_t>(t.key)] = rockcat_color{255, 0xee, 0, 0};
+            CHECK(rockcat_direct_frame(dev, all.data(), static_cast<int>(all.size())) == ROCKCAT_OK);
+            CHECK(sent_as(wire, 0)[static_cast<size_t>(t.packet)][static_cast<size_t>(1 + t.at)] == 0xee);
+        }
+        CHECK(rockcat_direct_end(dev) == ROCKCAT_OK && stored_effect_of(dev, active) == ROCKCAT_EFFECT_HEARTBEAT);
+        CHECK(sent_as(wire, 0x0e).back() == (std::vector<uint8_t>{0x0e, 0x05, 0x00, 0x00, 0x00}));
+        rockcat_close(dev);
+    }
+    // the II Max has F4 and 5 the other way round in its frames than in its light report
+    {
+        std::vector<std::vector<uint8_t>> wire;
+        rockcat_device *dev = open_tapped("vulcan-ii-max", wire);
+        auto place = [&](int key, bool stream) {
+            wire.clear();
+            const rockcat_color dark{255, 0, 0, 0}, lit{255, 0xee, 0xee, 0xee};
+            if (stream) {
+                std::vector<rockcat_color> all(static_cast<size_t>(dev->desc->caps.led_count), dark);
+                all[static_cast<size_t>(key)] = lit;
+                rockcat_direct_frame(dev, all.data(), static_cast<int>(all.size()));
+                const auto w = sent_as(wire, 0);
+                for (size_t n = 0; n < w.size(); ++n)
+                    for (size_t k = 5; k < w[n].size(); ++k)
+                        if (w[n][k] == 0xee)
+                            return static_cast<int>(n * 60 + k - 5);
+                return -1;
+            }
+            rockcat_profile *p = nullptr;
+            if (rockcat_profile_read(dev, 1, &p) != ROCKCAT_OK)
+                return -1;
+            for (int led = 1; led < dev->desc->caps.led_count; ++led)
+                rockcat_profile_set_led(p, led, led == key ? lit : dark, 1);
+            rockcat_profile_write(dev, p);
+            rockcat_profile_free(p);
+            const auto w = sent_as(wire, 0x11);
+            for (size_t k = 9; w.size() == 1 && k < w[0].size(); ++k)
+                if (w[0][k] == 0xee)
+                    return static_cast<int>(k - 9);
+            return -2;
+        };
+        CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK);
+        CHECK(place(5, true) == place(27, false) && place(27, true) == place(5, false));
+        CHECK(place(46, true) == place(46, false));
+        CHECK(rockcat_direct_end(dev) == ROCKCAT_OK);
         rockcat_close(dev);
     }
     return failures ? 1 : 0;
@@ -3240,6 +3419,178 @@ static int suora_fx_checks(const char *file)
     return failures ? 1 : 0;
 }
 
+// the devices whose light is known from OpenRGB and nothing else. nobody here has one, so this holds the bytes against what OpenRGB sends
+static int light_checks()
+{
+    int failures = 0;
+    own_config_dir();
+    using bytes = std::vector<uint8_t>;
+    const rockcat_color red{255, 0xff, 0, 0}, half{128, 0, 0xff, 0};
+
+    // the Kain relatives: where a light sits in the settings, and in a frame
+    const struct {
+        const char *name;
+        int leds;
+        size_t settings, stride, frame, frame_stride;
+    } pros[] = {{"burst-core", 1, 0x3f, 10, 11, 3}, {"burst-pro", 2, 0x3f, 10, 11, 3}, {"kone-pro", 2, 0x45, 5, 11, 3}, {"kone-xp", 20, 0xae, 6, 0x7a, 6}};
+    for (const auto &t : pros) {
+        std::fprintf(stderr, "%s\n", t.name);
+        std::vector<bytes> wire;
+        rockcat_device *dev = open_tapped(t.name, wire);
+        CHECK(dev && dev->desc && dev->desc->interface_number == 3 && dev->desc->caps.led_count == t.leds);
+        if (!dev || !dev->desc)
+            return 1;
+        CHECK(rockcat_set_active_profile(dev, 3) == ROCKCAT_OK);
+        rockcat_profile *p = nullptr;
+        CHECK(rockcat_profile_read(dev, 3, &p) == ROCKCAT_OK && p);
+        if (!p)
+            return 1;
+        std::vector<uint8_t> before(512), after(512);
+        const size_t n = static_cast<size_t>(rockcat_profile_export(p, before.data(), before.size()));
+        const int last = t.leds - 1;
+        CHECK(rockcat_profile_set_led(p, last, rockcat_color{200, 1, 2, 3}, 1) == ROCKCAT_OK);
+        CHECK(rockcat_profile_set_led(p, t.leds, red, 1) == ROCKCAT_ERR_ARGUMENT);
+        CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_FIRE) == ROCKCAT_ERR_UNSUPPORTED);
+        CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_SNAKE) == ROCKCAT_ERR_ARGUMENT);
+        CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_BREATHING) == ROCKCAT_OK);
+        CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT_SPEED, 9) == ROCKCAT_OK);
+        CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_BRIGHTNESS, 77) == ROCKCAT_OK);
+        wire.clear();
+        CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
+        const std::vector<bytes> out = sent_as(wire, 0x06);
+        CHECK(out.size() == 1 && out[0].size() == t.settings);
+        if (out.size() == 1 && out[0].size() == t.settings) {
+            const bytes &w = out[0];
+            const uint8_t *l = w.data() + 0x24 + t.stride * static_cast<size_t>(last);
+            CHECK(w[2] == 3 && w[0x1e] == 3 && w[0x1f] == 9 && w[0x20] == 77);
+            CHECK(l[0] == 0x14 && l[1] == 200 && l[2] == 1 && l[3] == 2 && l[4] == 3);
+            CHECK(checksum_ok(w.data(), w.size()));
+            // whatever is not light stays what it was
+            const uint8_t *old = before.data() + n - t.settings;
+            CHECK(std::memcmp(old, w.data(), 0x1e) == 0);
+        }
+        rockcat_profile_free(p);
+        CHECK(stored_effect_of(dev, 3) == ROCKCAT_EFFECT_BREATHING && stored_effect_of(dev, 0) == ROCKCAT_EFFECT_COLORWAVE);
+        wire.clear();
+        std::vector<rockcat_color> frame(static_cast<size_t>(t.leds), red);
+        frame.back() = half;
+        CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK && rockcat_direct_frame(dev, frame.data(), t.leds) == ROCKCAT_OK && rockcat_direct_end(dev) == ROCKCAT_OK);
+        CHECK(sent_as(wire, 0x0e) == (std::vector<bytes>{{0x0e, 6, 1, 1, 0, 0xff}, {0x0e, 6, 1, 0, 0, 0xff}}));
+        bytes want(t.frame, 0);
+        want[0] = 0x0d;
+        want[1] = static_cast<uint8_t>(t.frame);
+        for (int i = 0; i < t.leds; ++i) {
+            uint8_t *at = want.data() + 2 + t.frame_stride * static_cast<size_t>(i);
+            at[i == last ? 1 : 0] = i == last ? 128 : 255;
+            for (size_t k = 3; k < t.frame_stride; ++k)
+                at[k] = 0xff;
+        }
+        CHECK(sent_as(wire, 0x0d) == std::vector<bytes>{want});
+        rockcat_close(dev);
+    }
+
+    {
+        std::fprintf(stderr, "sense-aimo\n");
+        std::vector<bytes> wire;
+        rockcat_device *dev = open_tapped("sense-aimo", wire);
+        CHECK(dev && dev->desc);
+        if (!dev || !dev->desc)
+            return 1;
+        char fw[16] = "";
+        CHECK(rockcat_get_firmware_version(dev, fw, sizeof fw) == ROCKCAT_OK && std::strcmp(fw, "1.12") == 0);
+        // a new pad has 9, and gets it back
+        CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK && stored_effect_of(dev, 0) == 11);
+        CHECK(rockcat_direct_end(dev) == ROCKCAT_OK && stored_effect_of(dev, 0) == ROCKCAT_EFFECT_AIMO);
+        wire.clear();
+        rockcat_profile *p = nullptr;
+        CHECK(rockcat_profile_read(dev, 0, &p) == ROCKCAT_OK && p);
+        if (!p)
+            return 1;
+        CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_BREATHING) == ROCKCAT_OK && rockcat_profile_set_led(p, 1, red, 1) == ROCKCAT_OK);
+        for (int v = 1; v <= 11; ++v) {
+            int back = 0;
+            CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT_SPEED, v) == ROCKCAT_OK && rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT_SPEED, &back) == ROCKCAT_OK && back == v);
+        }
+        CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
+        rockcat_profile_free(p);
+        // 11 = as fast as it goes = 0 on the pad. the theme byte at the end is Swarms and stays
+        CHECK(sent_as(wire, 2) == (std::vector<bytes>{{2, 0, 3, 0, 255, 0, 0, 0x48, 0xff, 0xff, 3, 0, 255, 0, 0xff, 0, 0, 0xff, 0x80}}));
+        wire.clear();
+        const rockcat_color two[2] = {red, half};
+        CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK && stored_effect_of(dev, 0) == 11);
+        CHECK(rockcat_direct_frame(dev, two, 2) == ROCKCAT_OK);
+        CHECK(sent_as(wire, 3) == (std::vector<bytes>{{3, 0xff, 0, 0, 0xff, 0, 128, 0, 0xff}}));
+        CHECK(rockcat_direct_end(dev) == ROCKCAT_OK && stored_effect_of(dev, 0) == ROCKCAT_EFFECT_BREATHING);
+        rockcat_close(dev);
+    }
+
+    // the ones that cant be read: set, then opened again
+    for (const char *name : {"elo-usb", "burst-pro-air", "kone-pro-air", "kp7"}) {
+        std::fprintf(stderr, "%s\n", name);
+        std::vector<bytes> wire;
+        rockcat_device *dev = open_tapped(name, wire);
+        CHECK(dev && dev->desc);
+        if (!dev || !dev->desc)
+            return 1;
+        const int leds = dev->desc->caps.led_count;
+        // nobody took the light, so giving it back must not touch what the device shows
+        CHECK(rockcat_direct_end(dev) == ROCKCAT_OK && wire.empty());
+        rockcat_profile *p = nullptr;
+        CHECK(rockcat_profile_read(dev, 0, &p) == ROCKCAT_OK && p);
+        if (!p)
+            return 1;
+        CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_FULLY_LIT) == ROCKCAT_OK);
+        CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_FIRE) == ROCKCAT_ERR_UNSUPPORTED);
+        CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT_SPEED, 4) == ROCKCAT_OK && rockcat_profile_set_led(p, 0, rockcat_color{255, 0x11, 0x22, 0x33}, 1) == ROCKCAT_OK);
+        CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
+        rockcat_profile_free(p);
+        const std::vector<bytes> stored = wire;
+        rockcat_close(dev);
+        wire.clear();
+        dev = open_tapped(name, wire);
+        rockcat_color c{};
+        int v = 0;
+        CHECK(rockcat_profile_read(dev, 0, &p) == ROCKCAT_OK && rockcat_profile_get_led(p, 0, &c, nullptr) == ROCKCAT_OK && c.r == 0x11 && c.g == 0x22 && c.b == 0x33);
+        CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT_SPEED, &v) == ROCKCAT_OK && v == 4);
+        rockcat_profile_free(p);
+        CHECK(wire.empty());
+        std::vector<rockcat_color> frame(static_cast<size_t>(leds), red);
+        CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK && rockcat_direct_frame(dev, frame.data(), leds) == ROCKCAT_OK);
+        if (std::strcmp(name, "elo-usb") == 0) {
+            CHECK(stored.size() == 6 && wire.size() == 6);
+            CHECK(stored.back() == (bytes{0xff, 4, 0, 0, 0x11, 0x22, 0x33, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
+            CHECK(wire.back() == (bytes{0xff, 4, 0, 0, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
+        } else if (std::strcmp(name, "burst-pro-air") == 0) {
+            CHECK(stored.size() == 2 && stored[0].size() == 30 && stored[1].size() == 30);
+            CHECK(bytes(stored[0].begin(), stored[0].begin() + 9) == (bytes{6, 1, 0x4c, 6, 6, 1, 4, 255, 0x0f}));
+            CHECK(bytes(wire.back().begin(), wire.back().begin() + 15) == (bytes{6, 1, 0x4c, 6, 0x14, 1, 0xff, 0xff, 0, 0, 2, 0xff, 0xff, 0, 0}));
+        } else if (std::strcmp(name, "kone-pro-air") == 0) {
+            CHECK(stored.size() == 3 && stored[0] == (bytes{0, 0x90, 0, 4, 0, 0x18, 0x25, 0x51, 0x32}));
+            // the pretend one answers 0 1 2 3 ..: bytes 10 to 28 come back and then byte 41
+            CHECK(stored.size() == 3 && stored[1].size() == 25 && stored[1][2] == 0x50 && stored[1][5] == 10 && stored[1][23] == 28 && stored[1][24] == 41);
+            CHECK(stored.size() == 3 && stored[2] == (bytes{0, 0x10, 0x50, 0x0b, 1, 1, 100, 100, 100, 4, 0x11, 0x22, 0x33, 0, 0x48, 0xff}));
+            CHECK(wire == (std::vector<bytes>{{0, 0x10, 0x10, 0x0b, 0, 9, 100, 100, 100, 11, 0xff, 0, 0, 0xff, 0, 0}}));
+        } else {
+            // the last frame has to go out again and again, or the keypad takes its lights back
+            CHECK(stored.empty());
+            std::this_thread::sleep_for(std::chrono::milliseconds(400));
+            CHECK(rockcat_direct_end(dev) == ROCKCAT_OK);
+            const size_t sent = wire.size();
+            CHECK(wire[0] == (bytes{0x0e, 0, 1, 0, 0}) && sent >= 7 && sent % 2 == 1);
+            for (size_t i = 1; i < sent; ++i)
+                CHECK(wire[i].size() == 64 && wire[i][0] == 0xef && wire[i][1] == (i + 1) % 2);
+            CHECK(wire[1][2] == 0xff && wire[1][3] == 0 && wire[2][2 + 36] == 0 && wire[2][2 + 34] == 0xff);
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            CHECK(wire.size() == sent);
+        }
+        CHECK(rockcat_direct_end(dev) == ROCKCAT_OK);
+        if (!stored.empty())
+            CHECK(wire.back() == stored.back());
+        rockcat_close(dev);
+    }
+    return failures ? 1 : 0;
+}
+
 // the Kain 120: a real one read out (firmware 1.15), the button slots both ways, and the events it sent while its buttons
 // got pressed one by one (docs/protocol/kain.md)
 static int kain_checks(const char *file)
@@ -3354,6 +3705,8 @@ int main(int argc, char **argv)
         return vulcan_checks();
     if (mode == "vulcan-pro")
         return vulcan_pro_checks();
+    if (mode == "light")
+        return light_checks();
     if (mode == "suora")
         return suora_checks();
     if (mode == "suora-fx")

@@ -103,10 +103,8 @@ const device_desc *device_at(int i)
 
 const device_desc *device_find(uint16_t vid, uint16_t pid)
 {
-    if (vid != ROCKCAT_VID)
-        return nullptr;
     for (int i = 0; const device_desc *d = device_at(i); ++i)
-        if (d->pid == pid)
+        if (d->pid == pid && d->vid == vid)
             return d;
     return nullptr;
 }

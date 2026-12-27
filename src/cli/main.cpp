@@ -610,7 +610,7 @@ std::string resolve_device(const char *spec)
     int n = std::min(rockcat_enumerate(infos, 16), 16);
     if (n < 0)
         die("enumerate", n);
-    std::string hex = s.rfind("1e7d:", 0) == 0 ? s.substr(5) : s;
+    std::string hex = s.rfind("1e7d:", 0) == 0 || s.rfind("10f5:", 0) == 0 ? s.substr(5) : s;
     bool digits = !s.empty() && s.find_first_not_of("0123456789") == std::string::npos;
     bool is_pid = hex.size() == 4 && hex.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos;
     if (digits && s.size() <= 2) {
@@ -815,7 +815,7 @@ int cmd_udev_rules()
     uint16_t pid = 0;
     for (int i = 0; rockcat_model_at(i, &pid, &name, nullptr) == ROCKCAT_OK; ++i)
         std::printf("# %s\nKERNEL==\"hidraw*\", ATTRS{idVendor}==\"%04x\", ATTRS{idProduct}==\"%04x\", MODE=\"0660\", TAG+=\"uaccess\"\n",
-                    name, ROCKCAT_VID, pid);
+                    name, rockcat_model_vendor(i), pid);
     // the first Kone gets talked to through the sysfs files of the kernels hid-roccat-kone, and uaccess only does device nodes.
     // they come as root:root with the group allowed in already, so handing them to the input group is all it takes
     std::printf("# ROCCAT Kone, the files of hid-roccat-kone. whoever is in the input group gets to use them\n"

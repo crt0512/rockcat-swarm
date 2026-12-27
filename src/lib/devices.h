@@ -143,6 +143,9 @@ struct device_desc {
     // the device says what happens (profile, dpi, Easy-Shift) on another interface than the one with the feature reports
     // (the Kain: report 03 on interface 2). rockcat_poll_event reads that node then. -1 = the node we talk to
     int event_interface = -1;
+    // Turtle Beach sells a few of the boards under its own usb vendor id (ROCKCAT_VID_TURTLE_BEACH). everything on the pc
+    // side goes by product id alone, so those must not collide with a ROCCAT one
+    uint16_t vid = ROCKCAT_VID;
 };
 
 // a family in a file of its own adds its devices from there, at file scope:

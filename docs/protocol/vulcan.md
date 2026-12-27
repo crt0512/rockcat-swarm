@@ -146,7 +146,10 @@ Frames go to a second interface, the one with usage page 1 / usage 0 (interface 
 - Write `05` back to end it
 - rockcat does this for the 100 / 120 (`direct_frame`, finds the interface with `hid_sibling`)
   - wave, ripple, heatmap, equalizer, fire and drip, fully lit stored meanwhile
-  - the other Vulcans are left out until somebody tries one
+  - the TKL AIMO too, see [there](#vulcan-tkl-aimo)
+  - the 80 is left out until somebody tries one
+- Header byte order: OpenRGB sends the size the other way round (`a1 01 b4 01`) below firmware 1.16
+  - 1.36 (100 / 120) and 1.16 (TKL) both compare all four bytes with `a1 01 01 b4`, and Swarm never sends anything else
 - Swarm also sends `[13 08 a profile b level 00 00]` on the control interface
   - a and b flip depending on who owns the leds, which is which wasnt worked out
   - level is the brightness step
@@ -181,8 +184,9 @@ Frames go to a second interface, the one with usage page 1 / usage 0 (interface 
 
 ## Firmware version
 
-- rockcat shows bcdDevice, which turned out to NOT be the firmware
-- byte 2 of `0f` probably is, see [On a real one](#on-a-real-one)
+- byte 2 of `0f`, `83` = 1.31. rockcat falls back to bcdDevice when `0f` doesnt answer
+  - bcdDevice alone is NOT the firmware, thats what rockcat showed for a while
+- byte 6 of `0f` is the layout: 0 US, 1 DE, 2 UK, 3 FR, 6 JP
 
 ## Vulcan TKL AIMO
 
@@ -208,6 +212,12 @@ Like the 100 / 120, except:
 - Key 14 (`MUTE`) sits where Print Screen is on the big one and has `46` (Print Screen) in `06`
   - what the knob does wasnt looked at
 - Led slots use the same formula
+- Light from the pc: `[15 00 01]` takes it, `[15 00 00]` gives it back (from OpenRGB), the frames are the ones of the 100 / 120
+  - the firmware (`0x3930`) drops every frame while effect 1 or 10 is stored
+  - with 11 stored it dims frames by the brightness step, with 9 they show at full brightness
+  - so rockcat stores 11 in `0d` while the engine draws and puts the old effect back afterwards (`park_effect`)
+
+**Turtle Beach Vulcan II TKL**, `10f5:5023`, sim `vulcan-ii-tkl`: the same board with the vendor id of Turtle Beach, says OpenRGB, which treats the two alike. rockcat does the same. NOBODY HERE HAS ONE.
 
 ## Vulcan 80
 

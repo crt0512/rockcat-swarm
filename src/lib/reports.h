@@ -17,6 +17,13 @@ int wait_ready(rockcat_device *dev);
 int wait_ready_after(rockcat_device *dev, int first_delay_ms);
 // [04 a b] + status wait. what a and b mean is up to the family, usually profile and "which report next"
 int select_data(rockcat_device *dev, uint8_t a, uint8_t b);
+// for a board that only takes frames from the pc while the right effect is stored (the Vulcan TKL drops them with fully lit or
+// colour wave in it): host = true stores the carrier in the active profile and remembers on the pc what was there, false puts that
+// back. writes nothing when the carrier or AIMO sits there already, which is what it has whenever the engine is on
+// (aimo_too = false: only the carrier will do, for a device nobody has seen taking frames with AIMO stored)
+int park_effect(rockcat_device *dev, bool host, bool aimo_too = true);
+// firmware version out of an info report [id size version ...], 131 = 1.31. bcdDevice when the device doesnt answer it
+int info_firmware(rockcat_device *dev, uint8_t report, uint8_t size, char *buf, size_t len);
 // last two bytes = sum of everything before them, little endian
 void put_checksum(uint8_t *buf, size_t len);
 bool checksum_ok(const uint8_t *buf, size_t len);

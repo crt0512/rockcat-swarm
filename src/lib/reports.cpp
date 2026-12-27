@@ -4,7 +4,11 @@
 #include "internal.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <string>
 #include <vector>
 
 int get_raw(rockcat_device *dev, uint8_t *buf, size_t len)
@@ -81,6 +85,67 @@ int select_data(rockcat_device *dev, uint8_t a, uint8_t b)
             return r;
     }
     return r;
+}
+
+int park_effect(rockcat_device *dev, bool host, bool aimo_too)
+{
+    const device_desc *desc = dev->desc;
+    const uint16_t pid = desc->pid;
+    // the profile it was parked in can be another one than the one active now
+    int index = -1, parked = -1;
+    for (int i = 0; i < desc->caps.profile_count && index < 0; ++i) {
+        const std::string kept = config_get(pid, static_cast<uint8_t>(i), "parked_effect");
+        if (!kept.empty()) {
+            index = i;
+            parked = std::atoi(kept.c_str());
+        }
+    }
+    if (host) {
+        uint8_t active = 0;
+        int r = desc->family->get_active(dev, &active, nullptr);
+        if (r != ROCKCAT_OK)
+            return r;
+        if (index >= 0 && index != active) {
+            r = park_effect(dev, false, aimo_too);
+            if (r != ROCKCAT_OK)
+                return r;
+        }
+        index = active;
+    } else if (index < 0) {
+        return ROCKCAT_OK;
+    }
+    const uint8_t slot = static_cast<uint8_t>(index);
+    std::unique_ptr<rockcat_profile> p(desc->family->new_profile(desc, index));
+    int stored = 0;
+    int r = p->read_light(dev);
+    if (r == ROCKCAT_OK)
+        r = p->get_int(ROCKCAT_SET_EFFECT, &stored);
+    if (r != ROCKCAT_OK)
+        return r;
+    if (host) {
+        if (stored == desc->caps.carrier_effect || (aimo_too && stored == ROCKCAT_EFFECT_AIMO))
+            return ROCKCAT_OK;
+        config_set(pid, slot, "parked_effect", std::to_string(stored));
+        r = p->set_int(ROCKCAT_SET_EFFECT, desc->caps.carrier_effect);
+    } else {
+        config_set(pid, slot, "parked_effect", "");
+        // somebody stored something else in the meantime, that one counts
+        if (stored != desc->caps.carrier_effect)
+            return ROCKCAT_OK;
+        if (p->set_int(ROCKCAT_SET_EFFECT, parked) != ROCKCAT_OK)
+            r = p->set_int(ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_FULLY_LIT);
+    }
+    return r == ROCKCAT_OK ? p->write(dev) : r;
+}
+
+int info_firmware(rockcat_device *dev, uint8_t report, uint8_t size, char *buf, size_t len)
+{
+    uint8_t info[16] = {report};
+    if (size <= sizeof info && get_raw(dev, info, size) == ROCKCAT_OK && info[1] == size && info[2])
+        std::snprintf(buf, len, "%d.%02d", info[2] / 100, info[2] % 100);
+    else
+        std::snprintf(buf, len, "%x.%02x", dev->info.release >> 8, dev->info.release & 0xff);
+    return ROCKCAT_OK;
 }
 
 void put_checksum(uint8_t *buf, size_t len)

@@ -1,6 +1,8 @@
 // Vulcan Pro, Vulcan TKL Pro, Vulcan II, II Max, II Mini, Pyro, Magma and Magma Mini: the newer Vulcans and their cheaper siblings (optical / Titan II switches). same feature report habits as the
 // AIMO boards (select on 04, status on 04, 16 bit byte sum at the end) but five profiles on the board again, a select of four
 // bytes [04 profile request 00], and key actions as 4 byte entries [00 00 code kind] instead of one Ryos byte.
+// light from the pc goes out as raw packets on a second interface. the Turtle Beach Vulcan II is the ROCCAT one with another vendor id,
+// the Turtle Beach Vulcan II TKL Pro is a relative of which only the light is known.
 // docs/protocol/vulcan-pro.md. NOBODY HERE HAS ONE: everything is out of ROCCAT_Swarm_Monitor.exe (vulcan_pro_device_c,
 // vulcan_tkl_pro_device_c, vulcan2_mk_device_c, vulcan2_max_device_c, vulcan2_mini_device_c) and the Swarm modules, the firmware in
 // the modules is encrypted
@@ -16,6 +18,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -64,24 +67,53 @@ struct model {
     int fn_count;
     const int16_t *es; // keys of 0c (Easy-Shift), -1 = no key. the II Max and Mini have one entry per matrix slot
     int es_count;
+    uint16_t stream; // a light frame from the pc in bytes, its 4 byte header (3 on the Magmas) included
+    uint8_t stream_interface = 3;
 };
+
+// the Turtle Beach Vulcan II TKL Pro has a light number per key, row after row, and all reds before all greens before all blues. from
+// OpenRGB, which has the ISO board only: that 41, the one number missing in the letter rows, is the backslash of an ANSI board is a GUESS
+constexpr int TB_TKL_PRO_LIGHTS = 91;
+struct tb_tkl_pro_tables {
+    int16_t rgb[3 * INPUTS], none[INPUTS];
+    tb_tkl_pro_tables()
+    {
+        std::fill(rgb, rgb + 3 * INPUTS, int16_t(-1));
+        std::fill(none, none + INPUTS, int16_t(-1));
+        // first key, last key, light of the first one
+        static constexpr uint8_t RUNS[][3] = {{1, 13, 0},     {22, 34, 13},   {36, 36, 27},   {45, 58, 28},   {67, 80, 42},   {86, 97, 56},
+                                              {99, 99, 69},   {106, 108, 70}, {111, 111, 74}, {114, 114, 77}, {116, 118, 78}, {100, 100, 81},
+                                              {119, 121, 82}, {59, 61, 85},   {39, 39, 88},   {38, 38, 89},   {37, 37, 90}};
+        for (const auto &run : RUNS)
+            for (int key = run[0]; key <= run[1]; ++key)
+                for (int c = 0; c < 3; ++c)
+                    rgb[3 * key + c] = static_cast<int16_t>(9 + c * TB_TKL_PRO_LIGHTS + run[2] + key - run[0]);
+    }
+};
+const tb_tkl_pro_tables TB_TKL_PRO;
+
 const model MODELS[] = {
-    {0x30f7, {134, 11, 125, 45, 85, 371}, {PRO_06, PRO_07, PRO_0A, PRO_0B, PRO_0C, PRO_11}, PRO_SLOT, PRO_RGB, PRO_FN, 15, PRO_ES, 20},
+    {0x30f7, {134, 11, 125, 45, 85, 371}, {PRO_06, PRO_07, PRO_0A, PRO_0B, PRO_0C, PRO_11}, PRO_SLOT, PRO_RGB, PRO_FN, 15, PRO_ES, 20,
+     384},
     {0x311a, {134, 11, 189, 0, 85, 299}, {TKL_PRO_06, TKL_PRO_07, TKL_PRO_0A, nullptr, TKL_PRO_0C, TKL_PRO_11}, TKL_PRO_SLOT,
-     TKL_PRO_RGB, TKL_PRO_FN, 23, TKL_PRO_ES, 20},
+     TKL_PRO_RGB, TKL_PRO_FN, 23, TKL_PRO_ES, 20, 308},
     {0x3167, {134, 11, 189, 0, 85, 299}, {TKL_PRO_06, TKL_PRO_07, TKL_PRO_0A, nullptr, TKL_PRO_0C, TKL_PRO_11}, TKL_PRO_SLOT,
-     TKL_PRO_RGB, TKL_PRO_FN, 23, TKL_PRO_ES, 20},
-    {0x2f4e, {134, 11, 189, 53, 89, 377}, {II_06, II_07, II_0A, II_0B, II_0C, II_11}, II_SLOT, II_RGB, II_FN, 23, II_ES, 21},
+     TKL_PRO_RGB, TKL_PRO_FN, 23, TKL_PRO_ES, 20, 308},
+    {0x2f4e, {134, 11, 189, 53, 89, 377}, {II_06, II_07, II_0A, II_0B, II_0C, II_11}, II_SLOT, II_RGB, II_FN, 23, II_ES, 21,
+     394},
+    {0x501b, {134, 11, 189, 53, 89, 377}, {II_06, II_07, II_0A, II_0B, II_0C, II_11}, II_SLOT, II_RGB, II_FN, 23, II_ES, 21, 394},
     {0x2ee2, {134, 14, 181, 53, 518, 542}, {II_MAX_06, II_MAX_07, II_MAX_0A, II_MAX_0B, II_MAX_0C, II_MAX_11}, II_MAX_SLOT, II_MAX_RGB,
-     II_MAX_FN, 22, II_MAX_ES, 128},
+     II_MAX_FN, 22, II_MAX_ES, 128, 567},
     {0x2f09, {134, 11, 262, 0, 518, 332}, {II_MINI_06, II_MINI_07, II_MINI_0A, nullptr, II_MINI_0C, II_MINI_11}, II_MINI_SLOT,
-     II_MINI_RGB, II_MINI_FN, 32, II_MINI_ES, 128},
+     II_MINI_RGB, II_MINI_FN, 32, II_MINI_ES, 128, 345},
     {0x3124, {150, 11, 157, 0, 85, 26}, {MAGMA_06, MAGMA_07, MAGMA_0A, nullptr, MAGMA_0C, MAGMA_11}, MAGMA_SLOT, MAGMA_RGB, MAGMA_FN,
-     19, MAGMA_ES, 20},
+     19, MAGMA_ES, 20, 64},
     {0x69a0, {150, 11, 294, 0, 61, 26}, {MAGMA_MINI_06, MAGMA_MINI_07, MAGMA_MINI_0A, nullptr, MAGMA_MINI_0C, MAGMA_MINI_11},
-     MAGMA_MINI_SLOT, MAGMA_MINI_RGB, MAGMA_MINI_FN, 36, MAGMA_MINI_ES, 14},
+     MAGMA_MINI_SLOT, MAGMA_MINI_RGB, MAGMA_MINI_FN, 36, MAGMA_MINI_ES, 14, 64},
     {0x314c, {134, 11, 157, 0, 85, 365}, {PYRO_06, PYRO_07, PYRO_0A, nullptr, PYRO_0C, PYRO_11}, PYRO_SLOT, PYRO_RGB, PYRO_FN, 19,
-     PYRO_ES, 20},
+     PYRO_ES, 20, 378},
+    // the light and nothing else, nobody knows what its other reports look like
+    {0x5001, {0, 0, 0, 0, 0, 284}, {}, TB_TKL_PRO.none, TB_TKL_PRO.rgb, nullptr, 0, nullptr, 0, 320, 4},
 };
 const model &model_of(uint16_t pid)
 {
@@ -309,7 +341,10 @@ struct pro_profile final : rockcat_profile {
         uint8_t *l = at(P_LIGHT) + head_of(P_LIGHT, size_of(P_LIGHT));
         switch (which) {
         case ROCKCAT_SET_EFFECT:
-            if (value < 0 || value > 31 || !(caps().effects & (1u << value)))
+            // one the pc draws has no number here, whoever asked stores the carrier instead
+            if (value >= 0 && value < 32 && ((caps().software_effects >> value) & 1))
+                return ROCKCAT_ERR_UNSUPPORTED;
+            if (value < 0 || value > 31 || (!(caps().effects & (1u << value)) && value != caps().carrier_effect))
                 return ROCKCAT_ERR_ARGUMENT;
             l[L_EFFECT] = static_cast<uint8_t>(value);
             break;
@@ -439,6 +474,8 @@ struct pro_profile final : rockcat_profile {
     // everything after the header, the profile byte stays
     int reset_inputs() override
     {
+        if (!size_of(P_MATRIX))
+            return ROCKCAT_ERR_UNSUPPORTED;
         for (int p : {P_MATRIX, P_FN, P_ES}) {
             size_t head = head_of(p, size_of(p));
             std::memcpy(at(p) + head, board().factory[p] + head, size_of(p) - head - 2);
@@ -453,12 +490,8 @@ rockcat_profile *new_profile(const device_desc *desc, int index)
     return new pro_profile(desc, index);
 }
 
-// no info report found, bcdDevice like on the other Vulcans
-int firmware(rockcat_device *dev, char *buf, size_t len)
-{
-    std::snprintf(buf, len, "%x.%02x", dev->info.release >> 8, dev->info.release & 0xff);
-    return ROCKCAT_OK;
-}
+// [09 09 version ...] like the mice of that time have it (that these do too is from OpenRGB), bcdDevice if it doesnt answer
+int firmware(rockcat_device *dev, char *buf, size_t len) { return info_firmware(dev, 0x09, 9, buf, len); }
 
 // [05 04 active count]. the monitor reads it like that for these (FUN_004b1e10, the 4 byte branch) and writes it back to switch
 int get_active(rockcat_device *dev, uint8_t *profile, uint8_t *count)
@@ -482,12 +515,121 @@ int set_active(rockcat_device *dev, uint8_t profile)
     return set_raw(dev, rep, sizeof rep, true);
 }
 
-// light from the pc goes out on another interface, like on the AIMO boards. not yet
-int direct_begin(rockcat_device *) { return ROCKCAT_ERR_UNSUPPORTED; }
-int direct_frame(rockcat_device *, const rockcat_color *, int) { return ROCKCAT_ERR_UNSUPPORTED; }
-int direct_end(rockcat_device *) { return ROCKCAT_ERR_UNSUPPORTED; }
-int direct_switch(rockcat_device *, bool) { return ROCKCAT_ERR_UNSUPPORTED; }
-int direct_active(rockcat_device *) { return 0; }
+// lights from the pc: [0e 05 01 00 00] says the pc has them, [0e 05 00 00 00] gives them back (from OpenRGB). a frame goes out as raw 64
+// byte packets on another interface, [a1 n] with n counting from 1, the first one with the size of the frame behind that. the colours
+// sit in the order of the light report, but every packet leaves the place of the header free and not just the first one.
+// packets, sizes and the low byte of the size first are how the monitor does it (FUN_005d5a50 sends them, 1 ms apart). OpenRGB turns
+// the size around on a firmware from 1.16 on, thats the AIMO way and nothing in Swarm does it here
+constexpr int STREAM_PACKET = 64, STREAM_PACKETS = 9;
+constexpr int STREAM_GAP_MS = 25; // the AIMO boards got confused by more than 40 a second, see vulcan.cpp
+
+long long now_ms()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+transport *stream_of(rockcat_device *dev)
+{
+    if (std::strncmp(dev->info.path, "/dev/", 5) != 0)
+        return dev->io.get();
+    if (!dev->side) {
+        const std::string path = hid_sibling(dev->info.path, model_of(dev->desc->pid).stream_interface);
+        if (!path.empty())
+            dev->side = transport_open_hid(path);
+    }
+    return dev->side.get();
+}
+
+// the II Max has eight keys in another order in its frames than in its light report (its module has a table for each): F4 and 5,
+// V and G, F5 and Space, numpad 1 and 3
+int stream_key(uint16_t pid, int key)
+{
+    static constexpr uint8_t SWAP[][2] = {{5, 27}, {91, 72}, {6, 111}, {101, 103}};
+    if (pid == 0x2ee2)
+        for (const auto &s : SWAP) {
+            if (key == s[0])
+                return s[1];
+            if (key == s[1])
+                return s[0];
+        }
+    return key;
+}
+
+int host(rockcat_device *dev, bool on, bool wait)
+{
+    const uint8_t rep[5] = {0x0e, 0x05, static_cast<uint8_t>(on ? 1 : 0)};
+    const int r = set_raw(dev, rep, sizeof rep, false);
+    return r == ROCKCAT_OK && wait ? wait_ready_after(dev, 10) : r;
+}
+
+int direct_begin(rockcat_device *dev)
+{
+    if (!stream_of(dev))
+        return ROCKCAT_ERR_IO;
+    // OpenRGB stores 11 before it draws and the TKL AIMO needs that, so these get it too
+    const int r = park_effect(dev, true);
+    return r == ROCKCAT_OK ? host(dev, true, true) : r;
+}
+
+int direct_frame(rockcat_device *dev, const rockcat_color *colors, int count)
+{
+    if (!colors || count != INPUTS)
+        return ROCKCAT_ERR_ARGUMENT;
+    transport *out = stream_of(dev);
+    if (!out)
+        return ROCKCAT_ERR_IO;
+    const model &m = model_of(dev->desc->pid);
+    const int packets = (m.stream + STREAM_PACKET - 1) / STREAM_PACKET, head = m.stream > 255 ? 4 : 3, room = STREAM_PACKET - head;
+    // several keys can share a light (the zones of the Magmas), it gets the average of them
+    int sum[STREAM_PACKET * STREAM_PACKETS] = {}, keys[STREAM_PACKET * STREAM_PACKETS] = {};
+    for (int key = 1; key < INPUTS; ++key) {
+        const int16_t *at = m.rgb + 3 * stream_key(m.pid, key);
+        if (at[0] < 0)
+            continue;
+        const rockcat_color &c = colors[key];
+        const uint8_t v[3] = {c.r, c.g, c.b};
+        for (int i = 0; i < 3; ++i) {
+            const int n = at[i] - 9; // the colours of the light report start at 9
+            const int pos = n / room * STREAM_PACKET + head + n % room;
+            if (pos >= packets * STREAM_PACKET)
+                continue;
+            sum[pos] += (v[i] * c.a + 127) / 255;
+            ++keys[pos];
+        }
+    }
+    const long long wait = dev->side_last_ms + STREAM_GAP_MS - now_ms();
+    if (wait > 0)
+        dev->io->sleep_ms(static_cast<int>(wait));
+    for (int i = 0; i < packets; ++i) {
+        uint8_t packet[1 + STREAM_PACKET] = {0, 0xa1, static_cast<uint8_t>(i + 1)}; // the leading 0 is the report number, there are none
+        for (int k = head; k < STREAM_PACKET; ++k) {
+            const int pos = i * STREAM_PACKET + k;
+            if (keys[pos])
+                packet[1 + k] = static_cast<uint8_t>(sum[pos] / keys[pos]);
+        }
+        if (i == 0) {
+            packet[3] = m.stream & 0xff;
+            if (head == 4)
+                packet[4] = static_cast<uint8_t>(m.stream >> 8);
+        }
+        const int r = out->write(packet, sizeof packet);
+        if (r != ROCKCAT_OK)
+            return r;
+        if (i + 1 < packets)
+            dev->io->sleep_ms(1);
+    }
+    dev->side_last_ms = now_ms();
+    return ROCKCAT_OK;
+}
+
+int direct_end(rockcat_device *dev)
+{
+    const int r = host(dev, false, true);
+    return r == ROCKCAT_OK ? park_effect(dev, false) : r;
+}
+
+int direct_switch(rockcat_device *dev, bool on) { return host(dev, on, false); }
+int direct_active(rockcat_device *) { return 1; }
 bool decode_event(const uint8_t *, int, rockcat_event *) { return false; }
 const char *input_label(int) { return "?"; }
 const char *led_label(int) { return "?"; }
@@ -502,11 +644,17 @@ const family_ops VULCAN_PRO_FAMILY = {firmware,     get_active,   set_active,   
 
 constexpr uint32_t bit(int n) { return 1u << n; }
 
-#define VULCAN_PRO_CAPS                                                                                                              \
-    {ROCKCAT_KIND_KEYBOARD, "vulcan-pro", ROCKCAT_TESTED_NO, "", ROCKCAT_HAS_EASYSHIFT | ROCKCAT_HAS_RGB, PROFILES, INPUTS, 3, INPUTS, \
-     0, 0, 0, 0, {0},                                                                                                                \
-     bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BLINKING) | bit(ROCKCAT_EFFECT_BREATHING) | bit(ROCKCAT_EFFECT_HEARTBEAT),    \
-     0, 1, 11, -1}
+// the engine draws what does not start at a key, nobody knows how these say that one went down. 11 is stored meanwhile
+constexpr uint32_t ENGINE_EFFECTS = bit(ROCKCAT_EFFECT_WAVE) | bit(ROCKCAT_EFFECT_EQUALIZER) | bit(ROCKCAT_EFFECT_FIRE) | KB_MORE_EFFECTS;
+#define VULCAN_PRO_CAPS(easyshift, layers)                                                                                           \
+    {ROCKCAT_KIND_KEYBOARD, "vulcan-pro", ROCKCAT_TESTED_NO, "", (easyshift) | ROCKCAT_HAS_RGB | ROCKCAT_HAS_DIRECT_LIGHT, PROFILES,  \
+     INPUTS, layers, INPUTS, 0, 0, 0, 0, {0},                                                                                        \
+     bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BLINKING) | bit(ROCKCAT_EFFECT_BREATHING) | bit(ROCKCAT_EFFECT_HEARTBEAT) |   \
+         bit(ROCKCAT_EFFECT_COLORWAVE) | ENGINE_EFFECTS,                                                                             \
+     ENGINE_EFFECTS, 1, 11, ROCKCAT_EFFECT_FADE}
+// that they dim frames by their own brightness is taken from the AIMO boards
+#define BOARD(pid, name, layout, caps, vid) {pid, name, &VULCAN_PRO_FAMILY, nullptr, 0x11, caps, &layout, 150, -1, true, false, true, nullptr, -1, vid}
+#define ROCCAT_BOARD(pid, name, layout) BOARD(pid, name, layout, VULCAN_PRO_CAPS(ROCKCAT_HAS_EASYSHIFT, 3), ROCKCAT_VID)
 
 const keyboard_layout PRO_KEYBOARD = {VULCAN_PRO_REGIONS, static_cast<int>(sizeof VULCAN_PRO_REGIONS / sizeof VULCAN_PRO_REGIONS[0]), 680, 370};
 const keyboard_layout TKL_PRO_KEYBOARD = {VULCAN_TKL_PRO_REGIONS,
@@ -522,15 +670,18 @@ const keyboard_layout II_MINI_KEYBOARD = {VULCAN_II_MINI_REGIONS,
                                           static_cast<int>(sizeof VULCAN_II_MINI_REGIONS / sizeof VULCAN_II_MINI_REGIONS[0]), 680, 370};
 
 const device_desc DEVICES[] = {
-    {0x30f7, "ROCCAT Vulcan Pro", &VULCAN_PRO_FAMILY, nullptr, 0x11, VULCAN_PRO_CAPS, &PRO_KEYBOARD},
-    {0x311a, "ROCCAT Vulcan TKL Pro", &VULCAN_PRO_FAMILY, nullptr, 0x11, VULCAN_PRO_CAPS, &TKL_PRO_KEYBOARD},
-    {0x3167, "ROCCAT Vulcan TKL Pro", &VULCAN_PRO_FAMILY, nullptr, 0x11, VULCAN_PRO_CAPS, &TKL_PRO_KEYBOARD},
-    {0x2f4e, "ROCCAT Vulcan II", &VULCAN_PRO_FAMILY, nullptr, 0x11, VULCAN_PRO_CAPS, &II_KEYBOARD},
-    {0x2ee2, "ROCCAT Vulcan II Max", &VULCAN_PRO_FAMILY, nullptr, 0x11, VULCAN_PRO_CAPS, &II_MAX_KEYBOARD},
-    {0x2f09, "ROCCAT Vulcan II Mini", &VULCAN_PRO_FAMILY, nullptr, 0x11, VULCAN_PRO_CAPS, &II_MINI_KEYBOARD},
-    {0x314c, "ROCCAT Pyro", &VULCAN_PRO_FAMILY, nullptr, 0x11, VULCAN_PRO_CAPS, &PYRO_KEYBOARD},
-    {0x3124, "ROCCAT Magma", &VULCAN_PRO_FAMILY, nullptr, 0x11, VULCAN_PRO_CAPS, &MAGMA_KEYBOARD},
-    {0x69a0, "ROCCAT Magma Mini", &VULCAN_PRO_FAMILY, nullptr, 0x11, VULCAN_PRO_CAPS, &MAGMA_MINI_KEYBOARD},
+    ROCCAT_BOARD(0x30f7, "ROCCAT Vulcan Pro", PRO_KEYBOARD),
+    ROCCAT_BOARD(0x311a, "ROCCAT Vulcan TKL Pro", TKL_PRO_KEYBOARD),
+    ROCCAT_BOARD(0x3167, "ROCCAT Vulcan TKL Pro", TKL_PRO_KEYBOARD),
+    ROCCAT_BOARD(0x2f4e, "ROCCAT Vulcan II", II_KEYBOARD),
+    ROCCAT_BOARD(0x2ee2, "ROCCAT Vulcan II Max", II_MAX_KEYBOARD),
+    ROCCAT_BOARD(0x2f09, "ROCCAT Vulcan II Mini", II_MINI_KEYBOARD),
+    ROCCAT_BOARD(0x314c, "ROCCAT Pyro", PYRO_KEYBOARD),
+    ROCCAT_BOARD(0x3124, "ROCCAT Magma", MAGMA_KEYBOARD),
+    ROCCAT_BOARD(0x69a0, "ROCCAT Magma Mini", MAGMA_MINI_KEYBOARD),
+    BOARD(0x501b, "Turtle Beach Vulcan II", II_KEYBOARD, VULCAN_PRO_CAPS(ROCKCAT_HAS_EASYSHIFT, 3), ROCKCAT_VID_TURTLE_BEACH),
+    // its keys sit like on the TKL Pro
+    BOARD(0x5001, "Turtle Beach Vulcan II TKL Pro", TKL_PRO_KEYBOARD, VULCAN_PRO_CAPS(0, 0), ROCKCAT_VID_TURTLE_BEACH),
 };
 
 const device_registration reg(DEVICES, static_cast<int>(sizeof DEVICES / sizeof DEVICES[0]));
@@ -543,6 +694,9 @@ struct pro_sim final : transport {
     uint8_t active = 0, sel_profile = 0, sel_request = 0;
     std::vector<int> status_queue;
     std::mutex lock;
+    bool host = false;           // 0e
+    int frames = 0;              // light frames that came in whole
+    std::vector<uint8_t> stream; // and the packets of the last one, one after the other
 
     explicit pro_sim(const model &mm) : m(mm)
     {
@@ -550,7 +704,13 @@ struct pro_sim final : transport {
             if (!m.size[p])
                 continue;
             for (uint8_t i = 0; i < PROFILES; ++i) {
-                std::vector<uint8_t> b(m.factory[p], m.factory[p] + m.size[p]);
+                std::vector<uint8_t> b(m.size[p], 0);
+                if (m.factory[p]) {
+                    b.assign(m.factory[p], m.factory[p] + m.size[p]);
+                } else { // the Turtle Beach one, a light report like the others start with
+                    const uint8_t start[9] = {PART[p].id, static_cast<uint8_t>(m.size[p] & 0xff), static_cast<uint8_t>(m.size[p] >> 8), 0, 1, 6, 69, 0, 0};
+                    std::memcpy(b.data(), start, sizeof start);
+                }
                 b[profile_at(p, b.size())] = i;
                 put_checksum(b.data(), b.size());
                 store[i * 256 + PART[p].id] = b;
@@ -578,6 +738,8 @@ struct pro_sim final : transport {
             out = {0x04, static_cast<uint8_t>(st), 0};
         } else if (buf[0] == 0x05) {
             out = {0x05, 0x04, active, PROFILES};
+        } else if (buf[0] == 0x09) {
+            out = {0x09, 0x09, 121, 0, 0, 0, 0, 0, 0};
         } else {
             int p = part_of(buf[0]);
             if (p < 0 || PART[p].request != sel_request || sel_profile >= PROFILES)
@@ -604,6 +766,12 @@ struct pro_sim final : transport {
             active = buf[2];
             return ROCKCAT_OK;
         }
+        if (buf[0] == 0x0e) {
+            if (len != 5 || buf[1] != 5)
+                return ROCKCAT_ERR_IO;
+            host = buf[2] != 0;
+            return ROCKCAT_OK;
+        }
         int p = part_of(buf[0]);
         if (p < 0 || len != m.size[p])
             return ROCKCAT_ERR_IO;
@@ -614,6 +782,24 @@ struct pro_sim final : transport {
         }
         store[profile * 256 + buf[0]].assign(buf, buf + len);
         status_queue = {3};
+        return ROCKCAT_OK;
+    }
+
+    // the stream interface: packets in order, the size in the first one has to be the one of this board
+    int write(const uint8_t *buf, size_t len) override
+    {
+        if (len != 65 || buf[0] != 0 || buf[1] != 0xa1)
+            return ROCKCAT_ERR_IO;
+        if (buf[2] == 1) {
+            stream.clear();
+            const int size = m.stream > 255 ? get16(buf + 3) : buf[3];
+            if (size != m.stream)
+                return ROCKCAT_ERR_IO;
+        }
+        if (!host || buf[2] != stream.size() / 64 + 1)
+            return ROCKCAT_ERR_IO;
+        stream.insert(stream.end(), buf + 1, buf + len);
+        frames += stream.size() == (static_cast<size_t>(m.stream) + 63) / 64 * 64;
         return ROCKCAT_OK;
     }
 
@@ -649,6 +835,12 @@ template <uint16_t PID> struct door final : transport {
         std::lock_guard<std::mutex> g(s.lock);
         return s.set_feature(buf, len);
     }
+    int write(const uint8_t *buf, size_t len) override
+    {
+        pro_sim &s = shared(PID);
+        std::lock_guard<std::mutex> g(s.lock);
+        return s.write(buf, len);
+    }
     int read(uint8_t *, size_t, int timeout_ms) override
     {
         std::this_thread::sleep_for(std::chrono::milliseconds(timeout_ms));
@@ -668,6 +860,8 @@ const sim_registration sim_magma({"magma", 0x3124, "ROCCAT Magma", 1, [] { retur
 const sim_registration sim_magma_mini({"magma-mini", 0x69a0, "ROCCAT Magma Mini", 1,
                                        [] { return std::unique_ptr<transport>(new door<0x69a0>); }});
 const sim_registration sim_pyro({"pyro", 0x314c, "ROCCAT Pyro", 1, [] { return std::unique_ptr<transport>(new door<0x314c>); }});
+const sim_registration sim_tb_tkl_pro({"vulcan-ii-tkl-pro", 0x5001, "Turtle Beach Vulcan II TKL Pro", 1,
+                                       [] { return std::unique_ptr<transport>(new door<0x5001>); }});
 const sim_registration sim_ii({"vulcan-ii", 0x2f4e, "ROCCAT Vulcan II", 1, [] { return std::unique_ptr<transport>(new door<0x2f4e>); }});
 
 } // namespace

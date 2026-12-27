@@ -169,7 +169,7 @@ void build_pages(app_state *s)
     // a mouse gets its list of buttons, a keyboard the board to click keys on
     if (caps && caps->input_count > 0 && !is_keyboard(s))
         add("buttons", "BUTTON ASSIGNMENT", build_buttons_page(s));
-    else if (caps && is_keyboard(s) && s->kb)
+    else if (caps && is_keyboard(s) && s->kb && caps->layer_count > 0)
         add("buttons", "KEY ASSIGNMENT", build_keys_page(s));
     // also for boards with one light for everything (MK Glow, Sova membrane): no keys to paint, but effect and brightness
     if (caps && (caps->led_count > 0 || has_setting(s, ROCKCAT_SET_EFFECT) || has_setting(s, ROCKCAT_SET_BRIGHTNESS)))

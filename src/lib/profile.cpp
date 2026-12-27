@@ -34,6 +34,12 @@ int rockcat_model_at(int i, uint16_t *product_id, const char **name, const rockc
     return ROCKCAT_OK;
 }
 
+uint16_t rockcat_model_vendor(int i)
+{
+    const device_desc *d = device_at(i);
+    return d ? d->vid : 0;
+}
+
 // on a keyboard an input and a led are both simply a key, and the key table knows what its called. the US table gets asked
 // because thats the one whose names match what the key sends (Z is Z there), the picture in the gui has its own legends anyway
 static const char *key_name(const device_desc *d, int number)

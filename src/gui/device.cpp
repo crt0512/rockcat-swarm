@@ -84,7 +84,7 @@ void load_profile(app_state *s, bool keep_edits)
 void show_device_icon(app_state *s, int pid)
 {
     char path[96];
-    std::snprintf(path, sizeof path, "/org/rockcat/swarm/assets/devices/%04x", pid);
+    std::snprintf(path, sizeof path, "/org/rockcat/swarm/assets/devices/%04x", art_pid(pid));
     GdkPixbuf *pix = pid < 0 ? nullptr : asset_pixbuf(path, 56, 56);
     gtk_image_set_from_pixbuf(GTK_IMAGE(s->device_icon), pix);
     gtk_widget_set_visible(s->device_icon, pix != nullptr);
@@ -409,7 +409,7 @@ static void show_device_list(app_state *s, const scan_result &found)
             add_class(tab, "rc-device-tab");
             GtkWidget *in = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
             char res[96];
-            std::snprintf(res, sizeof res, "/org/rockcat/swarm/assets/devices/%04x", infos[i].product_id);
+            std::snprintf(res, sizeof res, "/org/rockcat/swarm/assets/devices/%04x", art_pid(infos[i].product_id));
             if (GdkPixbuf *pix = asset_pixbuf(res, 30, 30)) {
                 gtk_box_pack_start(GTK_BOX(in), gtk_image_new_from_pixbuf(pix), FALSE, FALSE, 0);
                 g_object_unref(pix);

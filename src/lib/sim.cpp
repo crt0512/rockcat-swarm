@@ -1,5 +1,6 @@
 // simulated devices for when the real one isnt on the desk (or, in the case of the Kone AIMO Remastered, in the building)
 
+#include "devices.h"
 #include "sim_kone.h"
 #include "sim_kova.h"
 #include "sim_ryos.h"
@@ -128,7 +129,7 @@ std::unique_ptr<transport> transport_sim(const std::string &name, rockcat_device
     if (info) {
         std::memset(info, 0, sizeof *info);
         std::snprintf(info->path, sizeof info->path, "sim:%s", e->name);
-        info->vendor_id = ROCKCAT_VID;
+        info->vendor_id = device_find(ROCKCAT_VID_TURTLE_BEACH, e->pid) ? ROCKCAT_VID_TURTLE_BEACH : ROCKCAT_VID;
         info->product_id = e->pid;
         info->release = 0x0100;
         info->interface_number = e->interface_number;

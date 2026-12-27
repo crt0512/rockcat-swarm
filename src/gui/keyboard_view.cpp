@@ -43,7 +43,7 @@ namespace {
 cairo_surface_t *load(int pid, const char *name, int *box = nullptr)
 {
     char path[128];
-    std::snprintf(path, sizeof path, "/org/rockcat/swarm/assets/keyboards/%04x/%s", pid, name);
+    std::snprintf(path, sizeof path, "/org/rockcat/swarm/assets/keyboards/%04x/%s", art_pid(pid), name);
     GdkPixbuf *pix = asset_pixbuf(path);
     if (!pix)
         return nullptr;

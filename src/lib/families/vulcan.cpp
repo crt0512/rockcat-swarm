@@ -78,6 +78,8 @@ const model MODELS[] = {
     {0x3098, false, INPUTS, 112, KEY_SLOT, KEY_LED, LEDS, FKEY, 15, EASY_KEY, 62, 104, FACTORY_06, FACTORY_07, FACTORY_0A, FACTORY_0B, FACTORY_0D},
     {0x2fee, false, INPUTS_TKL, INPUTS_TKL, KEY_SLOT_TKL, KEY_LED_TKL, INPUTS_TKL, FKEY_TKL, 23, EASY_TKL, 67, 116, FACTORY_TKL_06,
      FACTORY_TKL_07, FACTORY_TKL_0A, FACTORY_TKL_0B, FACTORY_TKL_0D},
+    {0x5023, false, INPUTS_TKL, INPUTS_TKL, KEY_SLOT_TKL, KEY_LED_TKL, INPUTS_TKL, FKEY_TKL, 23, EASY_TKL, 67, 116, FACTORY_TKL_06,
+     FACTORY_TKL_07, FACTORY_TKL_0A, FACTORY_TKL_0B, FACTORY_TKL_0D},
     {0x305c, true, INPUTS_80, INPUTS_80, KEY_SLOT_80, nullptr, INPUTS_80, FKEY, 15, EASY_KEY, 62, 104, FACTORY_80_06, FACTORY_80_07,
      FACTORY_80_0A, FACTORY_80_0B, FACTORY_80_0D},
     // the Horde and Horde AIMO: key number = slot, Caps Lock 258, the dial 259 (no byte we know of). light: 58 bytes. the plain one has
@@ -468,7 +470,8 @@ struct vulcan_profile final : rockcat_profile {
             // one the pc draws: no number for it here, rockcat_profile_select_effect stores the carrier
             if (value >= 0 && value < 32 && ((caps().software_effects >> value) & 1))
                 return ROCKCAT_ERR_UNSUPPORTED;
-            if (value < 0 || value > 31 || !(caps().effects & (1u << value)))
+            // (the carrier goes in too, on the TKL its not an effect anybody gets to pick)
+            if (value < 0 || value > 31 || (!(caps().effects & (1u << value)) && value != caps().carrier_effect))
                 return ROCKCAT_ERR_ARGUMENT;
             l[L_EFFECT] = static_cast<uint8_t>(value);
             break;
@@ -670,12 +673,9 @@ int horde_firmware(rockcat_device *dev, char *buf, size_t len)
     return ROCKCAT_OK;
 }
 
-// nobody found one for the others, bcdDevice is what Windows showed as the version. that it matches the firmware is a guess
-int firmware(rockcat_device *dev, char *buf, size_t len)
-{
-    std::snprintf(buf, len, "%x.%02x", dev->info.release >> 8, dev->info.release & 0xff);
-    return ROCKCAT_OK;
-}
+// the others have the same report (a real 120 said [0f 08 83 ...], 1.31, with bcdDevice at 1.00). nobody asked a Vulcan 80 or a plain
+// Horde yet, those fall back to bcdDevice if they dont know it
+int firmware(rockcat_device *dev, char *buf, size_t len) { return info_firmware(dev, 0x0f, 8, buf, len); }
 
 // report 05 is [05 04 active count] like on the mice, but the keyboard has one setup only and the number is just a label Swarm used
 // to pick which of its pc side profiles to send. so: always profile 0 of 1, after making sure the keyboard answers at all.
@@ -714,7 +714,10 @@ int set_active(rockcat_device *dev, uint8_t profile)
 
 // lights from the pc: a frame of 436 bytes, [a1 01 01 b4] + the colours laid out like in 0d, goes out as 7 output reports of 64
 // bytes (no report id) on interface 3, 1 ms apart. no 13 needed before it. writing 05 back (what it already holds) brings the
-// stored lights back. seen on a real Vulcan 120 AIMO, see the doc. only the 100 / 120 AIMO, nobody tried the others
+// stored lights back. seen on a real Vulcan 120 AIMO, see the doc. the size is big endian, the firmware of the 120 (1.36) and of the
+// TKL (1.16) compare all four header bytes and drop the frame if one is off
+// the TKL does it the same way but ignores frames as long as fully lit or colour wave is stored (its firmware at 0x3930), so its
+// carrier is another one, see park_effect. [15 00 01] in front and [15 00 00] at the end is what OpenRGB sends, it works there
 constexpr int STREAM_INTERFACE = 3, STREAM_PACKET = 64, STREAM_PACKETS = 7;
 // back to back (71 frames a second) the lower rows came out garbled, 42 a second flickered at first, 23 was clean. the engine
 // sends one every 33 ms, this keeps anybody else from going faster than 40 a second
@@ -722,7 +725,16 @@ constexpr int STREAM_GAP_MS = 25;
 
 bool streams(const rockcat_device *dev)
 {
-    return dev && dev->desc && (dev->desc->pid == 0x3098 || dev->desc->pid == 0x307a);
+    return dev && dev->desc && (dev->desc->caps.features & ROCKCAT_HAS_DIRECT_LIGHT);
+}
+
+bool is_tkl(const rockcat_device *dev) { return dev->desc->pid == 0x2fee || dev->desc->pid == 0x5023; }
+
+int tkl_host(rockcat_device *dev, bool host)
+{
+    const uint8_t rep[3] = {0x15, 0x00, static_cast<uint8_t>(host ? 1 : 0)};
+    const int r = set_raw(dev, rep, sizeof rep, false);
+    return r == ROCKCAT_OK ? wait_ready_after(dev, 10) : r;
 }
 
 long long now_ms()
@@ -777,7 +789,12 @@ int direct_begin(rockcat_device *dev)
 {
     if (!streams(dev))
         return ROCKCAT_ERR_UNSUPPORTED;
-    return stream_of(dev) ? ROCKCAT_OK : ROCKCAT_ERR_IO;
+    if (!stream_of(dev))
+        return ROCKCAT_ERR_IO;
+    if (!is_tkl(dev))
+        return ROCKCAT_OK;
+    const int r = park_effect(dev, true);
+    return r == ROCKCAT_OK ? tkl_host(dev, true) : r;
 }
 
 int direct_frame(rockcat_device *dev, const rockcat_color *colors, int count)
@@ -822,6 +839,13 @@ int direct_end(rockcat_device *dev)
 {
     if (!streams(dev))
         return ROCKCAT_ERR_UNSUPPORTED;
+    if (is_tkl(dev)) {
+        int r = tkl_host(dev, false);
+        if (r == ROCKCAT_OK)
+            r = park_effect(dev, false);
+        if (r != ROCKCAT_OK)
+            return r;
+    }
     uint8_t rep[4] = {0x05};
     int r = get_raw(dev, rep, sizeof rep);
     if (r != ROCKCAT_OK)
@@ -894,7 +918,7 @@ const family_ops HORDE_AIMO_FAMILY = {horde_firmware, get_active,    set_active,
 constexpr uint32_t bit(int n) { return 1u << n; }
 
 // 1 profile (see get_active), keys numbered like Swarm, 112 led numbers of which 111 are real keys, three layers like the Ryos.
-// effects: only the four whose numbers every Swarm device shares. speed 1 to 11 is what the firmware lets through.
+// effects: the four whose numbers every Swarm device shares and the colour wave (10, in the firmware and in OpenRGB). speed 1 to 11 is what the firmware lets through.
 // the 100 / 120 AIMO take frames from the pc, so they get what the engine draws, with fully lit stored meanwhile. key presses
 // come in on 03 (decode_event), so ripple and heatmap work too
 constexpr uint32_t VULCAN_ENGINE_EFFECTS = bit(ROCKCAT_EFFECT_WAVE) | bit(ROCKCAT_EFFECT_RIPPLE) | bit(ROCKCAT_EFFECT_HEATMAP) |
@@ -903,7 +927,7 @@ constexpr uint32_t VULCAN_ENGINE_EFFECTS = bit(ROCKCAT_EFFECT_WAVE) | bit(ROCKCA
     {ROCKCAT_KIND_KEYBOARD, "vulcan", tested, firmware, ROCKCAT_HAS_EASYSHIFT | ROCKCAT_HAS_RGB | ROCKCAT_HAS_DIRECT_LIGHT, 1, INPUTS, \
      3, LEDS, 0, 0, 0, 0, {0},                                                                                                       \
      bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BLINKING) | bit(ROCKCAT_EFFECT_BREATHING) | bit(ROCKCAT_EFFECT_HEARTBEAT) |  \
-         VULCAN_ENGINE_EFFECTS,                                                                                                      \
+         bit(ROCKCAT_EFFECT_COLORWAVE) | VULCAN_ENGINE_EFFECTS,                                                                      \
      VULCAN_ENGINE_EFFECTS, 1, 11, ROCKCAT_EFFECT_FULLY_LIT}
 
 // the Vulcan 80: one colour, so no HAS_RGB (the gui and engine treat it like the blue Ryos boards). its own five effects, none drawn
@@ -914,12 +938,15 @@ constexpr uint32_t VULCAN_ENGINE_EFFECTS = bit(ROCKCAT_EFFECT_WAVE) | bit(ROCKCA
          bit(ROCKCAT_EFFECT_FADE),                                                                                                   \
      0, 1, 11, -1}
 
-// the TKL: the AIMO caps with its own key numbers (1 to 123, led number = key number)
+// the TKL: the AIMO caps with its own key numbers (1 to 123, led number = key number). nobody has looked at its key events, so
+// nothing from the engine that starts at a key. the carrier is 11, what OpenRGB stores while it draws (see direct_begin)
+constexpr uint32_t TKL_ENGINE_EFFECTS = bit(ROCKCAT_EFFECT_WAVE) | bit(ROCKCAT_EFFECT_EQUALIZER) | bit(ROCKCAT_EFFECT_FIRE) | KB_MORE_EFFECTS;
 #define VULCAN_TKL_CAPS                                                                                                             \
-    {ROCKCAT_KIND_KEYBOARD, "vulcan", ROCKCAT_TESTED_NO, "", ROCKCAT_HAS_EASYSHIFT | ROCKCAT_HAS_RGB, 1, INPUTS_TKL, 3, INPUTS_TKL, 0, \
-     0, 0, 0, {0},                                                                                                                  \
-     bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BLINKING) | bit(ROCKCAT_EFFECT_BREATHING) | bit(ROCKCAT_EFFECT_HEARTBEAT),   \
-     0, 1, 11, -1}
+    {ROCKCAT_KIND_KEYBOARD, "vulcan", ROCKCAT_TESTED_NO, "", ROCKCAT_HAS_EASYSHIFT | ROCKCAT_HAS_RGB | ROCKCAT_HAS_DIRECT_LIGHT, 1, \
+     INPUTS_TKL, 3, INPUTS_TKL, 0, 0, 0, 0, {0},                                                                                    \
+     bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BLINKING) | bit(ROCKCAT_EFFECT_BREATHING) | bit(ROCKCAT_EFFECT_HEARTBEAT) |  \
+         bit(ROCKCAT_EFFECT_COLORWAVE) | TKL_ENGINE_EFFECTS,                                                                         \
+     TKL_ENGINE_EFFECTS, 1, 11, ROCKCAT_EFFECT_FADE}
 
 // the plain Horde: keys on three layers (the M keys on two), the light is kept but not offered (nobody has one to look at)
 #define HORDE_CAPS                                                                                                                   \
@@ -949,7 +976,11 @@ const device_desc DEVICES[] = {
     {0x300c, "ROCCAT Horde", &VULCAN_FAMILY, nullptr, 0x0d, HORDE_CAPS, &HORDE_KEYBOARD},
     // a real one here since 2026-12-14. dims frames by its brightness like the Vulcans (except with AIMO stored, the carrier is not AIMO)
     {0x303e, "ROCCAT Horde AIMO", &HORDE_AIMO_FAMILY, nullptr, 0x0d, HORDE_AIMO_CAPS, &HORDE_AIMO_KEYBOARD, 150, -1, true, false, true},
-    {0x2fee, "ROCCAT Vulcan TKL AIMO", &VULCAN_FAMILY, nullptr, 0x0d, VULCAN_TKL_CAPS, &VULCAN_TKL_KEYBOARD},
+    // with 11 stored its firmware dims frames by the brightness step like the others
+    {0x2fee, "ROCCAT Vulcan TKL AIMO", &VULCAN_FAMILY, nullptr, 0x0d, VULCAN_TKL_CAPS, &VULCAN_TKL_KEYBOARD, 150, -1, true, false, true},
+    // the same board with another name on it (OpenRGB treats the two alike)
+    {0x5023, "Turtle Beach Vulcan II TKL", &VULCAN_FAMILY, nullptr, 0x0d, VULCAN_TKL_CAPS, &VULCAN_TKL_KEYBOARD, 150, -1, true, false, true,
+     nullptr, -1, ROCKCAT_VID_TURTLE_BEACH},
 };
 
 const device_registration reg(DEVICES, static_cast<int>(sizeof DEVICES / sizeof DEVICES[0]));
@@ -966,7 +997,7 @@ vulcan_sim &shared(uint16_t pid)
         return horde;
     if (pid == 0x303e)
         return horde_aimo;
-    return pid == 0x305c ? v80 : pid == 0x2fee ? tkl : aimo;
+    return pid == 0x305c ? v80 : pid == 0x2fee || pid == 0x5023 ? tkl : aimo;
 }
 
 template <uint16_t PID> struct door final : transport {
@@ -985,13 +1016,17 @@ template <uint16_t PID> struct door final : transport {
         std::this_thread::sleep_for(std::chrono::milliseconds(timeout_ms));
         return 0;
     }
-    // light frames from the pc, nothing to keep of them
-    int write(const uint8_t *, size_t) override { return ROCKCAT_OK; }
+    int write(const uint8_t *buf, size_t len) override
+    {
+        std::lock_guard<std::mutex> g(shared(PID).lock);
+        return shared(PID).write(buf, len);
+    }
     void sleep_ms(int) override {}
 };
 
 const sim_registration sim({"vulcan-120-aimo", 0x3098, "ROCCAT Vulcan 120 AIMO", 1, [] { return std::unique_ptr<transport>(new door<0x3098>); }});
 const sim_registration sim_tkl({"vulcan-tkl-aimo", 0x2fee, "ROCCAT Vulcan TKL AIMO", 1, [] { return std::unique_ptr<transport>(new door<0x2fee>); }});
+const sim_registration sim_ii_tkl({"vulcan-ii-tkl", 0x5023, "Turtle Beach Vulcan II TKL", 1, [] { return std::unique_ptr<transport>(new door<0x5023>); }});
 const sim_registration sim_horde({"horde", 0x300c, "ROCCAT Horde", 1, [] { return std::unique_ptr<transport>(new door<0x300c>); }});
 const sim_registration sim_horde_aimo({"horde-aimo", 0x303e, "ROCCAT Horde AIMO", 1,
                                        [] { return std::unique_ptr<transport>(new door<0x303e>); }});

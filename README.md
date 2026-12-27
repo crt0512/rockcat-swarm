@@ -19,7 +19,7 @@ You don't need this most likely, this is for Linux, the original drivers still w
 
 ## What works
 
-TLDR: 58 devices, 19 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into tested and working, assumed to work (siblings of tested ones), might work, basics might work and todo.
+TLDR: 72 devices, 19 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into tested and working, assumed to work (siblings of tested ones), might work, basics might work and todo.
 
 **Tested on a real hardware :**
 
@@ -46,10 +46,14 @@ TLDR: 58 devices, 19 of them tried on real hardware here so far. The full list i
 **Soon to be tested/supported** (I made bad financial decissions) **:**
 - Mice
     - Kone AIMO (not the remaster, want to make sure it talks 1:1 the same as the remaster)
+    - Kone XP Air Wireless
 - Keyboards
     - Valo (their first Keyboard from 2009)
+    - Magma
 - Other
     - Sense AIMO (mousepad with Lights)
+    - Torch (Microphone)
+    - Khan AIMO (USB Headset with lights)
 
 Devices on here might disappear and not be tested if they arrive broken beyond what I can fix or if they dont show up at all.
 

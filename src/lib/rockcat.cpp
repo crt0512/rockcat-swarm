@@ -62,6 +62,10 @@ std::vector<rockcat_device_info> scan_raw_now()
     }
     for (const hid_node &n : hid_nodes(ROCKCAT_VID))
         found.push_back(to_info(n, n.product.c_str()));
+    // of Turtle Beach only the ones in the table: they make all kinds of things that are none of our business
+    for (const hid_node &n : hid_nodes(ROCKCAT_VID_TURTLE_BEACH))
+        if (device_find(n.vid, n.pid))
+            found.push_back(to_info(n, n.product.c_str()));
     // pretend devices somebody plugged in (the debug menu of the gui), next to the real ones
     for (const std::string &name : sims_plugged()) {
         rockcat_device_info info;

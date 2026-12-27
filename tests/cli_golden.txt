@@ -92,6 +92,24 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2db4", MODE="0660
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2dbf", MODE="0660", TAG+="uaccess"
 # ROCCAT Kone Pure Optical Black
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2dc2", MODE="0660", TAG+="uaccess"
+# ROCCAT Burst Core
+KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2de6", MODE="0660", TAG+="uaccess"
+# ROCCAT Burst Pro
+KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2de1", MODE="0660", TAG+="uaccess"
+# ROCCAT Kone Pro
+KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2c88", MODE="0660", TAG+="uaccess"
+# ROCCAT Kone XP
+KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2c8b", MODE="0660", TAG+="uaccess"
+# ROCCAT Elo 7.1 USB
+KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3a34", MODE="0660", TAG+="uaccess"
+# ROCCAT Burst Pro Air
+KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2ca6", MODE="0660", TAG+="uaccess"
+# ROCCAT Kone Pro Air
+KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2c8e", MODE="0660", TAG+="uaccess"
+# ROCCAT Kone Pro Air
+KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2c92", MODE="0660", TAG+="uaccess"
+# Turtle Beach Command Series KP7
+KERNEL=="hidraw*", ATTRS{idVendor}=="10f5", ATTRS{idProduct}=="503a", MODE="0660", TAG+="uaccess"
 # ROCCAT Lua
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2c2e", MODE="0660", TAG+="uaccess"
 # ROCCAT Ryos MK
@@ -104,6 +122,10 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3232", MODE="0660
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3106", MODE="0660", TAG+="uaccess"
 # ROCCAT Ryos TKL Pro
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="316a", MODE="0660", TAG+="uaccess"
+# ROCCAT Sense AIMO
+KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="343a", MODE="0660", TAG+="uaccess"
+# ROCCAT Sense AIMO XXL
+KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="343b", MODE="0660", TAG+="uaccess"
 # ROCCAT Skeltr
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2fc6", MODE="0660", TAG+="uaccess"
 # ROCCAT Isku+ Force FX
@@ -128,24 +150,10 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2dcb", MODE="0660
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2dd2", MODE="0660", TAG+="uaccess"
 # ROCCAT Kone Pure Ultra iCafe
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2dd7", MODE="0660", TAG+="uaccess"
-# ROCCAT Kone Pro
-KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2c88", MODE="0660", TAG+="uaccess"
-# ROCCAT Kone Pro Air
-KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2c8e", MODE="0660", TAG+="uaccess"
-# ROCCAT Kone Pro Air
-KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2c92", MODE="0660", TAG+="uaccess"
-# ROCCAT Kone XP
-KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2c8b", MODE="0660", TAG+="uaccess"
 # ROCCAT Kone XP Air
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2cb2", MODE="0660", TAG+="uaccess"
 # ROCCAT Kone XP Air
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2cb6", MODE="0660", TAG+="uaccess"
-# ROCCAT Burst Core
-KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2de6", MODE="0660", TAG+="uaccess"
-# ROCCAT Burst Pro
-KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2de1", MODE="0660", TAG+="uaccess"
-# ROCCAT Burst Pro Air
-KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2ca6", MODE="0660", TAG+="uaccess"
 # ROCCAT Burst Pro Air
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2cab", MODE="0660", TAG+="uaccess"
 # ROCCAT Kain 200 AIMO
@@ -162,16 +170,10 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2ccc", MODE="0660
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3c6e", MODE="0660", TAG+="uaccess"
 # ROCCAT Pure SEL
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2cc8", MODE="0660", TAG+="uaccess"
-# ROCCAT Sense AIMO
-KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="343a", MODE="0660", TAG+="uaccess"
-# ROCCAT Sense AIMO XXL
-KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="343b", MODE="0660", TAG+="uaccess"
 # ROCCAT Kone XP Air dock
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2cb8", MODE="0660", TAG+="uaccess"
 # ROCCAT Khan AIMO
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="39d0", MODE="0660", TAG+="uaccess"
-# ROCCAT Elo 7.1 USB
-KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3a34", MODE="0660", TAG+="uaccess"
 # ROCCAT Elo 7.1 Air
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3a37", MODE="0660", TAG+="uaccess"
 # ROCCAT Elo 7.1 Air
@@ -198,6 +200,8 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="300c", MODE="0660
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="303e", MODE="0660", TAG+="uaccess"
 # ROCCAT Vulcan TKL AIMO
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2fee", MODE="0660", TAG+="uaccess"
+# Turtle Beach Vulcan II TKL
+KERNEL=="hidraw*", ATTRS{idVendor}=="10f5", ATTRS{idProduct}=="5023", MODE="0660", TAG+="uaccess"
 # ROCCAT Vulcan Pro
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="30f7", MODE="0660", TAG+="uaccess"
 # ROCCAT Vulcan TKL Pro
@@ -216,6 +220,10 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="314c", MODE="0660
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3124", MODE="0660", TAG+="uaccess"
 # ROCCAT Magma Mini
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="69a0", MODE="0660", TAG+="uaccess"
+# Turtle Beach Vulcan II
+KERNEL=="hidraw*", ATTRS{idVendor}=="10f5", ATTRS{idProduct}=="501b", MODE="0660", TAG+="uaccess"
+# Turtle Beach Vulcan II TKL Pro
+KERNEL=="hidraw*", ATTRS{idVendor}=="10f5", ATTRS{idProduct}=="5001", MODE="0660", TAG+="uaccess"
 # ROCCAT Kone, the files of hid-roccat-kone. whoever is in the input group gets to use them
 ACTION=="add", SUBSYSTEM=="kone", KERNEL=="roccatkone*", RUN+="/bin/sh -c 'cd /sys%p && chgrp input profile1 profile2 profile3 profile4 profile5 settings startup_profile tcu actual_profile actual_dpi firmware_version weight'"
 [exit 0]
@@ -2937,9 +2945,10 @@ $ rockcat-cli info
 Device:         ROCCAT Vulcan 120 AIMO (simulated)
 USB ID:         1e7d:3098 (interface 1)
 Path:           sim:vulcan-120-aimo
-Firmware:       1.00
+Firmware:       1.31
 Active profile: 1 of 1
 [exit 0]
+G 0f 8 : 0f 08 83 66 00 01 09 0a
 G 05 4 : 05 04 00 04
 
 $ rockcat-cli show

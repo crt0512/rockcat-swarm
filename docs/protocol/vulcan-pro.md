@@ -13,6 +13,11 @@ NOBODY HERE HAS ONE.
 | Magma          | `3124`         | `magma`          | `magma_device_c`          | `0x8c84f4` | `MAGMA` v1.0009          |
 | Magma Mini     | `69a0`         | `magma-mini`     | `magma_mini_device_c`     | `0x8cf29c` | `MAGMA_MINI` v1.0000     |
 
+Two more with the vendor id of Turtle Beach (`10f5`), both only from OpenRGB:
+
+- **Turtle Beach Vulcan II** `10f5:501b`: a Vulcan II, everything the same
+- **Turtle Beach Vulcan II TKL Pro** `10f5:5001`, sim `vulcan-ii-tkl-pro`: a relative, see [below](#turtle-beach-vulcan-ii-tkl-pro)
+
 - Code: `src/lib/families/vulcan_pro.cpp`, tables in `vulcan_pro_tables.inc` and the `vulcan_*_keys.inc`
 - Where it comes from
   - `ROCCAT_Swarm_Monitor.exe` 1.9477, vtable `+0x84` sends a feature report, `+0x88` reads one
@@ -113,6 +118,32 @@ Keys are numbered 1 to 123 and use the slot table of the [Vulcan TKL AIMO](vulca
   - Vulcan II: r g b per led
     - the table only lists red, green and blue follow it
 
+The colour tables of all of them match the ones in OpenRGB, key for key.
+
+## Light from the pc
+
+- `[0e 05 01 00 00]` takes the lights, `[0e 05 00 00 00]` gives them back (OpenRGB)
+- `[09 09 version ...]` is the firmware, 121 = 1.21. byte 6 is the layout like in `0f` of the AIMO boards
+- Frames go to a second interface (3, on the TKL Pro of Turtle Beach 4) as raw 64 byte packets, report id 0, 1 ms apart
+  - every packet starts with `[a1 n]`, n from 1
+  - packet 1 has the size of the frame behind that, low byte first. one byte on the Magmas, two on the rest
+  - the other packets leave those bytes 0, so 60 (61) bytes of colours per packet
+  - the colours are in the order of report `11`
+- Sizes: Pro 384, TKL Pro 308, II 394, II Max 567, II Mini 345, Pyro 378, Magmas 64, Turtle Beach TKL Pro 320
+- The II Max swaps eight keys compared to its report `11`: F4 and 5, V and G, F5 and Space, numpad 1 and 3
+  - its module has a table for each. OpenRGB uses the frame one for both, so its static mode has those the wrong way round
+- OpenRGB sends the size high byte first from firmware 1.16 on. Nothing in Swarm does that here (`FUN_005d5a50`), so rockcat doesnt either. If a board stays dark thats the first thing to try
+- Stored meanwhile: effect 11, like on the TKL AIMO and in OpenRGB. The old one goes back in afterwards
+- That they dim frames by their own brightness is a GUESS from the AIMO boards
+- II Mini: OpenRGB also sends a 123 byte `13` report over and over, and says a stored light only sticks with it. Not in Swarm, not in rockcat
+
+## Turtle Beach Vulcan II TKL Pro
+
+- Only the light is known, `11` with 284 bytes: 91 red, 91 green, 91 blue from byte 9
+- The number of a light just counts the keys row by row, OpenRGB has the ISO board
+  - number 41 is missing there, that its the backslash of an ANSI board is a GUESS
+- Keys, Fn and Easy-Shift: nobody knows, rockcat doesnt touch them
+
 ## II Max and II Mini
 
 - Max
@@ -161,7 +192,6 @@ The membrane ones. Defaults are named like on the Pyro.
 
 ## Not done
 
-- light from the pc, theres a second interface for it (usage page `ff00` usage `01` on the II)
 - macros (kind `07`)
 - M keys (`0b`)
 - caps report (`07`)

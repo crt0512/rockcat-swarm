@@ -265,6 +265,11 @@ struct calib_state;
 GtkWidget *label(const char *text, const char *cls = nullptr, float xalign = 0.0f);
 // a picture out of the built in assets, webp or png whichever the build has (assets.cpp). width > 0 fits it into width x height
 GdkPixbuf *asset_pixbuf(const std::string &resource, int width = 0, int height = 0);
+// whose pictures a device gets. the Turtle Beach boards are ROCCAT ones with another name on them and have none of their own
+inline int art_pid(int pid)
+{
+    return pid == 0x501b ? 0x2f4e : pid == 0x5023 ? 0x2fee : pid == 0x5001 ? 0x311a : pid;
+}
 cairo_surface_t *asset_surface(const std::string &resource);
 void add_class(GtkWidget *w, const char *cls);
 // every child of a box keeps its natural height in the middle of the row instead of stretching to it

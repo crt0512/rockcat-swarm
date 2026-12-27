@@ -112,7 +112,7 @@ GtkWidget *device_panel(app_state *s)
     const rockcat_caps *caps = s->caps;
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 18);
     char res[96];
-    std::snprintf(res, sizeof res, "/org/rockcat/swarm/assets/devices/%04x", s->info.product_id);
+    std::snprintf(res, sizeof res, "/org/rockcat/swarm/assets/devices/%04x", art_pid(s->info.product_id));
     if (GdkPixbuf *pix = asset_pixbuf(res, 110, 110)) {
         GtkWidget *img = gtk_image_new_from_pixbuf(pix);
         gtk_widget_set_valign(img, GTK_ALIGN_START);
@@ -152,7 +152,10 @@ GtkWidget *device_panel(app_state *s)
         int ids[16], n = rockcat_keyboard_regions(caps, ids, 16), keys = 0;
         for (int i = 0; i < n && i < 16; ++i)
             keys = std::max(keys, rockcat_keyboard_keys(caps, ids[i], nullptr));
-        std::snprintf(text, sizeof text, "%d, on %d layers", keys, caps->layer_count);
+        if (caps->layer_count > 0)
+            std::snprintf(text, sizeof text, "%d, on %d layers", keys, caps->layer_count);
+        else // only its light is known
+            std::snprintf(text, sizeof text, "%d", keys);
         fact("KEYS", text);
         if (light_zones(s))
             std::snprintf(text, sizeof text, "%d, %s%s", caps->led_count, rockcat_keyboard_light_strips(caps) ? "strips under the keys" : "the keys are one of them",
@@ -161,8 +164,10 @@ GtkWidget *device_panel(app_state *s)
             std::snprintf(text, sizeof text, "one per key%s", caps->features & ROCKCAT_HAS_RGB ? ", any colour" : "");
         fact("LIGHTS", text);
     } else {
-        std::snprintf(text, sizeof text, "%d, on %d layers", caps->input_count, caps->layer_count);
-        fact("BUTTONS", text);
+        if (caps->input_count > 0) {
+            std::snprintf(text, sizeof text, "%d, on %d layers", caps->input_count, caps->layer_count);
+            fact("BUTTONS", text);
+        }
         std::snprintf(text, sizeof text, "%d%s", caps->led_count, caps->features & ROCKCAT_HAS_RGB ? ", any colour" : "");
         fact("LIGHTS", text);
         if (caps->features & ROCKCAT_HAS_DPI) {

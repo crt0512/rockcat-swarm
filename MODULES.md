@@ -83,24 +83,45 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 
 - [x] **Magma** - `1E7D:3124`, module `MAGMA` v1.0009 (5.1 MB) - untested, from the Swarm monitor and module (the Vulcan Pro family): 5 profiles, keys on three layers, the 5 colour zones (which key is in which zone is a guess), effects
 - [x] **Magma Mini** - `1E7D:69A0`, module `MAGMA_MINI` v1.0000 (2.3 MB) - untested, from the Swarm monitor and module (the Vulcan Pro family): 5 profiles, keys on three layers, the 5 colour zones (which key is in which zone is a guess), effects
-- [x] **Pyro** - `1E7D:314C`, module `PYRO` v1.0009 (5.1 MB) - untested, from the Swarm monitor and module (the Vulcan Pro family): 5 profiles, keys on three layers, per key colour, effects. no macros, no light from the pc
+- [x] **Pyro** - `1E7D:314C`, module `PYRO` v1.0009 (5.1 MB) - untested, from the Swarm monitor and module (the Vulcan Pro family): 5 profiles, keys on three layers, per key colour, effects. no macros
 - [x] **Suora** - `1E7D:2FA8`, module `SUORA` v1.3124 (6.2 MB) - untested, from roccat-tools: keys (one layer), the backlight and its effects. no macros
-- [x] **Vulcan TKL AIMO** - `1E7D:2FEE`, module `VULCAN` v1.0012 (5.6 MB) - untested, keys and stored lights like the 100 / 120, no light from the pc yet
+- [x] **Vulcan TKL AIMO** - `1E7D:2FEE`, module `VULCAN` v1.0012 (5.6 MB) - untested, keys and lights like the 100 / 120, effects from the pc through OpenRGBs notes
+- [x] **Turtle Beach Vulcan II TKL** - `10F5:5023`, no Swarm module - untested, a Vulcan TKL AIMO with another usb id according to OpenRGB
+- [x] **Turtle Beach Vulcan II** - `10F5:501B`, no Swarm module - untested, a Vulcan II with another usb id according to OpenRGB
 - [x] **Vulcan 80** - `1E7D:305C`, module `VULCAN_80` v1.0027 (4.7 MB) - untested, from the Swarm module and firmware: keys, the blue light per key, its five effects. no effects from the pc
-- [x] **Vulcan Pro** - `1E7D:30F7`, module `VULCAN_PRO` v1.0013 (6.2 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys, no light from the pc
-- [x] **Vulcan TKL Pro** - `1E7D:311A`, module `VULCAN_PRO` v1.0016 (6.5 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys, no light from the pc
-- [x] **Vulcan TKL Pro** - `1E7D:3167`, module `VULCAN_PRO` v1.0016 (6.5 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys, no light from the pc
-- [x] **Vulcan II** - `1E7D:2F4E`, module `VULCAN_II` v1.0002 (7.2 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys, no light from the pc
-- [x] **Vulcan II Max** - `1E7D:2EE2`, module `VULCAN_II_MAX` v1.0012 (7.6 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys, no light from the pc, palm rest lights not yet
-- [x] **Vulcan II Mini** - `1E7D:2F09`, module `VULCAN_II_MINI` v1.0014 (3.2 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys, no light from the pc
+- [x] **Vulcan Pro** - `1E7D:30F7`, module `VULCAN_PRO` v1.0013 (6.2 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys
+- [x] **Vulcan TKL Pro** - `1E7D:311A`, module `VULCAN_PRO` v1.0016 (6.5 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys
+- [x] **Vulcan TKL Pro** - `1E7D:3167`, module `VULCAN_PRO` v1.0016 (6.5 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys
+- [x] **Vulcan II** - `1E7D:2F4E`, module `VULCAN_II` v1.0002 (7.2 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys
+- [x] **Vulcan II Max** - `1E7D:2EE2`, module `VULCAN_II_MAX` v1.0012 (7.6 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys, palm rest lights not yet
+- [x] **Vulcan II Mini** - `1E7D:2F09`, module `VULCAN_II_MINI` v1.0014 (3.2 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys
 - [x] **Isku+** - `1E7D:31E2`, module `ISKU+` v1.0126 (2.9 MB) - untested, keys and macros, the light out of its firmware (one backlight, its six effects)
 
 ## Basics might Work
 
+### Mouse
+
+- [x] **Burst Core** - `1E7D:2DE6`, module `BURST` v1.0006 (1.7 MB) - untested, from OpenRGB: the light on 5 profiles, effects from the pc. no buttons, no dpi
+- [x] **Burst Pro** - `1E7D:2DE1`, module `BURST` v1.0011 (2.4 MB) - untested, from OpenRGB: the light on 5 profiles, effects from the pc. no buttons, no dpi
+- [x] **Burst Pro Air** - `1E7D:2CA6`, module `BURST_PRO_AIR` v1.0014 (6.7 MB) - untested, from OpenRGB: the lights, effects from the pc. nothing can be read back, so rockcat remembers what it set. no buttons, no dpi
+- [x] **Kone Pro** - `1E7D:2C88`, module `2C88` v1.0010 (2.0 MB) - untested, from OpenRGB: the light on 5 profiles, effects from the pc. no buttons, no dpi
+- [x] **Kone Pro Air** - `1E7D:2C8E`, module `2C8E` v1.0018 (2.6 MB) - untested, from OpenRGB: the lights, effects from the pc. nothing can be read back, so rockcat remembers what it set. no buttons, no dpi
+- [x] **Kone Pro Air** - `1E7D:2C92`, module `2C92` v1.0018 (2.6 MB) - untested, from OpenRGB: the lights, effects from the pc. nothing can be read back, so rockcat remembers what it set. no buttons, no dpi
+- [x] **Kone XP** - `1E7D:2C8B`, module `KONE_XP` v1.0006 (2.5 MB) - untested, from OpenRGB: the light on 5 profiles, effects from the pc. no buttons, no dpi
+
 ### Keyboard
 
+- [x] **Turtle Beach Vulcan II TKL Pro** - `10F5:5001`, no Swarm module - untested, from OpenRGB: per key colour, effects, also from the pc. no keys
 - [x] **Horde** - `1E7D:300C`, module `HORDE` v1.0132 (3.7 MB) - untested, from the Swarm module: keys on three layers, M keys. the light not yet
 - [x] **Isku+ Force FX** - `1E7D:3214`, module `ISKU+_FORCE_FX` v1.0129 (4.6 MB) - untested, keys and macros from the Swarm monitor and module, the light not yet, analog Input ? Keep dreaming! (need one for that)
+
+### Other
+
+- [x] **Elo 7.1 USB** - `1E7D:3A34`, module `KHAN_AIMO` v1.0022 (12.3 MB) - untested, from OpenRGB: its one light, effects from the pc. nothing can be read back, so rockcat remembers what it set. no sound settings
+    - Funny name, no wireless hell, might buy if I can buy cheaply locally.
+- [x] **Sense Aimo *(no module on server)*** - `1E7D:343A`, module `AIMO_PAD` - untested, from OpenRGB: both lights, effects from the pc
+- [x] **Sense AIMO XXL** - `1E7D:343B`, module `AIMO_PAD_WIDE` v1.0013 (2.2 MB) - untested, from OpenRGB: both lights, effects from the pc
+- [x] **Turtle Beach Command Series KP7** (keypad) - `10F5:503A`, no Swarm module - untested, from OpenRGB: every light, but only while the gui or the engine runs. no keys
 
 ## Todo 
 
@@ -120,8 +141,6 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
     - Looks sexy
 - [ ] **Torch** - `1E7D:3A56`, module `TORCH` v1.0005 (0.4 MB)
     - New enough to be found cheap on local marked from time to time
-- [ ] **Elo 7.1 USB** - `1E7D:3A34`, module `KHAN_AIMO` v1.0022 (12.3 MB)
-    - Funny name, no wireless hell, might buy if I can buy cheaply locally.
 
 
 ## Todo Someday
@@ -129,22 +148,15 @@ Most in here are of the very new ish types of devices made by Roccat in cooperat
 
 ### Mouse
 
-- [ ] **Burst Core** - `1E7D:2DE6`, module `BURST` v1.0006 (1.7 MB)
-- [ ] **Burst Pro** - `1E7D:2DE1`, module `BURST` v1.0011 (2.4 MB)
-- [ ] **Burst Pro Air** - `1E7D:2CA6`, module `BURST_PRO_AIR` v1.0014 (6.7 MB)
 - [ ] **Burst Pro Air** - `1E7D:2CAB`, module `BURST_PRO_AIR` v1.0014 (6.7 MB)
 - [ ] **Kain 200 AIMO** - `1E7D:2D5F`, module `KAIN_200` v1.0018 (2.0 MB)
 - [ ] **Kain 200 AIMO** - `1E7D:2D60`, module `KAIN_200` v1.0018 (2.0 MB)
 - [ ] **Kone Air** - `1E7D:AFC9`, module `KONE_AIR` v1.0005 (0.4 MB)
 - [ ] **Kone Air** - `1E7D:AFCA`, module `KONE_AIR` v1.0005 (0.4 MB)
-- [ ] **Kone Pro** - `1E7D:2C88`, module `2C88` v1.0010 (2.0 MB)
-- [ ] **Kone Pro Air** - `1E7D:2C8E`, module `2C8E` v1.0018 (2.6 MB)
-- [ ] **Kone Pro Air** - `1E7D:2C92`, module `2C92` v1.0018 (2.6 MB)
 - [ ] **Kone Pure SE** - `1E7D:2DCA`, module `KONE_PURE_SE` v1.0123 (1.5 MB)
 - [ ] **Kone Pure SEL** - `1E7D:2DCB`, module `KONE_PURE_SEL` v1.0014 (1.5 MB)
 - [ ] **Kone Pure Ultra** - `1E7D:2DD2`, module `2DD2` v1.0013 (1.8 MB)
 - [ ] **Kone Pure Ultra iCafe** - `1E7D:2DD7`, module `2DD7` v1.0006 (1.1 MB)
-- [ ] **Kone XP** - `1E7D:2C8B`, module `KONE_XP` v1.0006 (2.5 MB)
 - [ ] **Kone XP Air** - `1E7D:2CB2`, module `KONE_XP_AIR` v1.0019 (9.1 MB)
 - [ ] **Kone XP Air** - `1E7D:2CB6`, module `KONE_XP_AIR` v1.0019 (9.1 MB)
 - [ ] **Pure Air** - `1E7D:2CCC`, module `PURE_AIR` v1.0007 (2.1 MB)
@@ -169,8 +181,6 @@ Most in here are of the very new ish types of devices made by Roccat in cooperat
 ### Mousepad / Dock
 
 - [ ] **Kone XP Air** - `1E7D:2CB8`, module `KONE_XP_AIR_DOCK` v1.0019 (9.1 MB)
-- [ ] **Sense Aimo *(no module on server)*** - `1E7D:343A`, module `AIMO_PAD`
-- [ ] **Sense AIMO XXL** - `1E7D:343B`, module `AIMO_PAD_WIDE` v1.0013 (2.2 MB)
 
 ## Software module replacements
 

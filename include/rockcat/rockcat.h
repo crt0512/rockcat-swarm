@@ -36,6 +36,7 @@ extern "C" {
 #include "rockcat_version.h"
 
 #define ROCKCAT_VID                     0x1e7d
+#define ROCKCAT_VID_TURTLE_BEACH        0x10f5
 #define ROCKCAT_PID_KONE_AIMO_REMASTERED 0x2e2c
 #define ROCKCAT_PID_KOVA_2016_GRAY       0x2cee
 #define ROCKCAT_PID_KOVA_2016_WHITE      0x2cef
@@ -589,6 +590,8 @@ ROCKCAT_API uint64_t rockcat_engine_effects(const rockcat_caps *caps);
 ROCKCAT_API const rockcat_caps *rockcat_get_caps(rockcat_device *dev);
 /* walks the table of supported devices. ROCKCAT_ERR_ARGUMENT once i is past the end */
 ROCKCAT_API int rockcat_model_at(int i, uint16_t *product_id, const char **name, const rockcat_caps **caps);
+/* the usb vendor id of the same entry, 0 past the end */
+ROCKCAT_API uint16_t rockcat_model_vendor(int i);
 /* what to print next to input / led / layer n. takes caps and not a device so a gui can label things before anything is plugged in. "?" when out of range */
 ROCKCAT_API const char *rockcat_input_label(const rockcat_caps *caps, int input);
 ROCKCAT_API const char *rockcat_led_label(const rockcat_caps *caps, int led);
