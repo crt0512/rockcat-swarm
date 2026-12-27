@@ -36,7 +36,9 @@ const light_zone HORDE_LIGHTS[HORDE_ZONES] = {};
 const int HORDE_BORDERS[HORDE_ZONES - 1] = {134, 229, 325, 448, 526};
 const keyboard_layout HORDE_AIMO_KEYBOARD = {HORDE_REGIONS, static_cast<int>(sizeof HORDE_REGIONS / sizeof HORDE_REGIONS[0]), 680, 370,
                                              HORDE_LIGHTS, HORDE_ZONES, HORDE_BORDERS, 259, 1};
-const keyboard_layout VULCAN_TKL_KEYBOARD = {VULCAN_TKL_REGIONS, static_cast<int>(sizeof VULCAN_TKL_REGIONS / sizeof VULCAN_TKL_REGIONS[0]), 680, 370};
+// (14 = the mute button next to the dial, no rgb to set there)
+const keyboard_layout VULCAN_TKL_KEYBOARD = {VULCAN_TKL_REGIONS, static_cast<int>(sizeof VULCAN_TKL_REGIONS / sizeof VULCAN_TKL_REGIONS[0]), 680, 370,
+                                             nullptr, 0, nullptr, 14, 1};
 
 // key numbers are Swarms (kb_matrix.xml index of the module). AIMO: 1 to 113, FX and the volume wheel (112, 113) have no byte anywhere
 // we understand. Vulcan 80: 1 to 115, its Mute, Volume down, Volume up and light key (112 to 115) are plain keys in 06.

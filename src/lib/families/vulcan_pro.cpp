@@ -657,8 +657,10 @@ constexpr uint32_t ENGINE_EFFECTS = bit(ROCKCAT_EFFECT_WAVE) | bit(ROCKCAT_EFFEC
 #define ROCCAT_BOARD(pid, name, layout) BOARD(pid, name, layout, VULCAN_PRO_CAPS(ROCKCAT_HAS_EASYSHIFT, 3), ROCKCAT_VID)
 
 const keyboard_layout PRO_KEYBOARD = {VULCAN_PRO_REGIONS, static_cast<int>(sizeof VULCAN_PRO_REGIONS / sizeof VULCAN_PRO_REGIONS[0]), 680, 370};
+// (14 = the mute button next to the dial, no rgb to set there)
 const keyboard_layout TKL_PRO_KEYBOARD = {VULCAN_TKL_PRO_REGIONS,
-                                          static_cast<int>(sizeof VULCAN_TKL_PRO_REGIONS / sizeof VULCAN_TKL_PRO_REGIONS[0]), 680, 370};
+                                          static_cast<int>(sizeof VULCAN_TKL_PRO_REGIONS / sizeof VULCAN_TKL_PRO_REGIONS[0]), 680, 370,
+                                          nullptr, 0, nullptr, 14, 1};
 // (17 to 19 on the II and the II Max: previous, play and next beside the dial, there is no rgb under those)
 const keyboard_layout II_KEYBOARD = {VULCAN_II_REGIONS, static_cast<int>(sizeof VULCAN_II_REGIONS / sizeof VULCAN_II_REGIONS[0]), 680, 370,
                                      nullptr, 0, nullptr, 17, 3};
