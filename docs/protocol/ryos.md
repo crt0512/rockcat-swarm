@@ -244,7 +244,7 @@ Same format as the [Kova 2016](kova.md), two halves of 1024 bytes in `0e`.
 | Ryos MK      | `3138` | none                           | `ryos-mk`      | no            |
 | Ryos MK Glow | `31ce` | one brightness for all         | `ryos-mk-glow` | no            |
 | Ryos MK Pro  | `3232` | blue, on / off / blink per key | `ryos-mk-pro`  | firmware 1.26 |
-| Ryos TKL     | `3106` | none                           | `ryos-tkl`     | no            |
+| Ryos TKL     | `3106` | probably blue, no idea how     | `ryos-tkl`     | no            |
 | Ryos TKL Pro | `316a` | blue, on / off per key         | `ryos-tkl-pro` | no            |
 
 - From roccat-tools (`ryosmk/libroccatryosmk/`, `ryostkl/libroccatryostkl/`)
@@ -261,7 +261,8 @@ Same format as the [Kova 2016](kova.md), two halves of 1024 bytes in `0e`.
 - dimstyle: 0 dim, 1 starlit, 2 macro, 3 fall asleep
 - illumination: 0 the automatic set shows, 1 the manual one
 - the four unknown bytes are `f4 01 00 00` on the real MK Pro, so 500 of something, passed through
-- MK and TKL have no leds, its read and kept but cant be changed
+- MK has no leds, its read and kept but cant be changed
+- TKL: same treatment for now, see [below](#tkl-has-light-but-how)
 
 ### MK Pro: two sets of 11 layers, `17`, 1382 bytes
 
@@ -290,6 +291,16 @@ Same format as the [Kova 2016](kova.md), two halves of 1024 bytes in `0e`.
   - `c0 | layer` automatic, only layers 0, 9, 10
   - `d0 | layer` manual, all 11
 - rockcat only changes bit 15 and the effect of the normal layer
+
+### TKL: has light, but how
+
+ROCCATs picture of it has blue keys, roccat-tools has no light report for it though. The picture is the same one the TKL Pro has (it even says TKL PRO on it), so thats not much to go by either. Id need a real one to figure out how that works, until then rockcat offers no light settings for it.
+
+What to look at once theres one:
+
+- does brightness in `0d` do anything, the MK Glow works like that
+- does it answer `17` like the TKL Pro
+- does it take frames from the pc (`18`)
 
 ### Lighting from the pc
 

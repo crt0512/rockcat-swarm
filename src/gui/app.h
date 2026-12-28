@@ -271,6 +271,11 @@ inline int art_pid(int pid)
     return pid == 0x501b ? 0x2f4e : pid == 0x5023 ? 0x2fee : pid == 0x5001 ? 0x311a : pid;
 }
 cairo_surface_t *asset_surface(const std::string &resource);
+// the same picture for painting it scaled: an svg drawn anew for the size it is shown at, a webp just as it is. paint it like
+// surface, it measures the same. scale = widget pixels per picture pixel. belongs to surface and is only good until the next call
+cairo_surface_t *sharp_surface(cairo_surface_t *surface, GtkWidget *w, double scale);
+// true when sharp_surface can do that for it, so it can be shown in any size
+bool any_size(cairo_surface_t *surface);
 void add_class(GtkWidget *w, const char *cls);
 // every child of a box keeps its natural height in the middle of the row instead of stretching to it
 void center_children(GtkWidget *box);
@@ -462,7 +467,7 @@ void redraw_light(app_state *s);
 bool pc_only(app_state *s, int effect);
 // the effect showing on the page is one the engine draws: picked under the Effects Engine, or one only the pc can draw
 bool engine_draws(app_state *s);
-void draw_view_lights(app_state *s, cairo_t *cr, bool shine);
+void draw_view_lights(app_state *s, GtkWidget *w, cairo_t *cr, double scale, bool shine);
 void refresh_device_list(app_state *s);
 void show_unsupported(app_state *s, const char *path);
 } // namespace gui

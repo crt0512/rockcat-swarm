@@ -52,8 +52,9 @@ struct box {
     double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
 };
 
-// the side and its caps are never drawn bigger than the pictures are, blown up they go blurry. the box of caps the same
-constexpr double MAX_SCALE = 1.0, BOX_SCALE = 1.0;
+// the side and its caps are never drawn bigger than the pictures are, blown up they go blurry. the box of caps the same.
+// an svg doesnt go blurry, that one may grow with the window
+constexpr double MAX_SCALE = 1.0, MAX_SCALE_SVG = 2.5, BOX_SCALE = 1.0;
 
 } // namespace
 
@@ -249,9 +250,12 @@ bool see_through(cairo_surface_t *s)
 double fit(const side_panel *p, GtkWidget *w, cairo_t *cr, double *left, double *top)
 {
     double aw = gtk_widget_get_allocated_width(w), ah = gtk_widget_get_allocated_height(w);
-    double k = std::min(MAX_SCALE, std::min(aw / p->width, ah / p->height));
-    *left = (aw - p->width * k) / 2;
-    *top = (ah - p->height * k) / 2;
+    double k = std::min(any_size(p->picture) ? MAX_SCALE_SVG : MAX_SCALE, std::min(aw / p->width, ah / p->height));
+    // onto whole pixels of the screen, like the top view
+    const int f = gtk_widget_get_scale_factor(w);
+    k = std::max(1.0, std::floor(p->width * k * f + 0.001)) / (p->width * f);
+    *left = std::round((aw - p->width * k) / 2 * f) / f;
+    *top = std::round((ah - p->height * k) / 2 * f) / f;
     if (cr) {
         cairo_translate(cr, *left, *top);
         cairo_scale(cr, k, k);
@@ -281,10 +285,16 @@ void outline(cairo_t *cr, const box &b, double width, double r, double g, double
 }
 
 // a cap lying on slot i with the picture it has. without one (free set) its outline, blanks a little filled in
-void draw_piece(cairo_t *cr, const side_panel *p, cap c, int i, double alpha)
+void draw_piece(GtkWidget *w, cairo_t *cr, double k, const side_panel *p, cap c, int i, double alpha)
 {
     if (cairo_surface_t *pic = p->art ? piece_picture(p, c, i) : nullptr) {
-        cairo_set_source_surface(cr, pic, p->px, p->py);
+        const int f = gtk_widget_get_scale_factor(w);
+        double x = p->px, y = p->py;
+        cairo_user_to_device(cr, &x, &y);
+        x = std::round(x * f) / f;
+        y = std::round(y * f) / f;
+        cairo_device_to_user(cr, &x, &y);
+        cairo_set_source_surface(cr, sharp_surface(pic, w, k), x, y);
         cairo_paint_with_alpha(cr, alpha);
         return;
     }
@@ -335,8 +345,8 @@ gboolean on_draw_side(GtkWidget *w, cairo_t *cr, gpointer data)
         return FALSE;
     const int n = p->L->rows * p->L->cols;
     double left = 0, top = 0;
-    fit(p, w, cr, &left, &top);
-    cairo_set_source_surface(cr, p->picture, 0, 0);
+    const double k = fit(p, w, cr, &left, &top);
+    cairo_set_source_surface(cr, sharp_surface(p->picture, w, k), 0, 0);
     cairo_paint(cr);
     // without pictures there is nothing that shows where the slots are
     if (!p->art)
@@ -356,7 +366,7 @@ gboolean on_draw_side(GtkWidget *w, cairo_t *cr, gpointer data)
         if (c == CAP_EMPTY || c == CAP_DOUBLE_2 || (c == CAP_QUAD && i % p->L->cols))
             continue;
         const bool faint = std::find(moving.begin(), moving.end(), i) != moving.end();
-        draw_piece(cr, p, static_cast<cap>(c), i, faint ? 0.35 : 1);
+        draw_piece(w, cr, k, p, static_cast<cap>(c), i, faint ? 0.35 : 1);
     }
     // the buttons you can press get a marker, the one that is looked at its outline too
     // (a double gets its marker over the switch it presses)
@@ -373,7 +383,7 @@ gboolean on_draw_side(GtkWidget *w, cairo_t *cr, gpointer data)
     // where the dragged cap would land
     if (p->drag != CAP_EMPTY && p->hover_slot >= 0) {
         std::vector<int> fp = footprint(p->L, p->drag, p->hover_slot);
-        draw_piece(cr, p, p->drag, fp.front(), 0.7);
+        draw_piece(w, cr, k, p, p->drag, fp.front(), 0.7);
         outline(cr, area(p, fp), 2, 0.32, 0.67, 0.87, 1);
     }
     return FALSE;
@@ -381,7 +391,7 @@ gboolean on_draw_side(GtkWidget *w, cairo_t *cr, gpointer data)
 
 // a cap the way the box of caps and the drag icon show it: the picture of it on slot i, cut out of the piece
 // picture, at scale k
-void paint_loose(cairo_t *cr, const side_panel *p, cap c, int i, double k)
+void paint_loose(GtkWidget *w, cairo_t *cr, const side_panel *p, cap c, int i, double k)
 {
     box b = area(p, footprint(p->L, c, i));
     cairo_save(cr);
@@ -389,7 +399,7 @@ void paint_loose(cairo_t *cr, const side_panel *p, cap c, int i, double k)
     cairo_translate(cr, -b.x0, -b.y0);
     cairo_rectangle(cr, b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
     cairo_clip(cr);
-    draw_piece(cr, p, c, i, 1);
+    draw_piece(w, cr, k, p, c, i, 1);
     cairo_restore(cr);
 }
 
@@ -412,7 +422,7 @@ void changed(app_state *s)
 }
 
 // the icon under the pointer while dragging: the cap at the size it has on the screen right now
-void set_drag_icon(app_state *s, GdkDragContext *ctx, cap c)
+void set_drag_icon(app_state *s, GtkWidget *from, GdkDragContext *ctx, cap c)
 {
     side_panel *p = s->side;
     double k = BOX_SCALE, left = 0, top = 0;
@@ -425,7 +435,7 @@ void set_drag_icon(app_state *s, GdkDragContext *ctx, cap c)
     cairo_surface_t *icon = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w + 2, h + 2);
     cairo_t *cr = cairo_create(icon);
     cairo_translate(cr, 1, 1);
-    paint_loose(cr, p, c, at, k);
+    paint_loose(from, cr, p, c, at, k);
     cairo_destroy(cr);
     // held where a single cap would be, the drop goes by the slot under the pointer
     box first = area(p, {0});
@@ -434,11 +444,11 @@ void set_drag_icon(app_state *s, GdkDragContext *ctx, cap c)
     cairo_surface_destroy(icon);
 }
 
-void on_drag_begin(GtkWidget *, GdkDragContext *ctx, gpointer data)
+void on_drag_begin(GtkWidget *w, GdkDragContext *ctx, gpointer data)
 {
     auto *s = static_cast<app_state *>(data);
     s->side->dropped = s->side->cancelled = false;
-    set_drag_icon(s, ctx, s->side->drag);
+    set_drag_icon(s, w, ctx, s->side->drag);
     if (s->side_view)
         gtk_widget_queue_draw(s->side_view);
 }
@@ -491,7 +501,7 @@ gboolean on_draw_box_cap(GtkWidget *w, cairo_t *cr, gpointer data)
     int cw = 0, ch = 0;
     loose_size(s->side, c, at, BOX_SCALE, &cw, &ch);
     cairo_translate(cr, (gtk_widget_get_allocated_width(w) - cw) / 2.0, (gtk_widget_get_allocated_height(w) - ch) / 2.0);
-    paint_loose(cr, s->side, c, at, BOX_SCALE);
+    paint_loose(w, cr, s->side, c, at, BOX_SCALE);
     return FALSE;
 }
 
@@ -795,7 +805,7 @@ GtkWidget *build_side_view(app_state *s)
     GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
 
     s->side_view = gtk_drawing_area_new();
-    // room for the picture at its own size, it doesnt get any bigger than that (MAX_SCALE)
+    // room for the picture at its own size, only an svg gets any bigger than that (MAX_SCALE)
     gtk_widget_set_size_request(s->side_view, static_cast<int>(p->width), static_cast<int>(p->height));
     gtk_widget_set_hexpand(s->side_view, TRUE);
     gtk_widget_set_vexpand(s->side_view, TRUE);

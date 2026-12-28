@@ -33,7 +33,10 @@ double fit(const device_view *v, int vh, GtkWidget *w, cairo_t *cr, double *left
 {
     double W = gtk_widget_get_allocated_width(w), H = gtk_widget_get_allocated_height(w);
     double k = std::min(W / v->width, H / vh);
-    double x = (W - v->width * k) / 2, y = (H - vh * k) / 2;
+    // onto whole pixels of the screen, a picture drawn for this size would get blurred again otherwise
+    const int f = gtk_widget_get_scale_factor(w);
+    k = std::max(1.0, std::floor(v->width * k * f + 0.001)) / (v->width * f);
+    double x = std::round((W - v->width * k) / 2 * f) / f, y = std::round((H - vh * k) / 2 * f) / f;
     if (cr) {
         cairo_translate(cr, x, y);
         cairo_scale(cr, k, k);
@@ -223,7 +226,7 @@ void view_buttons_size(const device_view *v, int height, int *w, int *h)
 // the lights as the page has them set right now. a light that is off gets painted dark, the picture itself has
 // some of them painted on in ROCCATs red and that would shine through otherwise
 // shine = with the light that comes through the shell (the illumination page)
-void draw_view_lights(app_state *s, cairo_t *cr, bool shine)
+void draw_view_lights(app_state *s, GtkWidget *w, cairo_t *cr, double scale, bool shine)
 {
     const device_view *v = s->view;
     const int effect = s->effect ? static_cast<int>(current_effect(s)) : static_cast<int>(ROCKCAT_EFFECT_FULLY_LIT);
@@ -278,13 +281,14 @@ void draw_view_lights(app_state *s, cairo_t *cr, bool shine)
         cairo_save(cr);
         cairo_rectangle(cr, box.x - 1, box.y - 1, box.width + 2, box.height + 2);
         cairo_clip(cr);
+        cairo_surface_t *mask = sharp_surface(v->lights[led], w, scale);
         if (v->painted[led]) {
             // part of the picture (a wheel light painted on in ROCCATs red): always painted over, dark when its off
             const double dark = 0.07;
-            paint_light(cr, v->lights[led], std::max(r, dark), std::max(g, dark), std::max(b, dark + 0.01));
+            paint_light(cr, mask, std::max(r, dark), std::max(g, dark), std::max(b, dark + 0.01));
         } else if (level > 0.01) {
             // a glow next to the device: light that isnt there isnt drawn, dimmer light is thinner and not darker
-            paint_light(cr, v->lights[led], r / level, g / level, b / level, level);
+            paint_light(cr, mask, r / level, g / level, b / level, level);
         }
         cairo_restore(cr);
     }
@@ -312,10 +316,10 @@ gboolean on_draw_view_lights(GtkWidget *w, cairo_t *cr, gpointer data)
     auto *s = static_cast<app_state *>(data);
     if (!s->view)
         return FALSE;
-    fit(s->view, s->view->height, w, cr);
-    cairo_set_source_surface(cr, s->view->picture, 0, 0);
+    const double scale = fit(s->view, s->view->height, w, cr);
+    cairo_set_source_surface(cr, sharp_surface(s->view->picture, w, scale), 0, 0);
     cairo_paint(cr);
-    draw_view_lights(s, cr, true);
+    draw_view_lights(s, w, cr, scale, true);
     return FALSE;
 }
 
@@ -325,14 +329,14 @@ gboolean on_draw_view_buttons(GtkWidget *w, cairo_t *cr, gpointer data)
     const device_view *v = s->view;
     if (!v)
         return FALSE;
-    fit(v, v->buttons_height, w, cr);
+    const double scale = fit(v, v->buttons_height, w, cr);
     cairo_rectangle(cr, 0, 0, v->width, v->buttons_height);
     cairo_clip(cr);
-    cairo_set_source_surface(cr, v->picture, 0, 0);
+    cairo_set_source_surface(cr, sharp_surface(v->picture, w, scale), 0, 0);
     cairo_paint(cr);
     // the lights in their colours here too, a mouse with a red wheel on one page and a blue one on the next looks broken
     if (!s->led_color.empty())
-        draw_view_lights(s, cr, false);
+        draw_view_lights(s, w, cr, scale, false);
     cairo_select_font_face(cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
     cairo_set_font_size(cr, v->marker * 0.44);
     for (size_t i = 0; i < v->marks.size(); ++i) {

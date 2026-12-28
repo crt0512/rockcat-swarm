@@ -43,8 +43,9 @@ TLDR: 72 devices, 19 of them tried on real hardware here so far. The full list i
 - Kone, the first one from 2007/2008 (`1e7d:2ced`) -> needs you to be in the `input` group.
 - Kain 120 AIMO (`1e7d:2d5c`) -> no macros yet, the Kain 100 should work too
 
-**Soon to be tested/supported** (I made bad financial decissions) **:**
+**Soon to be tested/supported** (I made VERY bad financial decissions) **:**
 - Mice
+    - Leadr
     - Kone AIMO (not the remaster, want to make sure it talks 1:1 the same as the remaster)
     - Kone XP Air Wireless
 - Keyboards

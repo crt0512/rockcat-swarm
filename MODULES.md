@@ -61,7 +61,7 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 
 - [x] **Ryos MK** - `1E7D:3138`, no Swarm module - untested, the MK FX / MK Pro reports
 - [x] **Ryos MK Glow** - `1E7D:31CE`, no Swarm module - untested, the MK FX / MK Pro reports
-- [x] **Ryos TKL** - `1E7D:3106`, no Swarm module - untested, the MK FX / MK Pro reports
+- [x] **Ryos TKL** - `1E7D:3106`, no Swarm module - untested, the MK FX / MK Pro reports. no light settings, id need a real one to figure out how its backlight works
 - [x] **Ryos TKL Pro** - `1E7D:316A`, no Swarm module - untested, the MK Pro reports
 - [x] **Isku FX** - `1E7D:3264`, no Swarm module - untested, keys and macros are the same reports as the tested Isku, only the colour light is from roccat-tools alone
 - [x] **Vulcan 100 AIMO** - `1E7D:307A`, module `VULCAN` v1.0036 (6.1 MB) - untested, the tested 120 without the palm rest: same reports, same key table, same light from the pc

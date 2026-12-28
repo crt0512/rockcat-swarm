@@ -32,7 +32,7 @@ struct keyboard_art {
     // (and the prints once for every key) was nearly all a redraw cost, scrolling the page stuttered from it
     struct scaled {
         cairo_surface_t *surface = nullptr;
-        int w = 0, h = 0, factor = 0;
+        int w = 0, h = 0, factor = 0, from = 0; // from = how wide the picture was it got made out of
         double x0 = 0, y0 = 0, x1 = 0, y1 = 0; // the part shown when it was made (another layout shows another part)
     };
     mutable std::map<std::pair<GtkWidget *, cairo_surface_t *>, scaled> scaled_cache;
@@ -46,17 +46,16 @@ cairo_surface_t *load(int pid, const char *name, int *box = nullptr)
 {
     char path[128];
     std::snprintf(path, sizeof path, "/org/rockcat/swarm/assets/keyboards/%04x/%s", art_pid(pid), name);
-    GdkPixbuf *pix = asset_pixbuf(path);
-    if (!pix)
-        return nullptr;
-    if (box && gdk_pixbuf_get_has_alpha(pix) && gdk_pixbuf_get_n_channels(pix) == 4) {
-        int w = gdk_pixbuf_get_width(pix), h = gdk_pixbuf_get_height(pix), stride = gdk_pixbuf_get_rowstride(pix);
-        const guchar *px = gdk_pixbuf_read_pixels(pix);
+    cairo_surface_t *surface = asset_surface(path);
+    if (box && surface && cairo_image_surface_get_format(surface) == CAIRO_FORMAT_ARGB32) {
+        cairo_surface_flush(surface);
+        const int w = cairo_image_surface_get_width(surface), h = cairo_image_surface_get_height(surface), stride = cairo_image_surface_get_stride(surface);
+        const unsigned char *px = cairo_image_surface_get_data(surface);
         box[0] = w, box[1] = h, box[2] = 0, box[3] = 0;
         for (int y = 0; y < h; ++y) {
             int filled = 0;
             for (int x = 0; x < w; ++x)
-                if (px[y * stride + x * 4 + 3] > 24) {
+                if (reinterpret_cast<const uint32_t *>(px + y * stride)[x] >> 24 > 24) {
                     ++filled;
                     box[0] = std::min(box[0], x);
                     box[2] = std::max(box[2], x + 1);
@@ -66,8 +65,6 @@ cairo_surface_t *load(int pid, const char *name, int *box = nullptr)
                 box[1] = std::min(box[1], y);
         }
     }
-    cairo_surface_t *surface = gdk_cairo_surface_create_from_pixbuf(pix, 1, nullptr);
-    g_object_unref(pix);
     return surface;
 }
 
@@ -190,7 +187,11 @@ double fit(const keyboard_art *k, GtkWidget *w, cairo_t *cr, double *left = null
     double W = gtk_widget_get_allocated_width(w), H = gtk_widget_get_allocated_height(w);
     double cw = k->x1 - k->x0, ch = k->y1 - k->y0;
     double scale = std::min(W / cw, H / ch);
-    double x = (W - cw * scale) / 2, y = (H - ch * scale) / 2;
+    // the whole picture onto whole pixels of the screen, one drawn for this size would get blurred again otherwise
+    const int f = gtk_widget_get_scale_factor(w);
+    scale = std::max(1.0, std::floor(k->space_w * scale * f + 0.001)) / (k->space_w * f);
+    double x = std::round(((W - cw * scale) / 2 - k->x0 * scale) * f) / f + k->x0 * scale;
+    double y = std::round(((H - ch * scale) / 2 - k->y0 * scale) * f) / f + k->y0 * scale;
     if (cr) {
         cairo_translate(cr, x, y);
         cairo_scale(cr, scale, scale);
@@ -220,13 +221,16 @@ cairo_surface_t *scaled_picture(const keyboard_art *k, GtkWidget *w, cairo_t *cr
 {
     const int W = gtk_widget_get_allocated_width(w), H = gtk_widget_get_allocated_height(w), f = gtk_widget_get_scale_factor(w);
     keyboard_art::scaled &c = k->scaled_cache[{w, surface}];
-    if (c.surface && c.w == W && c.h == H && c.factor == f && c.x0 == k->x0 && c.y0 == k->y0 && c.x1 == k->x1 && c.y1 == k->y1)
+    const double scale = fit(k, w, nullptr);
+    surface = sharp_surface(surface, w, scale * std::max(k->space_w / static_cast<double>(k->picture_w), k->space_h / static_cast<double>(k->picture_h)));
+    const int from = cairo_image_surface_get_width(surface);
+    if (c.surface && c.w == W && c.h == H && c.factor == f && c.from == from && c.x0 == k->x0 && c.y0 == k->y0 && c.x1 == k->x1 && c.y1 == k->y1)
         return c.surface;
     if (c.surface)
         cairo_surface_destroy(c.surface);
     c.surface = cairo_surface_create_similar_image(cairo_get_target(cr), CAIRO_FORMAT_ARGB32, std::max(1, W * f), std::max(1, H * f));
     cairo_surface_set_device_scale(c.surface, f, f);
-    c.w = W, c.h = H, c.factor = f, c.x0 = k->x0, c.y0 = k->y0, c.x1 = k->x1, c.y1 = k->y1;
+    c.w = W, c.h = H, c.factor = f, c.from = from, c.x0 = k->x0, c.y0 = k->y0, c.x1 = k->x1, c.y1 = k->y1;
     cairo_t *pc = cairo_create(c.surface);
     fit(k, w, pc);
     picture(k, pc, surface);
