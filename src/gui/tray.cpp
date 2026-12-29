@@ -42,6 +42,31 @@ const char *tray_icon_file(int style)
     return names[style];
 }
 
+// when no tray host is there yet the library waits 100 ms and then puts up an old style icon instead. a host that shows up
+// within those 100 ms gets the real icon, but nobody stops the timer and the old one comes on top of it: two icons, and at
+// login the desktop starts its tray right next to us. so once the real one is registered the old one isnt made any more
+// (a desktop that has no tray host at all still gets it)
+GtkStatusIcon *(*library_fallback)(AppIndicator *) = nullptr;
+
+GtkStatusIcon *tray_fallback(AppIndicator *indicator)
+{
+    if (g_object_get_data(G_OBJECT(indicator), "rc-registered"))
+        return nullptr;
+    return library_fallback(indicator);
+}
+
+void one_icon_only(AppIndicator *indicator)
+{
+    AppIndicatorClass *cls = APP_INDICATOR_GET_CLASS(indicator);
+    if (cls->fallback && cls->fallback != tray_fallback) {
+        library_fallback = cls->fallback;
+        cls->fallback = tray_fallback;
+    }
+    g_signal_connect(indicator, APP_INDICATOR_SIGNAL_CONNECTION_CHANGED, G_CALLBACK(+[](AppIndicator *i, gboolean on, gpointer) {
+                         g_object_set_data(G_OBJECT(i), "rc-registered", GINT_TO_POINTER(on));
+                     }), nullptr);
+}
+
 void on_tray_show(GtkMenuItem *, gpointer data)
 {
     auto *s = static_cast<app_state *>(data);
@@ -70,6 +95,7 @@ void tray_sync(app_state *s)
     const char *icon = tray_icon_file(s->tray_style);
     if (!s->indicator) {
         s->indicator = app_indicator_new_with_path("rockcat-swarm", icon, APP_INDICATOR_CATEGORY_HARDWARE, tray_icon_dir().c_str());
+        one_icon_only(s->indicator);
         app_indicator_set_title(s->indicator, "Rockcat Swarm");
         GtkWidget *menu = gtk_menu_new();
         s->tray_show_item = gtk_menu_item_new_with_label("Show Rockcat Swarm");
