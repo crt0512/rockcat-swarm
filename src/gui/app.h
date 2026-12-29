@@ -289,6 +289,9 @@ rockcat_color from_rgba(const GdkRGBA &c);
 std::string prefs_path();
 gui_prefs load_prefs();
 void save_prefs(const gui_prefs &p);
+// start on login, the file in ~/.config/autostart is the setting (nothing about it in gui.ini)
+bool autostart_enabled();
+bool autostart_set(bool on);
 void rounded_rect(cairo_t *cr, double x, double y, double w, double h, double r);
 // where something sits in the coordinates of the key table, finer than the whole numbers the table has
 struct key_box {

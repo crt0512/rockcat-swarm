@@ -238,7 +238,7 @@ GtkWidget *files_panel(app_state *s)
     return box_panel("PROFILES AND BACKUPS", grid);
 }
 
-// the window behind the gear in the header: tray, start minimized, about. only the program, never a device
+// the window behind the gear in the header: start on login, tray, start minimized, about. only the program, never a device
 void on_app_settings(GtkButton *, gpointer data)
 {
     auto *s = static_cast<app_state *>(data);
@@ -248,6 +248,25 @@ void on_app_settings(GtkButton *, gpointer data)
     GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(d));
     gtk_container_set_border_width(GTK_CONTAINER(area), 14);
     gtk_box_set_spacing(GTK_BOX(area), 14);
+
+    // (not in abox, that one is greyed out in a build without a tray)
+    GtkWidget *app_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    GtkWidget *autostart = gtk_check_button_new_with_label("Start on login");
+#ifdef ROCKCAT_HAVE_TRAY
+    gtk_widget_set_tooltip_text(autostart, "Start hidden in the system tray when you log in, so the effects drawn by the PC run on every device right away");
+#else
+    gtk_widget_set_tooltip_text(autostart, "Start when you log in, so the effects drawn by the PC run on every device right away");
+#endif
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(autostart), autostart_enabled());
+    g_signal_connect(autostart, "toggled", G_CALLBACK(+[](GtkToggleButton *b, gpointer p) {
+                         const bool on = gtk_toggle_button_get_active(b);
+                         // (setting the tick back lands in here again, by then the file agrees with it)
+                         if (on == autostart_enabled() || autostart_set(on))
+                             return;
+                         set_status(static_cast<app_state *>(p), "Could not change the entry in the autostart folder", "error");
+                         gtk_toggle_button_set_active(b, !on);
+                     }), s);
+    gtk_box_pack_start(GTK_BOX(app_box), autostart, FALSE, FALSE, 0);
 
     GtkWidget *abox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     s->pref_tray_icon = gtk_check_button_new_with_label("Register Tray Icon");
@@ -274,7 +293,8 @@ void on_app_settings(GtkButton *, gpointer data)
     gtk_widget_set_sensitive(abox, FALSE);
     gtk_box_pack_start(GTK_BOX(abox), label("Built without system tray support (libayatana-appindicator3)", "rc-hint"), FALSE, FALSE, 0);
 #endif
-    gtk_box_pack_start(GTK_BOX(area), box_panel("APPLICATION", abox), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(app_box), abox, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(area), box_panel("APPLICATION", app_box), FALSE, FALSE, 0);
 
     // what effects that follow the music take for silence. kept by the library, so the cli and the service see it too
     GtkWidget *sbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);

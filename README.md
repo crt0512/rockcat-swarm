@@ -182,7 +182,9 @@ How recordings work and how to make one of YOUR device (please do and send here,
 
 ## Lighting engine
 
-Many of the peripherals built in effects are a bit meh but I mean thats fine by me, if you want more dedicated effects they need to be sent by the PC and require Rockcat Swarm to stay running, close to tray in GUI or if you dont want to start it each time :
+Many of the peripherals built in effects are a bit meh but I mean thats fine by me, if you want more dedicated effects they need to be sent by the PC and require Rockcat Swarm to stay running, close to tray in GUI or if you dont want to start it each time tick "Start on login" in the settings (the menu button in the header, Settings). It then sits in the tray from login on and draws on all your devices.
+
+If you dont want the GUI running theres a user service too, that one only does the Kone AIMOs though :
 
 ```bash
 systemctl --user enable --now rockcat-engine.service
