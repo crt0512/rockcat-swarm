@@ -171,12 +171,23 @@ struct app_state {
     int dev_gen = 0;
     // a connect is on its way (connecting), and which one: closing or picking another device makes the old one stale
     bool connecting = false;
+    // the mouse didnt answer its dongle: every look for devices also looks whether its back
+    bool asleep = false, asleep_asked = false;
     int connect_seq = 0;
     // a look for devices is on its way, and somebody asked for another one meanwhile
     bool scanning = false, rescan = false;
     rockcat_device_info info{};
     std::string firmware;
     int weight_grams = -1; // what sits in the bottom of the first Kone, -1 = this device cant tell
+    int energy_saving = -1; // 0 / 1, -1 = has no such switch
+    int device_ints[ROCKCAT_DEVICE_SETTING_COUNT] = {-1, -1, -1}; // rockcat_device_get_int, -1 = not on this one
+    unsigned lift_off_levels = 0;
+    int signal = -1;        // how well the dongle hears its mouse in percent, -1 = no mouse there or no dongle
+    bool has_dongle = false, signal_asking = false;
+    int signal_tick = 0;
+    GtkWidget *signal_label = nullptr, *signal_bar = nullptr, *pair_button = nullptr;
+    int battery = -1;      // how full it was when the device was opened, -1 = has none
+    bool charging = false;
     // what the connected device has. the pages are built from this, nullptr while nothing is connected
     const rockcat_caps *caps = nullptr;
     // its picture with markers and lights, nullptr for a device nobody made one for
@@ -319,7 +330,7 @@ const char *assignment_group(const char *name);
 // lists shorter than this stay one flat list, sub menus would only be in the way
 constexpr int GROUP_FROM = 16;
 void collect(app_state *s);
-void ensure_combo_id(GtkWidget *combo, int value);
+void ensure_combo_id(const app_state *s, GtkWidget *combo, int value);
 void update_button_row_sensitivity(app_state *s, int i);
 void update_raw_view(app_state *s);
 void fill(app_state *s);
@@ -366,7 +377,9 @@ gboolean engine_tick(gpointer data);
 void on_shift_toggled(GObject *, GParamSpec *, gpointer data);
 GtkWidget *build_illumination_page(app_state *s);
 void update_tdcu_label(app_state *s);
+GtkWidget *device_choice(app_state *s, rockcat_device_setting which, const char *const *names, const int *values, int count);
 void update_bluetooth(app_state *s);
+void update_signal(app_state *s);
 void calib_set_text(calib_state *c, const char *t);
 gboolean calib_tick(gpointer data);
 void on_calib_start(GtkButton *, gpointer data);

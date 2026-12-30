@@ -77,27 +77,26 @@
   "device": "Kone_XP", "picture": "buttons/Kone_XP_Btn.png",
   "inputs": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
   "lights": [
-   {"led": 0, "from": "Kone_XP/lighting/Kone-XP_BRANDING.png", "scale": 1.07, "at": [91, -9]},
-   {"led": 1, "from": "Kone_XP/lighting/Kone-XP_DPI_LED.png", "scale": 1.07, "at": [91, -9]},
-   {"led": 2, "from": "Kone_XP/lighting/Kone-XP_LED-01.png", "scale": 1.07, "at": [91, -9]},
-   {"led": 3, "from": "Kone_XP/lighting/Kone-XP_LED-02.png", "scale": 1.07, "at": [91, -9]},
-   {"led": 4, "from": "Kone_XP/lighting/Kone-XP_LED-03.png", "scale": 1.07, "at": [91, -9]},
-   {"led": 5, "from": "Kone_XP/lighting/Kone-XP_LED-04.png", "scale": 1.07, "at": [91, -9]},
-   {"led": 6, "from": "Kone_XP/lighting/Kone-XP_LED-05.png", "scale": 1.07, "at": [91, -9]},
-   {"led": 7, "from": "Kone_XP/lighting/Kone-XP_LED-06.png", "scale": 1.07, "at": [91, -9]},
-   {"led": 8, "from": "Kone_XP/lighting/Kone-XP_LED-07.png", "scale": 1.07, "at": [91, -9]},
-   {"led": 9, "from": "Kone_XP/lighting/Kone-XP_LED-08.png", "scale": 1.07, "at": [91, -9]},
-   {"led": 10, "from": "Kone_XP/lighting/Kone-XP_LED-09.png", "scale": 1.07, "at": [91, -9]},
-   {"led": 11, "from": "Kone_XP/lighting/Kone-XP_LED-10.png", "scale": 1.07, "at": [91, -9]},
-   {"led": 12, "from": "Kone_XP/lighting/Kone-XP_LED-11.png", "scale": 1.07, "at": [91, -9]},
-   {"led": 13, "from": "Kone_XP/lighting/Kone-XP_LED-12.png", "scale": 1.07, "at": [91, -9]},
-   {"led": 14, "from": "Kone_XP/lighting/Kone-XP_LED-13.png", "scale": 1.07, "at": [91, -9]},
-   {"led": 15, "from": "Kone_XP/lighting/Kone-XP_LED-14.png", "scale": 1.07, "at": [91, -9]},
-   {"led": 16, "from": "Kone_XP/lighting/Kone-XP_LED-15.png", "scale": 1.07, "at": [91, -9]},
-   {"led": 17, "from": "Kone_XP/lighting/Kone-XP_LED-16.png", "scale": 1.07, "at": [91, -9]},
-   {"led": 18, "from": "Kone_XP/lighting/Kone-XP_LED_I1.png", "scale": 1.07, "at": [91, -9]},
-   {"led": 19, "from": "Kone_XP/lighting/Kone-XP_LED_J1.png", "scale": 1.07, "at": [91, -9]},
-   {"led": 20, "from": "Kone_XP/lighting/Kone-XP_Wheel-LED.png", "scale": 1.07, "at": [91, -9]}
+   {"led": 0, "from": "Kone_XP/lighting/Kone-XP_LED-01.png", "scale": 1.07, "at": [91, -9]},
+   {"led": 1, "from": "Kone_XP/lighting/Kone-XP_LED-02.png", "scale": 1.07, "at": [91, -9]},
+   {"led": 2, "from": "Kone_XP/lighting/Kone-XP_LED-03.png", "scale": 1.07, "at": [91, -9]},
+   {"led": 3, "from": "Kone_XP/lighting/Kone-XP_LED-04.png", "scale": 1.07, "at": [91, -9]},
+   {"led": 4, "from": "Kone_XP/lighting/Kone-XP_LED-05.png", "scale": 1.07, "at": [91, -9]},
+   {"led": 5, "from": "Kone_XP/lighting/Kone-XP_LED-06.png", "scale": 1.07, "at": [91, -9]},
+   {"led": 6, "from": "Kone_XP/lighting/Kone-XP_LED-07.png", "scale": 1.07, "at": [91, -9]},
+   {"led": 7, "from": "Kone_XP/lighting/Kone-XP_LED-08.png", "scale": 1.07, "at": [91, -9]},
+   {"led": 8, "from": "Kone_XP/lighting/Kone-XP_LED_I1.png", "scale": 1.07, "at": [91, -9]},
+   {"led": 9, "from": "Kone_XP/lighting/Kone-XP_LED-09.png", "scale": 1.07, "at": [91, -9]},
+   {"led": 10, "from": "Kone_XP/lighting/Kone-XP_LED-10.png", "scale": 1.07, "at": [91, -9]},
+   {"led": 11, "from": "Kone_XP/lighting/Kone-XP_LED-11.png", "scale": 1.07, "at": [91, -9]},
+   {"led": 12, "from": "Kone_XP/lighting/Kone-XP_LED-12.png", "scale": 1.07, "at": [91, -9]},
+   {"led": 13, "from": "Kone_XP/lighting/Kone-XP_LED-13.png", "scale": 1.07, "at": [91, -9]},
+   {"led": 14, "from": "Kone_XP/lighting/Kone-XP_LED-14.png", "scale": 1.07, "at": [91, -9]},
+   {"led": 15, "from": "Kone_XP/lighting/Kone-XP_LED-15.png", "scale": 1.07, "at": [91, -9]},
+   {"led": 16, "from": "Kone_XP/lighting/Kone-XP_LED-16.png", "scale": 1.07, "at": [91, -9]},
+   {"led": 17, "from": "Kone_XP/lighting/Kone-XP_LED_J1.png", "scale": 1.07, "at": [91, -9]},
+   {"led": 18, "from": "Kone_XP/lighting/Kone-XP_Wheel-LED.png", "scale": 1.07, "at": [91, -9]},
+   {"led": 19, "from": "Kone_XP/lighting/Kone-XP_DPI_LED.png", "scale": 1.07, "at": [91, -9]}
   ]
  },
 
@@ -105,20 +104,19 @@
   "device": "Kone_XP_Air", "picture": "lighting/Kone-XP-Air_with_logo.png",
   "inputs": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
   "lights": [
-   {"led": 0, "from": "Kone_XP_Air/lighting/Kone-XP-AIR_Branding.png", "at": [136, 0]},
-   {"led": 1, "from": "Kone_XP_Air/lighting/Kone-XP-AIR_LED_Bottom_Left.png", "at": [136, 0]},
-   {"led": 2, "from": "Kone_XP_Air/lighting/Kone-XP-AIR_LED_Bottom_Right.png", "at": [136, 0]},
-   {"led": 3, "from": "Kone_XP_Air/lighting/Kone-XP-AIR_LED_Upper_Left.png", "at": [136, 0]},
-   {"led": 4, "from": "Kone_XP_Air/lighting/Kone-XP-AIR_LED_Upper_Right.png", "at": [136, 0]},
-   {"led": 5, "from": "Kone_XP_Air/lighting/Kone-XP-AIR_LED_Wheel.png", "at": [136, 0]}
+   {"led": 0, "from": "Kone_XP_Air/lighting/Kone-XP-AIR_LED_Wheel.png", "at": [136, 0]},
+   {"led": 1, "from": "Kone_XP_Air/lighting/Kone-XP-AIR_LED_Upper_Left.png", "at": [136, 0]},
+   {"led": 2, "from": "Kone_XP_Air/lighting/Kone-XP-AIR_LED_Upper_Right.png", "at": [136, 0]},
+   {"led": 3, "from": "Kone_XP_Air/lighting/Kone-XP-AIR_LED_Bottom_Left.png", "at": [136, 0]},
+   {"led": 4, "from": "Kone_XP_Air/lighting/Kone-XP-AIR_LED_Bottom_Right.png", "at": [136, 0]}
   ]
  },
  "2cb6": {"like": "2cb2"},
  "2cb8": {
   "device": "Kone_XP_Air", "picture": "lighting/Charge-Dock_Base.png", "inputs": [],
   "lights": [
-   {"led": 0, "from": "Kone_XP_Air/lighting/Charge-Dock_LED-LEFT.png"},
-   {"led": 1, "from": "Kone_XP_Air/lighting/Charge-Dock_LED-RIGHT.png"}
+   {"led": 1, "from": "Kone_XP_Air/lighting/Charge-Dock_LED-LEFT.png"},
+   {"led": 2, "from": "Kone_XP_Air/lighting/Charge-Dock_LED-RIGHT.png"}
   ]
  },
 

@@ -38,9 +38,17 @@ rockcat_engine *keyboard_engine(app_state *s)
     return it == s->kb_engines.end() ? nullptr : it->second;
 }
 
+// the dongle is there and its mouse isnt. nothing anybody has to do but move it, after_scan keeps asking
+static void wait_for_mouse(app_state *s)
+{
+    s->asleep = true;
+    set_status(s, "The mouse is off or asleep, move it and it loads on its own", "error");
+}
+
 // puts what was read into the widgets
 void show_profile(app_state *s)
 {
+    s->asleep = false;
     lights_to_profile(s);
     s->loaded = true;
     fill(s);
@@ -65,6 +73,8 @@ void load_profile(app_state *s, bool keep_edits)
                    if (res->r != ROCKCAT_OK) {
                        if (res->r == ROCKCAT_ERR_IO)
                            disconnect(s, "Device disconnected");
+                       else if (res->r == ROCKCAT_ERR_ASLEEP && !(keep_edits && s->dirty))
+                           wait_for_mouse(s);
                        else
                            report_error(s, "Reading profile failed", res->r);
                        return;
@@ -101,6 +111,10 @@ struct connect_result {
     const rockcat_caps *caps = nullptr;
     std::string firmware;
     int weight = -1;
+    int battery = -1, charging = 0, energy_saving = -1, signal = -1;
+    int device_ints[ROCKCAT_DEVICE_SETTING_COUNT] = {-1, -1, -1};
+    unsigned lift_off_levels = 0;
+    bool has_dongle = false;
     int active = 0, edit = 0;
     rockcat_profile *profile = nullptr;
     ~connect_result() { rockcat_profile_free(profile); }
@@ -147,6 +161,20 @@ void connect_device(app_state *s)
         int grams = 0;
         if (rockcat_get_weight(res->dev, &grams) == ROCKCAT_OK)
             res->weight = grams;
+        int percent = 0;
+        if (rockcat_get_battery(res->dev, &percent, &res->charging) == ROCKCAT_OK)
+            res->battery = percent;
+        int saving = 0;
+        if (rockcat_get_energy_saving(res->dev, &saving) == ROCKCAT_OK)
+            res->energy_saving = saving;
+        for (int i = 0; i < ROCKCAT_DEVICE_SETTING_COUNT; ++i)
+            if (rockcat_device_get_int(res->dev, static_cast<rockcat_device_setting>(i), &res->device_ints[i]) != ROCKCAT_OK)
+                res->device_ints[i] = -1;
+        res->lift_off_levels = rockcat_lift_off_levels(res->dev);
+        const int heard = rockcat_get_signal(res->dev, &res->signal);
+        res->has_dongle = heard != ROCKCAT_ERR_UNSUPPORTED;
+        if (heard != ROCKCAT_OK)
+            res->signal = -1;
         const int profiles = res->caps ? std::max(0, std::min(N_PROFILES, res->caps->profile_count)) : N_PROFILES;
         uint8_t active = 0;
         if (rockcat_get_active_profile(res->dev, &active, nullptr) == ROCKCAT_OK && active < profiles)
@@ -186,6 +214,13 @@ void connect_device(app_state *s)
         keyboard_load(s);
         s->firmware = res->firmware;
         s->weight_grams = res->weight;
+        s->battery = res->battery;
+        s->energy_saving = res->energy_saving;
+        std::copy(std::begin(res->device_ints), std::end(res->device_ints), s->device_ints);
+        s->lift_off_levels = res->lift_off_levels;
+        s->signal = res->signal;
+        s->has_dongle = res->has_dongle;
+        s->charging = res->charging != 0;
         char title[128];
         std::snprintf(title, sizeof title, "%s   |   FW %s", s->info.name, s->firmware.c_str());
         gtk_label_set_text(GTK_LABEL(s->device_label), title);
@@ -209,8 +244,19 @@ void connect_device(app_state *s)
         if (res->read != ROCKCAT_OK) {
             if (res->read == ROCKCAT_ERR_IO)
                 disconnect(s, "Device disconnected");
-            else
+            else if (res->read == ROCKCAT_ERR_ASLEEP) {
+                // only the pages that do without a profile: the box with the pair button is on one of them
+                rockcat_profile_free(s->profile);
+                s->profile = nullptr;
+                s->loaded = false;
+                build_pages(s);
+                update_profile_buttons(s);
+                wait_for_mouse(s);
+            } else
                 report_error(s, "Reading profile failed", res->read);
+            // the pages still there are from whatever was on screen before
+            if (s->dev)
+                set_controls_sensitive(s, false);
             return;
         }
         // the pages get built from what this device has, and some of that only the profile can say. so: read first, build, then fill
@@ -227,6 +273,7 @@ void connect_device(app_state *s)
 // lets go of the device without calling it an error, for switching to another one
 void close_device(app_state *s)
 {
+    s->asleep = false;
     close_later(s, s->dev);
     s->dev = nullptr;
     ++s->dev_gen;
@@ -464,6 +511,7 @@ static void show_device_list(app_state *s, const scan_result &found)
 
 void disconnect(app_state *s, const char *why)
 {
+    s->asleep = false;
     close_later(s, s->dev);
     s->dev = nullptr;
     ++s->dev_gen;
@@ -515,6 +563,22 @@ static void after_scan(app_state *s)
     }
     if (!s->dev && !s->listed.empty())
         connect_device(s);
+    if (s->dev && s->asleep && !s->asleep_asked) {
+        s->asleep_asked = true;
+        rockcat_device *dev = s->dev;
+        const int gen = s->dev_gen;
+        auto r = std::make_shared<int>(ROCKCAT_OK);
+        device_job(s, [dev, r] { *r = rockcat_get_active_profile(dev, nullptr, nullptr); }, [s, gen, r] {
+            s->asleep_asked = false;
+            if (gen != s->dev_gen || !s->asleep || (*r != ROCKCAT_OK && *r != ROCKCAT_ERR_IO))
+                return;
+            // everything from the start, it couldnt say its firmware or battery either
+            s->want_path = s->info.path;
+            s->want_profile = s->edit_profile;
+            close_device(s);
+            connect_device(s);
+        }, false);
+    }
 }
 
 gboolean hotplug_tick(gpointer data)

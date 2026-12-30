@@ -95,7 +95,7 @@ std::vector<rockcat_device_info> scan_now(const std::vector<rockcat_device_info>
         if (!m)
             continue;
         if (!replay)
-            std::snprintf(info.name, sizeof info.name, "%s", m->name);
+            std::snprintf(info.name, sizeof info.name, "%s", info.interface_number < 0 && m->bluetooth_name ? m->bluetooth_name : m->name);
         if (m->interface_number >= 0) {
             if (replay || info.interface_number == m->interface_number)
                 found.push_back(info);
@@ -289,6 +289,8 @@ const char *rockcat_strerror(int error)
     case ROCKCAT_ERR_ARGUMENT:  return "invalid argument";
     case ROCKCAT_ERR_PROTOCOL:  return "unexpected answer from device";
     case ROCKCAT_ERR_UNSUPPORTED: return "this device has no such thing";
+    case ROCKCAT_ERR_ASLEEP:    return "the mouse doesnt answer its dongle, is it off or asleep?";
+    case ROCKCAT_ERR_FIRMWARE:  return "its firmware has no room for a macro there (a Kone XP Air before 0.051: nothing on profile 5)";
     default:                   return "unknown error";
     }
 }

@@ -129,13 +129,18 @@ void collect(app_state *s)
     }
 }
 
-void ensure_combo_id(GtkWidget *combo, int value)
+// (what isnt in the list can still have a name: the media buttons some mice come with but nobody can pick)
+void ensure_combo_id(const app_state *s, GtkWidget *combo, int value)
 {
     char id[8];
     std::snprintf(id, sizeof id, "%d", value);
     if (!combo_set_id(combo, id)) {
-        char text[32];
-        std::snprintf(text, sizeof text, "Unknown (0x%02x)", value);
+        char text[64];
+        const char *name = s->caps ? rockcat_assignment_name(s->caps, static_cast<uint8_t>(value)) : "?";
+        if (name && std::strcmp(name, "?") != 0)
+            std::snprintf(text, sizeof text, "%s", name);
+        else
+            std::snprintf(text, sizeof text, "Unknown (0x%02x)", value);
         combo_append(combo, id, text);
         combo_set_id(combo, id);
     }
@@ -309,7 +314,7 @@ void fill(app_state *s)
     for (int i = 0; i < static_cast<int>(s->buttons.size()); ++i) {
         rockcat_assignment b{};
         rockcat_profile_get_input(p, i / inputs, i % inputs, &b);
-        ensure_combo_id(s->buttons[i].combo, b.type);
+        ensure_combo_id(s, s->buttons[i].combo, b.type);
         gtk_spin_button_set_value(GTK_SPIN_BUTTON(s->buttons[i].p1), b.param1);
         gtk_spin_button_set_value(GTK_SPIN_BUTTON(s->buttons[i].p2), b.param2);
         char sc[64] = "";

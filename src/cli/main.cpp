@@ -74,20 +74,29 @@ void usage(FILE *f)
         "  reset-buttons [-p N]         restore the factory button layout\n"
         "  types                        list button function names (with --device on a keyboard: its key functions)\n"
         "  macro [-p N] -b BUTTON                 show the macro stored for a button\n"
-        "  macro [-p N] -b BUTTON --text TEXT [--delay MS] [--name NAME]\n"
+        "  macro [-p N] -b BUTTON --text TEXT [--delay MS] [--name NAME] [--mode once|hold|toggle] [--loop N]\n"
         "                               store TEXT as a macro and bind it to BUTTON\n"
+        "                               once: plays N times, hold: while the button is down, toggle: until you press again\n"
         "  direct off|#RRGGBB|C1,..,C11 host-controlled LED colours (\"off\" restores effect)\n"
         "  direct demo [SECONDS]        a rainbow across all leds, says how many frames a second got through\n"
         "  direct only LED:#RRGGBB...   light just these leds (numbers, or key names on a keyboard), the rest goes dark\n"
         "  dump [-p N]                  hex dump of the raw settings and button reports\n"
         "  shift-light [-p N] [on|off] [#RRGGBB[@ALPHA]] [solid|pulse]\n"
         "                               lighting while Easy-Shift[+] is held (needs the engine)\n"
+        "  energy-saving [on|off]       the switch from Swarm, for the whole mouse and not per profile (Kone XP Air)\n"
+        "  click-debounce [0-10]        ms, for the left and right button. too low and one click becomes two (Kone XP Air)\n"
+        "  battery-warning [off|10|20|30]\n"
+        "                               blink red below that many percent (Kone XP Air)\n"
+        "  charge-light [on|off]        the lights show how full it is while it charges (Kone XP Air)\n"
+        "  signal                       how well the dongle hears the mouse (Kone XP Air)\n"
+        "  pair                         pair the dongle with a mouse (Kone XP Air)\n"
+        "  tuning [NAME N]              how often the pc talks to the device: fps, profile-check, signal-check, frame-gap\n"
         "  bluetooth [pair|stop]        is a phone connected to the keyboard, start or stop pairing (Skeltr)\n"
         "  calibrate                    TDCU sensor calibration for your mousepad\n"
-        "  calibrate off                forget it, back to the factory tracking (Nyth, Tyon, the first Kone)\n"
+        "  calibrate off                forget it, back to the factory tracking (Nyth, Tyon, Kone XP Air, the first Kone)\n"
         "  tdcu                         show the stored sensor calibration\n"
         "  lift-off [off|extra-low|low|normal]\n"
-        "                               show or set how high the mouse can be lifted before it stops tracking (Nyth, Tyon)\n"
+        "                               show or set how high the mouse can be lifted before it stops tracking (Nyth, Tyon, Kone XP Air)\n"
         "  paddle                       calibrate the analog thumb paddle (Tyon)\n"
         "  fx [-p N] EFFECT             list the settings of an effect the pc draws (EFFECT by number, see 'show')\n"
         "  fx [-p N] EFFECT KEY VALUE   change one, it counts at once. a file (gif, lua) goes in as its path\n"
@@ -816,6 +825,9 @@ int cmd_udev_rules()
     for (int i = 0; rockcat_model_at(i, &pid, &name, nullptr) == ROCKCAT_OK; ++i)
         std::printf("# %s\nKERNEL==\"hidraw*\", ATTRS{idVendor}==\"%04x\", ATTRS{idProduct}==\"%04x\", MODE=\"0660\", TAG+=\"uaccess\"\n",
                     name, rockcat_model_vendor(i), pid);
+    // over bluetooth there is no usb device above the node to match. bus 0005, and it comes with the id of the cable
+    std::printf("# ROCCAT Kone XP Air over bluetooth\n"
+                "KERNEL==\"hidraw*\", KERNELS==\"0005:1E7D:2CB2.*\", MODE=\"0660\", TAG+=\"uaccess\"\n");
     // the first Kone gets talked to through the sysfs files of the kernels hid-roccat-kone, and uaccess only does device nodes.
     // they come as root:root with the group allowed in already, so handing them to the input group is all it takes
     std::printf("# ROCCAT Kone, the files of hid-roccat-kone. whoever is in the input group gets to use them\n"
@@ -839,11 +851,30 @@ int cmd_info(const options &o)
     if (r != ROCKCAT_ERR_UNSUPPORTED)
         check(r, "read active profile");
     std::printf("Device:         %s\n", info.name);
-    std::printf("USB ID:         %04x:%04x (interface %d)\n", info.vendor_id, info.product_id, info.interface_number);
+    if (info.interface_number < 0)
+        std::printf("Bluetooth ID:   %04x:%04x\n", info.vendor_id, info.product_id);
+    else
+        std::printf("USB ID:         %04x:%04x (interface %d)\n", info.vendor_id, info.product_id, info.interface_number);
     std::printf("Path:           %s\n", info.path);
     int grams = 0;
     if (rockcat_get_weight(dev, &grams) == ROCKCAT_OK)
         std::printf(grams ? "Weight:         %d g\n" : "Weight:         none in it\n", grams);
+    int percent = 0, charging = 0;
+    if (rockcat_get_battery(dev, &percent, &charging) == ROCKCAT_OK)
+        std::printf("Battery:        %d %%%s\n", percent, charging ? ", charging" : "");
+    int saving = 0;
+    if (rockcat_get_energy_saving(dev, &saving) == ROCKCAT_OK)
+        std::printf("Energy saving:  %s\n", saving ? "on" : "off");
+    int own = 0;
+    if (rockcat_device_get_int(dev, ROCKCAT_DEVICE_BATTERY_WARNING, &own) == ROCKCAT_OK)
+        std::printf(own ? "Low battery:    blinks below %d %%\n" : "Low battery:    no warning\n", own);
+    if (rockcat_device_get_int(dev, ROCKCAT_DEVICE_CHARGE_LIGHT, &own) == ROCKCAT_OK)
+        std::printf("Charge light:   %s\n", own ? "on" : "off");
+    if (rockcat_device_get_int(dev, ROCKCAT_DEVICE_CLICK_DEBOUNCE, &own) == ROCKCAT_OK)
+        std::printf("Click debounce: %d ms\n", own);
+    int heard = 0;
+    if (rockcat_get_signal(dev, &heard) == ROCKCAT_OK)
+        std::printf("Signal:         %d %%\n", heard);
     std::printf("Firmware:       %s\n", fw);
     if (r == ROCKCAT_OK)
         std::printf("Active profile: %d of %d\n", p + 1, count);
@@ -1268,7 +1299,7 @@ int cmd_macro(const options &o)
 {
     slot sl;
     bool have_button = false;
-    int delay = 20;
+    int delay = 20, loop = 1, mode = ROCKCAT_MACRO_ON_PRESS;
     std::string text, name = "rockcat";
     bool have_text = false;
     for (size_t i = 0; i < o.args.size(); ++i) {
@@ -1289,7 +1320,16 @@ int cmd_macro(const options &o)
             delay = static_cast<int>(parse_long(next("--delay"), "delay"));
         else if (a == "--name")
             name = next("--name");
-        else
+        else if (a == "--loop") {
+            loop = static_cast<int>(parse_long(next("--loop"), "loop"));
+            if (loop < 1 || loop > 255)
+                fail("--loop goes from 1 to 255");
+        } else if (a == "--mode") {
+            const std::string &how = next("--mode");
+            mode = how == "once" ? ROCKCAT_MACRO_ON_PRESS : how == "hold" ? ROCKCAT_MACRO_WHILE_PRESSED : how == "toggle" ? ROCKCAT_MACRO_INFINITE : -1;
+            if (mode < 0)
+                fail("--mode is once, hold or toggle and not '%s'", how.c_str());
+        } else
             fail("unknown macro option '%s'", a.c_str());
     }
     if (!have_button)
@@ -1312,8 +1352,8 @@ int cmd_macro(const options &o)
     }
 
     std::memset(&m, 0, sizeof m);
-    m.loop = 1;
-    m.mode = ROCKCAT_MACRO_ON_PRESS;
+    m.loop = static_cast<uint8_t>(loop);
+    m.mode = static_cast<uint8_t>(mode);
     std::snprintf(m.set_name, sizeof m.set_name, "rockcat");
     std::snprintf(m.name, sizeof m.name, "%s", name.c_str());
     auto push = [&](uint8_t key, uint8_t action) {
@@ -1643,20 +1683,123 @@ int cmd_fx(const options &o)
 
 int cmd_lift_off(const options &o)
 {
-    static const char *const names[] = {"off", "extra-low", "low", "normal"};
+    static const char *const names[] = {"off", "extra-low", "low", "normal", "calibrated for your surface"};
     rockcat_device *dev = open_device(o);
     if (!o.args.empty()) {
         int level = -1;
+        const unsigned levels = rockcat_lift_off_levels(dev);
         for (int i = 0; i < 4; ++i)
             if (o.args[0] == names[i])
                 level = i;
         if (level < 0)
             fail("lift-off takes off, extra-low, low or normal");
+        if (levels && !(levels >> level & 1)) {
+            std::string can;
+            for (int i = 0; i < 4; ++i)
+                if (levels >> i & 1)
+                    can += std::string(can.empty() ? "" : ", ") + names[i];
+            fail(("this one only has " + can).c_str());
+        }
         check(rockcat_set_lift_off(dev, level), "set lift-off distance");
     }
     int level = 0;
     check(rockcat_get_lift_off(dev, &level), "read lift-off distance");
-    std::printf("Lift-off distance: %s\n", level >= 0 && level < 4 ? names[level] : "?");
+    std::printf("Lift-off distance: %s\n", level >= 0 && level < 5 ? names[level] : "?");
+    rockcat_close(dev);
+    return 0;
+}
+
+int cmd_energy_saving(const options &o)
+{
+    rockcat_device *dev = open_device(o);
+    if (!o.args.empty()) {
+        if (o.args[0] != "on" && o.args[0] != "off")
+            fail("energy-saving takes on or off");
+        check(rockcat_set_energy_saving(dev, o.args[0] == "on"), "switch energy saving");
+    }
+    int on = 0;
+    check(rockcat_get_energy_saving(dev, &on), "read energy saving");
+    std::printf("%s\n", on ? "on" : "off");
+    rockcat_close(dev);
+    return 0;
+}
+
+// what a mouse keeps for itself and not in a profile
+int cmd_device_int(const options &o, rockcat_device_setting which)
+{
+    rockcat_device *dev = open_device(o);
+    const bool a_switch = which == ROCKCAT_DEVICE_CHARGE_LIGHT, off = which == ROCKCAT_DEVICE_BATTERY_WARNING;
+    const char *name = a_switch ? "charge-light" : off ? "battery-warning" : "click-debounce";
+    if (!o.args.empty()) {
+        long v = o.args[0] == "off" && (a_switch || off) ? 0 : o.args[0] == "on" && a_switch ? 1 : -1;
+        if (a_switch && v < 0)
+            fail("charge-light takes on or off");
+        if (v < 0)
+            v = parse_long(o.args[0], name);
+        check(rockcat_device_set_int(dev, which, static_cast<int>(v)), name);
+    }
+    int v = 0;
+    check(rockcat_device_get_int(dev, which, &v), name);
+    if (a_switch || (off && !v))
+        std::printf("%s\n", v ? "on" : "off");
+    else
+        std::printf(off ? "below %d %%\n" : "%d ms\n", v);
+    rockcat_close(dev);
+    return 0;
+}
+
+int cmd_tuning(const options &o)
+{
+    static const char *const names[ROCKCAT_TUNING_COUNT] = {"fps", "profile-check", "signal-check", "frame-gap"};
+    static const char *const units[ROCKCAT_TUNING_COUNT] = {"a second", "s", "s", "ms"};
+    rockcat_device *dev = open_device(o);
+    rockcat_device_info info;
+    check(rockcat_get_info(dev, &info), "read the device info");
+    rockcat_close(dev);
+    if (o.args.size() == 1 || o.args.size() > 2)
+        fail("tuning takes a name and a number, or nothing to show them all");
+    bool found = o.args.empty();
+    for (int i = 0; i < ROCKCAT_TUNING_COUNT; ++i) {
+        const auto which = static_cast<rockcat_tuning>(i);
+        int v = 0, min = 0, max = 0, factory = 0;
+        if (!o.args.empty() && o.args[0] != names[i])
+            continue;
+        found = true;
+        int r = rockcat_tuning_get(info.product_id, which, &v, &min, &max, &factory);
+        if (r == ROCKCAT_ERR_UNSUPPORTED && o.args.empty())
+            continue;
+        check(r, names[i]);
+        if (!o.args.empty()) {
+            char *end = nullptr;
+            v = static_cast<int>(std::strtol(o.args[1].c_str(), &end, 10));
+            if (end == o.args[1].c_str() || *end || rockcat_tuning_set(info.product_id, which, v) != ROCKCAT_OK)
+                fail((std::string(names[i]) + " goes from " + std::to_string(min) + " to " + std::to_string(max)).c_str());
+        }
+        std::printf("%-14s %d %s  (%d to %d, normally %d)\n", names[i], v, units[i], min, max, factory);
+    }
+    if (!found)
+        fail("tuning knows fps, profile-check, signal-check and frame-gap");
+    return 0;
+}
+
+int cmd_signal(const options &o)
+{
+    rockcat_device *dev = open_device(o);
+    int percent = 0;
+    check(rockcat_get_signal(dev, &percent), "read the signal");
+    std::printf("%d %%\n", percent);
+    rockcat_close(dev);
+    return 0;
+}
+
+int cmd_pair(const options &o)
+{
+    rockcat_device *dev = open_device(o);
+    const int r = rockcat_pair(dev);
+    if (r == ROCKCAT_ERR_ASLEEP)
+        fail("the dongle found no mouse. slider underneath on 2.4GHz, hold the pairing button for 3 seconds, then try again");
+    check(r, "pair");
+    std::printf("paired\n");
     rockcat_close(dev);
     return 0;
 }
@@ -1878,6 +2021,13 @@ int main(int argc, char **argv)
     else if (cmd == "shift-light") rc = cmd_shift_light(o);
     else if (cmd == "lift-off") rc = cmd_lift_off(o);
     else if (cmd == "bluetooth") rc = cmd_bluetooth(o);
+    else if (cmd == "energy-saving") rc = cmd_energy_saving(o);
+    else if (cmd == "click-debounce") rc = cmd_device_int(o, ROCKCAT_DEVICE_CLICK_DEBOUNCE);
+    else if (cmd == "battery-warning") rc = cmd_device_int(o, ROCKCAT_DEVICE_BATTERY_WARNING);
+    else if (cmd == "charge-light") rc = cmd_device_int(o, ROCKCAT_DEVICE_CHARGE_LIGHT);
+    else if (cmd == "tuning") rc = cmd_tuning(o);
+    else if (cmd == "signal") rc = cmd_signal(o);
+    else if (cmd == "pair") rc = cmd_pair(o);
     else if (cmd == "fx") rc = cmd_fx(o);
     else if (cmd == "paddle") rc = cmd_paddle(o);
     else if (cmd == "engine") rc = cmd_engine(o);

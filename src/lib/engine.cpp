@@ -85,6 +85,8 @@ double rate(uint8_t speed)
 // what the renderer needs to know about a profile, pulled out once so it doesnt ask for every led on every frame
 struct light_params {
     int brightness = 255, speed = 6, theme = 0;
+    bool one_beat = false;
+    double (*tempo)(int effect) = nullptr;
     std::vector<rockcat_color> leds;
     std::vector<char> on;
 };
@@ -116,6 +118,8 @@ light_params params_of(const rockcat_profile &p)
         lp.speed = 1 + (std::min(std::max(lp.speed, c.effect_speed_min), c.effect_speed_max) - c.effect_speed_min) * 10 /
                            (c.effect_speed_max - c.effect_speed_min);
     p.get_int(ROCKCAT_SET_COLOR_THEME, &lp.theme);
+    lp.one_beat = p.desc->family->one_beat;
+    lp.tempo = p.desc->family->tempo;
     return lp;
 }
 
@@ -133,6 +137,20 @@ rgb hue(double h)
     case 4: return {x, 0, 1};
     default: return {1, 0, x};
     }
+}
+
+int tuning(uint16_t pid, rockcat_tuning which)
+{
+    int v = 0;
+    rockcat_tuning_get(pid, which, &v, nullptr, nullptr, nullptr);
+    return v;
+}
+
+// 33 and not 33.3 for the 30, thats what it always was
+double frame_time_ms(uint16_t pid)
+{
+    const int fps = tuning(pid, ROCKCAT_TUNING_FPS);
+    return fps <= 30 ? 33 : 1000.0 / fps;
 }
 
 // both Kone AIMOs (the Remastered and the original, two families with the same lights): they have the worker run() below
@@ -159,7 +177,7 @@ void render(const light_params &lp, const led_geo *geo, int effect, double t, do
 {
     int count = static_cast<int>(lp.leds.size());
     double level = lp.brightness / 255.0;
-    double f = rate(static_cast<uint8_t>(lp.speed));
+    double f = rate(static_cast<uint8_t>(lp.speed)) * (lp.tempo ? lp.tempo(effect) : 1);
     activity = clamp01(activity);
     int theme = (lp.theme & 0x7f) % ROCKCAT_AIMO_THEMES;
 
@@ -198,7 +216,7 @@ void render(const light_params &lp, const led_geo *geo, int effect, double t, do
             break;
         case ROCKCAT_EFFECT_HEARTBEAT:
             c = led_color(lp, i);
-            c = mix({0, 0, 0}, c, heartbeat(t * f * 0.75));
+            c = mix({0, 0, 0}, c, lp.one_beat ? gauss(std::fmod(t * f * 0.75, 1.0), 0.15, 0.06) : heartbeat(t * f * 0.75));
             break;
         case ROCKCAT_EFFECT_HEARTBEAT_2:
             // the beat travels from the front of the mouse to the back
@@ -334,6 +352,9 @@ void run(rockcat_engine *e)
     int last_buttons = 0;
     // an empty "last frame" never equals a real one, so clearing it is how a redraw gets forced
     std::vector<rockcat_color> frame, last;
+    double frame_ms = 33;
+    int check_s = 2;
+    auto last_tuning = clock_type::now() - std::chrono::seconds(10);
     auto last_profile_check = clock_type::now() - std::chrono::seconds(10);
     auto prev = clock_type::now();
     // the effects of kb_effects.cpp (wave, fire, the equalizer, lua...), on a board made of where the lights sit:
@@ -414,7 +435,13 @@ void run(rockcat_engine *e)
         }
 
         auto now = clock_type::now();
-        if (e->reload || now - last_profile_check > std::chrono::seconds(2)) {
+        if (now - last_tuning > std::chrono::seconds(1)) {
+            last_tuning = now;
+            frame_ms = frame_time_ms(dev->desc->pid);
+            check_s = tuning(dev->desc->pid, ROCKCAT_TUNING_PROFILE_CHECK);
+        }
+        // (never = only while drawing, otherwise nobody would notice when to start)
+        if (e->reload || ((check_s || !rendering) && now - last_profile_check > std::chrono::seconds(rendering ? check_s : 2))) {
             last_profile_check = now;
             uint8_t active = 0;
             int r = rockcat_get_active_profile(dev, &active, nullptr);
@@ -466,10 +493,10 @@ void run(rockcat_engine *e)
             last.clear();
         }
 
-        // Pace the loop by waiting for events for ~33 ms; mouse motion and
+        // Pace the loop by waiting for events for a frame (33 ms unless somebody picked more); mouse motion and
         // clicks feed the AIMO activity level, profile / DPI changes on the
         // device trigger a settings reload.
-        auto frame_end = clock_type::now() + std::chrono::milliseconds(33);
+        auto frame_end = clock_type::now() + std::chrono::microseconds(static_cast<int>(frame_ms * 1000));
         // the strobe cant wait that long. counted from the last frame, so the time it took to send does not add up
         if (rendering && !shift_light && effect == ROCKCAT_EFFECT_STROBE && fx_effect == effect)
             frame_end = std::max(prev + std::chrono::milliseconds(kb_fx_frame_ms(fx)), clock_type::now() + std::chrono::milliseconds(1));
@@ -667,6 +694,8 @@ void run_keyboard(rockcat_engine *e)
     auto last_check = start - std::chrono::seconds(10);
     auto last_look = start;
     auto last_frame = start, last_sent = start;
+    double frame_ms = 33;
+    int check_s = 2;
 
     auto seconds = [&] { return std::chrono::duration<double>(clock_type::now() - start).count(); };
     auto nap = [&](int ms) {
@@ -720,6 +749,8 @@ void run_keyboard(rockcat_engine *e)
         int by_engine = 0;
         rockcat_profile_get_effect(prof, &effect, &by_engine);
         stamp = config_stamp(dev->desc->pid);
+        frame_ms = frame_time_ms(dev->desc->pid);
+        check_s = tuning(dev->desc->pid, ROCKCAT_TUNING_PROFILE_CHECK);
         kb_fx_setup(fx, effect, fit(effect, kb_fx_options(dev->desc->pid, static_cast<uint8_t>(st.profile), effect)),
                     kb_fx_texts(dev->desc->pid, static_cast<uint8_t>(st.profile), effect));
         st.effect = static_cast<uint8_t>(effect);
@@ -783,6 +814,14 @@ void run_keyboard(rockcat_engine *e)
             for (int i = 0; i < board.leds && (!dev->desc->keyboard || one); ++i) {
                 board.x[static_cast<size_t>(i)] = board.leds > 1 ? static_cast<double>(i) / (board.leds - 1) : 0.5;
                 board.y[static_cast<size_t>(i)] = 0.5;
+            }
+            // unless somebody wrote down where they sit (the dock of the Kone XP Air)
+            if (const led_geo *geo = one || paired > 1 || dev->desc->keyboard ? nullptr : dev->desc->leds) {
+                for (int i = 0; i < board.leds; ++i) {
+                    board.x[static_cast<size_t>(i)] = (geo[i].side + 1) / 2;
+                    board.y[static_cast<size_t>(i)] = geo[i].depth;
+                }
+                board.aspect = 1;
             }
             if (one)
                 board.mid_x = board.mid_y = 0.5;
@@ -905,7 +944,7 @@ void run_keyboard(rockcat_engine *e)
         }
         const bool hands_on = !held.empty() || shift_down || now - last_key < std::chrono::milliseconds(300);
         bool asked = !hands_on && e->reload.exchange(false);
-        if (asked || (!hands_on && now - last_check > std::chrono::seconds(2))) {
+        if (asked || (!hands_on && (check_s || !rendering) && now - last_check > std::chrono::seconds(rendering ? check_s : 2))) {
             last_check = now;
             uint8_t active = 0;
             int r = rockcat_get_active_profile(dev, &active, nullptr);
@@ -1001,8 +1040,12 @@ void run_keyboard(rockcat_engine *e)
         // itself, a device that swallows a frame in no time gets the rest of a thirtieth of a second spent here
         // (the strobe says itself when it wants the next one)
         rockcat_event ev;
-        const int every = std::min(rendering ? kb_fx_frame_ms(fx) : 33, shift_taken ? kb_fx_frame_ms(shift_fx) : 33);
-        int spare = every - static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(clock_type::now() - last_frame).count());
+        double every = frame_ms;
+        if (rendering)
+            every = std::min<double>(every, kb_fx_frame_ms(fx));
+        if (shift_taken)
+            every = std::min<double>(every, kb_fx_frame_ms(shift_fx));
+        const int spare = static_cast<int>(std::lround(every - std::chrono::duration<double, std::milli>(clock_type::now() - last_frame).count()));
         int got = rockcat_poll_event(dev, &ev, rendering || shift_taken ? std::max(1, spare) : shift_on ? 30 : 150);
         bool gone = false;
         while (got != 0) {

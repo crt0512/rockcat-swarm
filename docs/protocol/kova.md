@@ -3,7 +3,7 @@
 Gray (`1e7d:2cee`), white (`2cef`) and black (`2cf0`).
 
 - Code: `src/lib/families/kova.cpp`
-- Layouts from roccat-tools 5.9.1 (`kova2016/libroccatkova2016/`), checked on a real gray one (firmware 1.18)
+- Layouts from roccat-tools 5.9.1 (`kova2016/libroccatkova2016/`), checked on a real gray one (firmware 1.18), the white one works too
 - Talks like the Kone AIMO with smaller reports, the shared part is in [README.md](README.md)
 - Shows up as two hidraw nodes, use the one that declares report `06`
 

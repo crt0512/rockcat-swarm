@@ -45,6 +45,9 @@ const std::string &config_dir()
 
 std::string config_path(uint16_t pid)
 {
+    // the Kone XP Air has one id on its dongle and another on the cable. its the same mouse with the same profiles, so one file
+    if (pid == 0x2cb2)
+        pid = 0x2cb6;
     char name[32];
     std::snprintf(name, sizeof name, "/%04x.ini", pid);
     return config_dir() + name;
@@ -175,6 +178,43 @@ long long config_stamp(uint16_t pid)
     if (::stat(config_path(pid).c_str(), &st) != 0)
         return 0;
     return static_cast<long long>(st.st_mtim.tv_sec) * 1000000000LL + st.st_mtim.tv_nsec;
+}
+
+static const struct { const char *key; int min, max, factory; } TUNING[ROCKCAT_TUNING_COUNT] = {
+    {"engine_fps", 30, 60, 30}, {"profile_check_s", 0, 60, 2}, {"signal_check_s", 0, 60, 5}, {"frame_gap_ms", 0, 30, 10}};
+
+extern "C" int rockcat_tuning_get(uint16_t pid, rockcat_tuning which, int *value, int *min, int *max, int *factory)
+{
+    const device_desc *d = device_find(0x1e7d, pid);
+    if (which < 0 || which >= ROCKCAT_TUNING_COUNT || !d)
+        return ROCKCAT_ERR_ARGUMENT;
+    const bool wireless = which == ROCKCAT_TUNING_SIGNAL_CHECK || which == ROCKCAT_TUNING_FRAME_GAP;
+    if (wireless ? !d->family->signal : !d->caps.software_effects)
+        return ROCKCAT_ERR_UNSUPPORTED;
+    const auto &t = TUNING[which];
+    const int own = which == ROCKCAT_TUNING_PROFILE_CHECK ? d->family->ask_every_s : t.factory;
+    if (min)
+        *min = t.min;
+    if (max)
+        *max = t.max;
+    if (factory)
+        *factory = own;
+    if (value) {
+        const std::string v = config_get(pid, 0, t.key);
+        *value = v.empty() ? own : std::min(std::max(std::atoi(v.c_str()), t.min), t.max);
+    }
+    return ROCKCAT_OK;
+}
+
+extern "C" int rockcat_tuning_set(uint16_t pid, rockcat_tuning which, int value)
+{
+    int min = 0, max = 0;
+    const int r = rockcat_tuning_get(pid, which, nullptr, &min, &max, nullptr);
+    if (r != ROCKCAT_OK)
+        return r;
+    if (value < min || value > max)
+        return ROCKCAT_ERR_ARGUMENT;
+    return config_set(pid, 0, TUNING[which].key, std::to_string(value)) ? ROCKCAT_OK : ROCKCAT_ERR_IO;
 }
 
 extern "C" int rockcat_engine_effect_load(uint16_t pid, uint8_t profile, uint8_t *effect)

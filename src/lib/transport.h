@@ -42,6 +42,10 @@ std::vector<uint8_t> hid_feature_report_ids(const std::string &path);
 // the sysfs path of the usb device the node belongs to: nodes with the same one are interfaces of one device. "" if unknown
 std::string hid_usb_device(const std::string &path);
 std::unique_ptr<transport> transport_open_hid(const std::string &path);
+// transport_bluetooth.cpp
+bool hid_is_bluetooth(const std::string &path);
+// for a door: feature report "feature" goes out as output report "output" (the device has to treat both the same) and gets read through bluez
+std::unique_ptr<transport> transport_bluetooth(std::unique_ptr<transport> hid, const std::string &path, uint8_t feature, uint8_t output);
 // the hidraw node of another interface of the same usb device as the node at path, "" if there is none (or not on linux)
 std::string hid_sibling(const std::string &path, int interface_number);
 

@@ -126,6 +126,80 @@ int rockcat_get_weight(rockcat_device *dev, int *grams)
     return dev->desc && dev->desc->family->weight ? dev->desc->family->weight(dev, grams) : ROCKCAT_ERR_UNSUPPORTED;
 }
 
+int rockcat_get_battery(rockcat_device *dev, int *percent, int *charging)
+{
+    if (!dev || !percent)
+        return ROCKCAT_ERR_ARGUMENT;
+    if (!dev->desc || !dev->desc->family->battery)
+        return ROCKCAT_ERR_UNSUPPORTED;
+    std::lock_guard<std::mutex> talking(device_mutex(dev));
+    int plugged = 0;
+    const int r = dev->desc->family->battery(dev, percent, &plugged);
+    if (charging)
+        *charging = plugged;
+    return r;
+}
+
+int rockcat_get_energy_saving(rockcat_device *dev, int *on)
+{
+    if (!dev || !on)
+        return ROCKCAT_ERR_ARGUMENT;
+    if (!dev->desc || !dev->desc->family->energy_saving_get)
+        return ROCKCAT_ERR_UNSUPPORTED;
+    std::lock_guard<std::mutex> talking(device_mutex(dev));
+    return dev->desc->family->energy_saving_get(dev, on);
+}
+
+int rockcat_set_energy_saving(rockcat_device *dev, int on)
+{
+    if (!dev)
+        return ROCKCAT_ERR_ARGUMENT;
+    if (!dev->desc || !dev->desc->family->energy_saving_set)
+        return ROCKCAT_ERR_UNSUPPORTED;
+    std::lock_guard<std::mutex> talking(device_mutex(dev));
+    return dev->desc->family->energy_saving_set(dev, on != 0);
+}
+
+int rockcat_device_get_int(rockcat_device *dev, rockcat_device_setting which, int *value)
+{
+    if (!dev || !value)
+        return ROCKCAT_ERR_ARGUMENT;
+    if (!dev->desc || !dev->desc->family->device_get)
+        return ROCKCAT_ERR_UNSUPPORTED;
+    std::lock_guard<std::mutex> talking(device_mutex(dev));
+    return dev->desc->family->device_get(dev, which, value);
+}
+
+int rockcat_device_set_int(rockcat_device *dev, rockcat_device_setting which, int value)
+{
+    if (!dev)
+        return ROCKCAT_ERR_ARGUMENT;
+    if (!dev->desc || !dev->desc->family->device_set)
+        return ROCKCAT_ERR_UNSUPPORTED;
+    std::lock_guard<std::mutex> talking(device_mutex(dev));
+    return dev->desc->family->device_set(dev, which, value);
+}
+
+int rockcat_get_signal(rockcat_device *dev, int *percent)
+{
+    if (!dev || !percent)
+        return ROCKCAT_ERR_ARGUMENT;
+    if (!dev->desc || !dev->desc->family->signal)
+        return ROCKCAT_ERR_UNSUPPORTED;
+    std::lock_guard<std::mutex> talking(device_mutex(dev));
+    return dev->desc->family->signal(dev, percent);
+}
+
+int rockcat_pair(rockcat_device *dev)
+{
+    if (!dev)
+        return ROCKCAT_ERR_ARGUMENT;
+    if (!dev->desc || !dev->desc->family->pair)
+        return ROCKCAT_ERR_UNSUPPORTED;
+    std::lock_guard<std::mutex> talking(device_mutex(dev));
+    return dev->desc->family->pair(dev);
+}
+
 int rockcat_get_active_profile(rockcat_device *dev, uint8_t *profile, uint8_t *count)
 {
     if (!dev)

@@ -151,6 +151,7 @@ void build_pages(app_state *s)
     s->angle_snapping = s->debounce = s->left_handed = s->raw_view = s->tdcu_label = s->calib_button = s->calib_off = s->lift_off = nullptr;
     s->sens_x = s->sens_y = s->sens_split = s->sens_hint = nullptr;
     s->bt_label = s->bt_button = nullptr;
+    s->signal_label = s->signal_bar = s->pair_button = nullptr;
     s->bt_state = -1;
     for (auto &w : s->theme_swatches)
         w = nullptr;

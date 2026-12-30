@@ -19,35 +19,35 @@ You don't need this most likely, this is for Linux, the original drivers still w
 
 ## What works
 
-TLDR: 72 devices, 19 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into tested and working, assumed to work (siblings of tested ones), might work, basics might work and todo.
+TLDR: 75 devices, 37 of them supported (Same Hardware/Firmware as tested ones), 22 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into how well their supported.
 
 **Tested on a real hardware :**
 
 - Ryos MK FX (`1e7d:2fda`)
 - Ryos MK Pro (`1e7d:3232`)
-- Kova 2016, gray (`1e7d:2cee`)
-- Kova AIMO, black (`1e7d:2cf1`)
+- Kova 2016, gray (`1e7d:2cee`) and white (`1e7d:2cef`) -> black (`1e7d:2cf0`) is supported too, same mouse
+- Kova AIMO, black (`1e7d:2cf1`) -> white (`1e7d:2cf3`) is supported too, same mouse
 - Sova, membrane (`1e7d:2f76`)
 - Sova MK (`1e7d:2f94`)
 - Vulcan 120 AIMO (`1e7d:3098`)
 - Lua (`1e7d:2c2e`)
-- Nyth, black (`1e7d:2e7c`)
+- Nyth, black (`1e7d:2e7c`) -> white (`1e7d:2e7d`) is supported too, same mouse
 - Isku (`1e7d:319c`)
 - Skeltr (`1e7d:2fc6`)
 - Horde AIMO (`1e7d:303e`)
 - Kone AIMO Remastered (`1e7d:2e2c`) -> Makros were slightly Broken in Upstream (fixed here)
-- Tyon, black (`1e7d:2e4a`)
+- Tyon, black (`1e7d:2e4a`) -> white (`1e7d:2e4b`) is supported too, same mouse
 - Kone Pure Military (`1e7d:2dbf`) -> the Kone Pure, Pure Color and Pure Optical (and Optical Black) talk the same, so they probably work too
 - Kone EMP (`1e7d:2e24`)
 - Suora FX (`1e7d:3246`)
 - Kone, the first one from 2007/2008 (`1e7d:2ced`) -> needs you to be in the `input` group.
 - Kain 120 AIMO (`1e7d:2d5c`) -> no macros yet, the Kain 100 should work too
+- Kone XP Air, on its dongle (`1e7d:2cb6`), on the cable and on bluetooth (both `1e7d:2cb2`), and its dock (`1e7d:2cb8`) -> macros on profile 5 need a newer firmware than 0.030, thats a bug in the mouse
 
 **Soon to be tested/supported** (I made VERY bad financial decissions) **:**
 - Mice
     - Leadr
     - Kone AIMO (not the remaster, want to make sure it talks 1:1 the same as the remaster)
-    - Kone XP Air Wireless
 - Keyboards
     - Valo (their first Keyboard from 2009)
     - Magma
@@ -60,12 +60,14 @@ Devices on here might disappear and not be tested if they arrive broken beyond w
 
 ## Building
 
-You need CMake 3.16 or newer, a C++17 compiler, `hidapi` 0.14 or newer, GTK 3, `libwebp` (the device pictures) and `glib-compile-resources`. `libayatana-appindicator3` is optional and gets you the tray icon. To run it wants the SVG loader of librsvg (`librsvg2-common` on Debian, `librsvg` on Arch), GTK desktops have that one anyway: the logo is an SVG, and so are all device pictures in a build with the free set (`-DROCKCAT_ROCCAT_ASSETS=OFF`).
+You need CMake 3.16 or newer, a C++17 compiler, `hidapi` 0.14 or newer, GTK 3, `libwebp` (the device pictures) and `glib-compile-resources`. `libayatana-appindicator3` is optional and gets you the tray icon, `libsystemd` is too and gets you bluetooth (see below what to do if you are a systemd hater).
+
+For runnint it wants the SVG loader of librsvg (`librsvg2-common` on Debian, `librsvg` on Arch), GTK desktops have that one anyway: the logo is an SVG, and so are all device pictures in a build with the free set (`-DROCKCAT_ROCCAT_ASSETS=OFF`).
 
 Debian (like me) :
 
 ```bash
-sudo apt install build-essential cmake pkg-config libhidapi-dev libgtk-3-dev libwebp-dev libayatana-appindicator3-dev
+sudo apt install build-essential cmake pkg-config libhidapi-dev libsystemd-dev libgtk-3-dev libwebp-dev libayatana-appindicator3-dev
 ```
 
 For the "I use Arch btw" people:
@@ -86,7 +88,12 @@ make
 sudo make install
 ```
 
-If you would rather talk to cmake yourself thats fine too, the Makefile doesnt do anything magic. The switches are `-DROCKCAT_BUILD_GUI=OFF`, `-DROCKCAT_BUILD_CLI=OFF` and `-DROCKCAT_BUILD_TESTS=OFF`.
+If you would rather talk to cmake yourself thats fine too, the Makefile doesnt do anything magic. The switches are `-DROCKCAT_BUILD_GUI=OFF`, `-DROCKCAT_BUILD_CLI=OFF`, `-DROCKCAT_BUILD_TESTS=OFF` and `-DROCKCAT_SYSTEMD=OFF`.
+
+No systemd? `-DROCKCAT_SYSTEMD=OFF` builds without `libsystemd` and leaves out the user service.
+
+- `libelogind` or `basu` get used instead if one of them is there, bluetooth works the same with those
+- With none of the three everything still works, only the Kone XP Air on bluetooth then needs BlueZ 5.85 or newer
 
 ### Packages
 
@@ -143,6 +150,8 @@ sudo udevadm trigger
 ```
 
 If it still says no: UNPLUG THE MOUSE AND PLUG IT BACK IN.
+
+The Kone XP Air on bluetooth shows up but nothing can be read from it? Have a look at `ExportClaimedServices` in `/etc/bluetooth/main.conf`. It has to be `read-only` (thats the default) or `read-write`, with `no` BlueZ hides the mouse from rockcat.
 
 ## CLI
 

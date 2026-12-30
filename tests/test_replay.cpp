@@ -20,6 +20,7 @@
 #include "sim_kone.h"
 #include "sim_ryos.h"
 
+#include <array>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -472,6 +473,17 @@ static int keyboard_engine_checks()
     CHECK(rockcat_engine_start(info.path, ROCKCAT_ENGINE_AUTO, &engine) == ROCKCAT_OK && engine);
     if (!engine)
         return 1;
+    // 30 frames a second, up to 60 for who wants that. nothing in here has a dongle
+    int fps = 0, every = 0;
+    const uint16_t pid = info.product_id;
+    CHECK(rockcat_tuning_get(pid, ROCKCAT_TUNING_FPS, &fps, nullptr, nullptr, nullptr) == ROCKCAT_OK && fps == 30);
+    CHECK(rockcat_tuning_set(pid, ROCKCAT_TUNING_FPS, 61) == ROCKCAT_ERR_ARGUMENT && rockcat_tuning_set(pid, ROCKCAT_TUNING_FPS, 60) == ROCKCAT_OK);
+    CHECK(rockcat_tuning_get(pid, ROCKCAT_TUNING_FPS, &fps, nullptr, nullptr, nullptr) == ROCKCAT_OK && fps == 60);
+    CHECK(rockcat_tuning_get(pid, ROCKCAT_TUNING_PROFILE_CHECK, &every, nullptr, nullptr, nullptr) == ROCKCAT_OK && every == 2);
+    CHECK(rockcat_tuning_get(pid, ROCKCAT_TUNING_FRAME_GAP, nullptr, nullptr, nullptr, nullptr) == ROCKCAT_ERR_UNSUPPORTED);
+    CHECK(rockcat_tuning_get(0x2cb6, ROCKCAT_TUNING_FRAME_GAP, &every, nullptr, nullptr, nullptr) == ROCKCAT_OK && every == 10);
+    CHECK(rockcat_tuning_get(0x2cb2, ROCKCAT_TUNING_FRAME_GAP, &every, nullptr, nullptr, nullptr) == ROCKCAT_ERR_UNSUPPORTED);
+    CHECK(rockcat_tuning_set(pid, ROCKCAT_TUNING_FPS, 30) == ROCKCAT_OK);
     // one per keyboard, a second one gets turned away
     rockcat_engine *second = nullptr;
     CHECK(rockcat_engine_start(info.path, ROCKCAT_ENGINE_AUTO, &second) == ROCKCAT_ERR_BUSY && !second);
@@ -1336,6 +1348,15 @@ static int effects_checks(const std::string &dir)
             CHECK(rockcat_effect_option_applies(kc, kp, 0, ROCKCAT_EFFECT_EQUALIZER, "m_floor") == 0);
             CHECK(rockcat_effect_option_applies(kc, kp, 0, ROCKCAT_EFFECT_EQUALIZER, "m_quiet") == 1);
             CHECK(rockcat_effect_option_applies(kc, kp, 0, ROCKCAT_EFFECT_EQUALIZER, "m_hue") == 0);
+            // flipping is for bars: not for colour fade, and not for a mouse whose lights are only left and right
+            CHECK(rockcat_effect_option_applies(kc, kp, 0, ROCKCAT_EFFECT_EQUALIZER, "m_flip") == 0);
+            CHECK(rockcat_effect_option_set(kp, 0, ROCKCAT_EFFECT_EQUALIZER, "m_style", 3) == ROCKCAT_OK);
+            CHECK(rockcat_effect_option_applies(kc, kp, 0, ROCKCAT_EFFECT_EQUALIZER, "m_flip") == 1);
+            rockcat_caps pairs = *kc;
+            pairs.features |= ROCKCAT_DIRECT_PAIRS;
+            CHECK(rockcat_effect_option_applies(&pairs, kp, 0, ROCKCAT_EFFECT_EQUALIZER, "m_flip") == 0);
+            CHECK(rockcat_effect_option_applies(nullptr, 0x2fda, 3, ROCKCAT_EFFECT_EQUALIZER, "flip") == 1);
+            CHECK(rockcat_effect_option_set(kp, 0, ROCKCAT_EFFECT_EQUALIZER, "m_style", 1) == ROCKCAT_OK);
             CHECK(rockcat_effect_option_set(kp, 0, ROCKCAT_EFFECT_EQUALIZER, "m_rainbow", 1) == ROCKCAT_OK);
             CHECK(rockcat_effect_option_applies(kc, kp, 0, ROCKCAT_EFFECT_EQUALIZER, "m_quiet") == 0);
             CHECK(rockcat_effect_option_applies(kc, kp, 0, ROCKCAT_EFFECT_EQUALIZER, "m_hue") == 1);
@@ -2532,6 +2553,10 @@ static int horde_aimo_checks(const char *file)
             CHECK(out[2].r > 50 && out[2].r == out[3].r && out[0].r == out[5].r);
             CHECK(style == 3 ? out[0].r == out[2].r : out[0].r == 0);
         }
+        // the other way around: the bars start outside and meet in the middle
+        opt["m_flip"] = 1;
+        play(4, 0.4);
+        CHECK(out[0].r > 50 && out[0].r == out[5].r && out[2].r == 0 && out[3].r == 0);
     }
 
     // the engine on it: a wave has to look different from one strip to the next
@@ -2782,6 +2807,41 @@ static int skeltr_checks(const char *file)
         opt["m_floor"] = 0;
         play(3, 0, 1);
         CHECK(out[1].r == 255 && out[2].r == 255);
+        // hanging from the top: the upper ones are first
+        opt["m_flip"] = 1;
+        opt["m_split"] = 50;
+        for (int style : {3, 4}) {
+            play(style, 0, 0.37);
+            CHECK(out[2].r == 0 && out[4].r == 0 && out[1].r > 200 && out[3].r > 200);
+        }
+        // a mouse with lights in a row from back to front, and a board with keys: which end lights up at half volume
+        for (bool mouse : {true, false})
+            for (int style : {0, 1, 2, 3, 4})
+                for (int flip : {0, 1}) {
+                    if (mouse ? style < 3 : style > 2)
+                        continue;
+                    kb_board row;
+                    row.leds = 5;
+                    row.mouse = mouse;
+                    row.x.assign(5, 0.5);
+                    row.y = {0, 0.25, 0.5, 0.75, 1};
+                    row.base.assign(5, rockcat_color{255, 0, 0, 0});
+                    std::map<std::string, int> o = kb_fx_options(0x2fda, 4, ROCKCAT_EFFECT_EQUALIZER);
+                    o["style"] = style;
+                    o["m_style"] = style;
+                    o["v_style"] = 3;
+                    o["m_floor"] = o["v_floor"] = o["base_level"] = 0;
+                    o["flip"] = o["m_flip"] = o["v_flip"] = flip;
+                    rockcat_color lit[5];
+                    kb_fx *fx = kb_fx_new();
+                    kb_fx_pretend_sound(fx, 0.4);
+                    kb_fx_setup(fx, ROCKCAT_EFFECT_EQUALIZER, o);
+                    for (int i = 0; i < 300; ++i)
+                        kb_fx_render(fx, row, i * 0.03, 0.03, lit);
+                    kb_fx_free(fx);
+                    const auto bright = [&](int i) { return lit[i].r + lit[i].g + lit[i].b; };
+                    CHECK(flip ? bright(0) > 100 && bright(4) == 0 : bright(4) > 100 && bright(0) == 0);
+                }
         const rockcat_caps *sc_caps = rockcat_get_caps(dev);
         CHECK(rockcat_effect_option_applies(sc_caps, 0x2fc6, 4, ROCKCAT_EFFECT_EQUALIZER, "m_split") == 1);
         CHECK(rockcat_effect_option_set(0x2fc6, 4, ROCKCAT_EFFECT_EQUALIZER, "m_style", 2) == ROCKCAT_OK);
@@ -3675,6 +3735,376 @@ static int kain_checks(const char *file)
     return failures ? 1 : 0;
 }
 
+// the Kone XP Air: everything in pieces of 25 bytes through one report, then its dock. a real one read out, then writes against the pretend one
+static int kone_xp_air_checks(const char *mouse, const char *dock, const char *cable, const char *bluetooth)
+{
+    int failures = 0;
+    own_config_dir();
+    using bytes = std::vector<uint8_t>;
+    rockcat_device_info info;
+    int x = 0, v = -1, on = 0;
+    rockcat_assignment a{};
+    rockcat_color c{};
+    // the same mouse three times. on bluetooth it has the id of the cable and no usb interface
+    for (const char *file : {mouse, cable, bluetooth}) {
+        std::unique_ptr<transport> rep = transport_replay(file, &info);
+        if (!rep)
+            return fail("cant read the recording of the mouse");
+        CHECK(info.product_id == (file == mouse ? 0x2cb6 : 0x2cb2) && (info.interface_number < 0) == (file == bluetooth));
+        rockcat_device *dev = device_from_transport(std::move(rep), info);
+        rockcat_profile *real[5] = {};
+        for (int i = 0; i < 5; ++i)
+            CHECK(rockcat_profile_read(dev, i, &real[i]) == ROCKCAT_OK && real[i]);
+        CHECK(rockcat_replay_verdict(dev, 1) == ROCKCAT_OK);
+        rockcat_close(dev);
+        if (rockcat_profile *p = real[1]) {
+            CHECK(rockcat_profile_get_dpi(p, 4, &x, nullptr, &on) == ROCKCAT_OK && x == 3200 && on);
+            CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_POLLING_HZ, &v) == ROCKCAT_OK && v == 1000);
+            CHECK(rockcat_profile_get_led(p, 0, &c, nullptr) == ROCKCAT_OK && c.a == 255);
+            // the order Swarm numbers the buttons in, not the one of the mouse
+            const uint8_t want[15] = {ROCKCAT_BT_CLICK, ROCKCAT_BT_MENU, ROCKCAT_BT_UNIVERSAL_SCROLL, ROCKCAT_BT_TILT_LEFT, ROCKCAT_BT_TILT_RIGHT,
+                                      ROCKCAT_BT_SCROLL_UP, ROCKCAT_BT_SCROLL_DOWN, ROCKCAT_BT_DPI_UP, ROCKCAT_BT_DPI_DOWN, ROCKCAT_BT_BROWSER_FORWARD,
+                                      ROCKCAT_BT_BROWSER_BACKWARD, ROCKCAT_BT_SHORTCUT, ROCKCAT_BT_SHORTCUT, ROCKCAT_BT_EASYSHIFT, ROCKCAT_BT_PROFILE_CYCLE};
+            for (int i = 0; i < 15; ++i)
+                CHECK(rockcat_profile_get_input(p, 0, i, &a) == ROCKCAT_OK && a.type == want[i]);
+            // nobody had changed anything on that one: what counts as factory here is what it had
+            for (int layer = 0; layer < 2; ++layer)
+                for (int i = 0; i < 15; ++i) {
+                    rockcat_assignment f{};
+                    CHECK(rockcat_profile_get_input(p, layer, i, &a) == ROCKCAT_OK && p->factory_input(layer, i, &f) == ROCKCAT_OK && a.type == f.type &&
+                          a.param1 == f.param1 && a.param2 == f.param2);
+                }
+        }
+        for (rockcat_profile *p : real)
+            rockcat_profile_free(p);
+    }
+    {
+        std::unique_ptr<transport> rep = transport_replay(dock, &info);
+        if (!rep)
+            return fail("cant read the recording of the dock");
+        rockcat_device *dev = device_from_transport(std::move(rep), info);
+        rockcat_profile *p = nullptr;
+        CHECK(rockcat_profile_read(dev, 0, &p) == ROCKCAT_OK && p);
+        if (p) {
+            CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_AIMO);
+            CHECK(rockcat_profile_get_led(p, 1, &c, nullptr) == ROCKCAT_OK && c.r == 0xff && c.g == 0x7d && c.b == 0);
+        }
+        CHECK(rockcat_replay_verdict(dev, 1) == ROCKCAT_OK);
+        rockcat_profile_free(p);
+        rockcat_close(dev);
+    }
+
+    // the pretend mouse. only what is a write (op 6) with its data, by command
+    std::vector<bytes> wire;
+    auto told = [&](uint8_t cmd) {
+        std::vector<bytes> out;
+        for (const bytes &w : wire)
+            if (w.size() == 30 && w[0] == 6 && w[1] == 1 && w[2] == cmd && w[3] == 6)
+                out.emplace_back(w.begin() + 5, w.begin() + 5 + w[4]);
+        return out;
+    };
+    rockcat_device *dev = open_tapped("kone-xp-air", wire);
+    CHECK(dev && dev->desc);
+    if (!dev || !dev->desc)
+        return 1;
+    char fw[16] = "";
+    int percent = 0, charging = -1;
+    uint8_t active = 9, count = 0;
+    CHECK(rockcat_get_firmware_version(dev, fw, sizeof fw) == ROCKCAT_OK && std::strcmp(fw, "0.030") == 0);
+    CHECK(rockcat_get_battery(dev, &percent, &charging) == ROCKCAT_OK && percent == 80 && charging == 0);
+    // 49 with anything but the 08 in front is another command, 01 resets the whole mouse
+    wire.clear();
+    CHECK(rockcat_get_energy_saving(dev, &on) == ROCKCAT_OK && on == 1 && rockcat_set_energy_saving(dev, 0) == ROCKCAT_OK);
+    CHECK(rockcat_get_energy_saving(dev, &on) == ROCKCAT_OK && on == 0 && told(0x49) == (std::vector<bytes>{{8, 0}}));
+    CHECK(rockcat_set_energy_saving(dev, 1) == ROCKCAT_OK && rockcat_get_energy_saving(dev, &on) == ROCKCAT_OK && on == 1);
+    // the debounce: only left and right change, the rest of the record stays. a wrong one never gets that far
+    wire.clear();
+    CHECK(rockcat_device_get_int(dev, ROCKCAT_DEVICE_CLICK_DEBOUNCE, &v) == ROCKCAT_OK && v == 10);
+    CHECK(rockcat_device_set_int(dev, ROCKCAT_DEVICE_CLICK_DEBOUNCE, 11) == ROCKCAT_ERR_ARGUMENT && told(0x43).empty());
+    CHECK(rockcat_device_set_int(dev, ROCKCAT_DEVICE_CLICK_DEBOUNCE, 4) == ROCKCAT_OK);
+    CHECK(told(0x43) == (std::vector<bytes>{{0x11, 0x0d, 0, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 0x62, 0}}));
+    CHECK(rockcat_device_get_int(dev, ROCKCAT_DEVICE_CLICK_DEBOUNCE, &v) == ROCKCAT_OK && v == 4);
+    // the battery lights go out as three, changing one keeps the other two
+    wire.clear();
+    CHECK(rockcat_device_get_int(dev, ROCKCAT_DEVICE_BATTERY_WARNING, &v) == ROCKCAT_OK && v == 10);
+    CHECK(rockcat_device_set_int(dev, ROCKCAT_DEVICE_BATTERY_WARNING, 20) == ROCKCAT_OK && rockcat_device_set_int(dev, ROCKCAT_DEVICE_CHARGE_LIGHT, 0) == ROCKCAT_OK);
+    CHECK(rockcat_device_set_int(dev, ROCKCAT_DEVICE_BATTERY_WARNING, 25) == ROCKCAT_ERR_ARGUMENT && rockcat_device_set_int(dev, ROCKCAT_DEVICE_BATTERY_WARNING, 0) == ROCKCAT_OK);
+    CHECK(told(0x49) == (std::vector<bytes>{{9, 0xff, 0xff, 20}, {9, 0xff, 0, 20}, {9, 0, 0, 20}}));
+    CHECK(rockcat_device_get_int(dev, ROCKCAT_DEVICE_BATTERY_WARNING, &v) == ROCKCAT_OK && v == 0);
+    CHECK(rockcat_device_get_int(dev, ROCKCAT_DEVICE_SETTING_COUNT, &v) == ROCKCAT_ERR_UNSUPPORTED);
+    // the sensor has two of the four distances, and a calibration instead of one
+    rockcat_tdcu cal{};
+    int level = -1, done = 0;
+    wire.clear();
+    CHECK(rockcat_lift_off_levels(dev) == 6u && rockcat_set_lift_off(dev, ROCKCAT_LIFT_OFF_NORMAL) == ROCKCAT_ERR_ARGUMENT && told(0x4f).empty());
+    CHECK(rockcat_get_lift_off(dev, &level) == ROCKCAT_OK && level == ROCKCAT_LIFT_OFF_EXTRA_LOW);
+    CHECK(rockcat_set_lift_off(dev, ROCKCAT_LIFT_OFF_LOW) == ROCKCAT_OK && rockcat_get_lift_off(dev, &level) == ROCKCAT_OK && level == ROCKCAT_LIFT_OFF_LOW);
+    CHECK(rockcat_calibration_start(dev) == ROCKCAT_OK && rockcat_calibration_poll(dev, &done) == ROCKCAT_OK && done == 1);
+    CHECK(rockcat_calibration_finish(dev, 0) == ROCKCAT_OK && rockcat_get_lift_off(dev, &level) == ROCKCAT_OK && level == ROCKCAT_LIFT_OFF_LOW);
+    CHECK(rockcat_calibration_start(dev) == ROCKCAT_OK && rockcat_calibration_poll(dev, &done) == ROCKCAT_OK && done == 1);
+    CHECK(rockcat_calibration_finish(dev, 1) == ROCKCAT_OK && rockcat_read_tdcu(dev, &cal) == ROCKCAT_OK && cal.mode == 2 && cal.value == 0x4321);
+    CHECK(rockcat_get_lift_off(dev, &level) == ROCKCAT_OK && level == ROCKCAT_LIFT_OFF_CALIBRATED);
+    CHECK(rockcat_calibration_off(dev) == ROCKCAT_OK && rockcat_read_tdcu(dev, &cal) == ROCKCAT_OK && cal.mode == 0);
+    CHECK(told(0x4f) == (std::vector<bytes>{{1, 0}, {2, 0xff}, {2, 0}, {2, 0xff}, {2, 1}, {0, 0}}));
+    // the signal and pairing are between rockcat and the dongle, thats a 0 where the mouse has its 1
+    wire.clear();
+    CHECK(rockcat_get_signal(dev, &percent) == ROCKCAT_OK && percent == 97 && rockcat_pair(dev) == ROCKCAT_OK);
+    int pairs = 0;
+    for (const bytes &w : wire) {
+        CHECK(w.size() == 30 && w[0] == 6 && w[1] == 0);
+        pairs += w[2] == 1;
+    }
+    CHECK(pairs == 1 && wire.back() == (bytes{6, 0, 1, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
+    CHECK(rockcat_set_active_profile(dev, 3) == ROCKCAT_OK && rockcat_get_active_profile(dev, &active, &count) == ROCKCAT_OK && active == 3 && count == 5);
+    CHECK(rockcat_set_active_profile(dev, 5) == ROCKCAT_ERR_ARGUMENT);
+    rockcat_profile *p = nullptr;
+    CHECK(rockcat_profile_read(dev, 2, &p) == ROCKCAT_OK && p);
+    if (!p)
+        return 1;
+    wire.clear();
+    CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK && wire.empty()); // nothing changed, nothing sent
+    CHECK(rockcat_profile_set_dpi(p, 0, 19000, 19000, 0) == ROCKCAT_OK && rockcat_profile_set_dpi(p, 0, 19050, 19050, 1) == ROCKCAT_ERR_ARGUMENT);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_FIRE) == ROCKCAT_ERR_UNSUPPORTED);
+    CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_IDLE_MINUTES, &v) == ROCKCAT_OK && v == 5 && rockcat_profile_set_int(p, ROCKCAT_SET_IDLE_MINUTES, 0) == ROCKCAT_ERR_ARGUMENT);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_IDLE_MINUTES, 20) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_led(p, 0, rockcat_color{200, 1, 2, 3}, 1) == ROCKCAT_OK && rockcat_profile_set_led(p, 5, c, 1) == ROCKCAT_ERR_ARGUMENT);
+    CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
+    std::vector<bytes> out = told(0x46);
+    CHECK(told(0x47).empty() && out.size() == 8);
+    if (out.size() == 8) {
+        bytes whole;
+        for (size_t i = 0; i < out.size(); i += 2) {
+            CHECK((out[i] == bytes{static_cast<uint8_t>(i / 2), 2}));
+            whole.insert(whole.end(), out[i + 1].begin(), out[i + 1].end());
+        }
+        CHECK(whole.size() == 0x4e && checksum_ok(whole.data(), whole.size()));
+        // plain dpi, x and y the same, level 0 off. the wheel is the second of the seven lights
+        CHECK(whole.size() == 0x4e && get16(&whole[7]) == 19000 && get16(&whole[17]) == 19000 && whole[5] == 0x1e && whole[0x21] == 20);
+        CHECK(whole.size() == 0x4e && (bytes(whole.begin() + 0x29, whole.begin() + 0x2e) == bytes{2, 200, 1, 2, 3}));
+    }
+    // a shortcut has a 1 in front like Swarm does it, tilt left sits in slot 11, and a media key only goes back where it came from
+    wire.clear();
+    const rockcat_assignment copy{ROCKCAT_BT_SHORTCUT, ROCKCAT_MOD_CTRL, 0x06}, play{ROCKCAT_BT_PLAY_PAUSE, 0, 0};
+    CHECK(rockcat_profile_set_input(p, 0, 3, &copy) == ROCKCAT_OK && rockcat_profile_set_input(p, 0, 4, &play) == ROCKCAT_ERR_UNSUPPORTED);
+    CHECK(rockcat_profile_set_input(p, 1, 2, &copy) == ROCKCAT_OK && rockcat_profile_set_input(p, 1, 2, &play) == ROCKCAT_OK);
+    CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
+    out = told(0x47);
+    CHECK(told(0x46).empty() && out.size() == 10);
+    if (out.size() == 10) {
+        bytes whole;
+        for (size_t i = 1; i < out.size(); i += 2)
+            whole.insert(whole.end(), out[i].begin(), out[i].end());
+        CHECK(whole.size() == 0x7d && (bytes(whole.begin() + 3 + 44, whole.begin() + 3 + 48) == bytes{1, 0x06, 0x01, 0x06}));
+        CHECK(whole.size() == 0x7d && (bytes(whole.begin() + 3 + 68, whole.begin() + 3 + 72) == bytes{0, 0, 0x04, 0x03}));
+    }
+    rockcat_profile_free(p);
+    CHECK(rockcat_profile_read(dev, 2, &p) == ROCKCAT_OK && rockcat_profile_get_dpi(p, 0, &x, nullptr, &on) == ROCKCAT_OK && x == 19000 && !on);
+    rockcat_profile_free(p);
+    // macros: the waits that need a pause pair and the ones that just fit, all three modes
+    rockcat_macro m{}, back{};
+    std::strcpy(m.set_name, "set");
+    std::strcpy(m.name, "waits");
+    m.loop = 3;
+    for (int wait : {0, 1, 127, 130, 300, 2600, 40}) {
+        m.keys[m.count++] = rockcat_keystroke{4, ROCKCAT_KEY_PRESS, static_cast<uint16_t>(wait)};
+        m.keys[m.count++] = rockcat_keystroke{4, ROCKCAT_KEY_RELEASE, 20};
+    }
+    m.keys[m.count - 1].delay_ms = 0;
+    CHECK(rockcat_profile_read(dev, 1, &p) == ROCKCAT_OK && p);
+    const rockcat_assignment as_macro{ROCKCAT_BT_MACRO, 0, 0};
+    auto bind = [&](int layer, int input) {
+        const int was = rockcat_profile_set_input(p, layer, input, &as_macro);
+        return was == ROCKCAT_OK ? rockcat_profile_set_macro(p, layer, input, &m) : was;
+    };
+    CHECK(bind(0, 7) == ROCKCAT_OK);
+    m.mode = ROCKCAT_MACRO_WHILE_PRESSED;
+    CHECK(bind(1, 0) == ROCKCAT_OK);
+    // the wheel cant have one
+    CHECK(bind(0, 5) == ROCKCAT_ERR_UNSUPPORTED && rockcat_profile_set_macro(p, 1, 6, &m) == ROCKCAT_ERR_UNSUPPORTED);
+    wire.clear();
+    CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
+    // the button first: a macro for a button that isnt one gets dropped by the mouse
+    size_t last_button = 0, first_macro = wire.size();
+    for (size_t i = 0; i < wire.size(); ++i) {
+        if (wire[i][2] == 0x47 && wire[i][3] == 6)
+            last_button = i;
+        if (wire[i][2] == 0x48 && i < first_macro)
+            first_macro = i;
+    }
+    CHECK(last_button > 0 && last_button < first_macro && first_macro < wire.size());
+    CHECK(rockcat_profile_get_macro(dev, p, 0, 7, &back) == ROCKCAT_OK && back.mode == ROCKCAT_MACRO_ON_PRESS && back.loop == 3 && back.count == m.count);
+    CHECK(std::strcmp(back.name, "waits") == 0 && std::strcmp(back.set_name, "set") == 0);
+    for (int i = 0; i < m.count; ++i) {
+        // a wait of nothing is one of 1 ms for the mouse, and a pause goes in steps of 20
+        const int want = m.keys[i].delay_ms, got = back.keys[i].delay_ms;
+        CHECK(back.keys[i].key == 4 && back.keys[i].action == m.keys[i].action && (got == want || (want == 0 && got <= 1)));
+    }
+    CHECK(rockcat_profile_get_macro(dev, p, 1, 0, &back) == ROCKCAT_OK && back.mode == ROCKCAT_MACRO_WHILE_PRESSED);
+    rockcat_profile_free(p);
+    // 0.030 puts profile 5 behind the end of its flash and the last two of profile 4 on top of its own settings. not one byte may go out
+    for (const auto &where : {std::array<int, 3>{4, 0, 0}, std::array<int, 3>{3, 1, 13}, std::array<int, 3>{3, 1, 14}}) {
+        CHECK(rockcat_profile_read(dev, where[0], &p) == ROCKCAT_OK && bind(where[1], where[2]) == ROCKCAT_OK);
+        wire.clear();
+        CHECK(rockcat_profile_write(dev, p) == ROCKCAT_ERR_FIRMWARE && told(0x46).empty() && told(0x47).empty() && told(0x48).empty());
+        CHECK(rockcat_profile_get_macro(dev, p, where[1], where[2], &back) == ROCKCAT_ERR_FIRMWARE);
+        rockcat_profile_free(p);
+    }
+    // full is full: every wait over 127 takes the room of two
+    m.count = ROCKCAT_MACRO_KEYSTROKES;
+    for (rockcat_keystroke &k : m.keys)
+        k = rockcat_keystroke{4, ROCKCAT_KEY_PRESS, 500};
+    CHECK(rockcat_profile_read(dev, 0, &p) == ROCKCAT_OK && (bind(0, 7) != ROCKCAT_OK || rockcat_profile_write(dev, p) != ROCKCAT_OK));
+    rockcat_profile_free(p);
+    wire.clear();
+    std::vector<rockcat_color> five(5, rockcat_color{255, 0, 0, 0});
+    five[0] = rockcat_color{128, 0xff, 0, 0};
+    five[4] = rockcat_color{255, 7, 8, 9};
+    CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK && rockcat_direct_frame(dev, five.data(), 5) == ROCKCAT_OK && rockcat_direct_end(dev) == ROCKCAT_OK);
+    CHECK(told(0x4e) == (std::vector<bytes>{{1, 1, 1, 0xff}, {0, 0, 0, 0xff}}));
+    CHECK(told(0x4d) == (std::vector<bytes>{{128, 0, 0, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 8, 9, 128, 0, 0}}));
+    rockcat_event ev{};
+    const uint8_t dpi[30] = {8, 0, 0xb0, 3}, profile[30] = {8, 0, 1, 2}, other[30] = {8, 0, 0x53, 0xd9};
+    CHECK(dev->desc->family->decode_event(dpi, 30, &ev) && ev.type == ROCKCAT_EVENT_CHANGED && ev.value == 3);
+    CHECK(dev->desc->family->decode_event(profile, 30, &ev) && ev.type == ROCKCAT_EVENT_CHANGED && ev.value == 3);
+    CHECK(!dev->desc->family->decode_event(other, 30, &ev));
+    rockcat_close(dev);
+
+    // a dongle whose mouse is somewhere else: nothing it asks the mouse ever gets an answer, the dongle itself still talks
+    struct lonely final : transport {
+        uint8_t in[30] = {};
+        bool shut = false; // 0c until somebody did the 04 and 05 thing, like a dongle that was just plugged in
+        int lost; // how many questions the dongle says it couldnt deliver, -1 = it says nothing at all
+        explicit lonely(int n) : lost(n) {}
+        int get_feature(uint8_t *buf, size_t len) override
+        {
+            std::memcpy(buf, in, std::min(len, sizeof in));
+            return static_cast<int>(len);
+        }
+        int set_feature(const uint8_t *buf, size_t) override
+        {
+            if (!buf[1] && shut) {
+                const uint8_t here[30] = {6, 0, 0, 8, 9, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+                std::memcpy(in, here, sizeof in);
+                lost = buf[3] == 5 ? 0 : lost;
+                return ROCKCAT_OK;
+            }
+            if (buf[1] && lost >= 0) {
+                const uint8_t no[30] = {6, 1, buf[2], 0x0c}, here[30] = {6, 1, buf[2], 8, 2, 4, 5};
+                std::memcpy(in, lost ? no : here, sizeof in);
+                lost -= lost > 0;
+                return ROCKCAT_OK;
+            }
+            const uint8_t yes[30] = {6, 0, 0, 8}, wait[30] = {6};
+            std::memcpy(in, buf[1] ? wait : yes, sizeof in);
+            return ROCKCAT_OK;
+        }
+        int read(uint8_t *, size_t, int) override { return 0; }
+        void sleep_ms(int) override {}
+    };
+    transport_sim("kone-xp-air", &info);
+    dev = device_from_transport(std::unique_ptr<transport>(new lonely(-1)), info);
+    CHECK(rockcat_get_active_profile(dev, &active, &count) == ROCKCAT_ERR_ASLEEP && rockcat_get_signal(dev, &percent) == ROCKCAT_ERR_ASLEEP);
+    rockcat_close(dev);
+    // 0c is "couldnt deliver that" and not a no: asleep if it stays that way, and fine if the mouse wakes up meanwhile
+    dev = device_from_transport(std::unique_ptr<transport>(new lonely(1000)), info);
+    CHECK(rockcat_get_active_profile(dev, &active, &count) == ROCKCAT_ERR_ASLEEP);
+    rockcat_close(dev);
+    lonely *fresh = new lonely(1000);
+    fresh->shut = true;
+    dev = device_from_transport(std::unique_ptr<transport>(fresh), info);
+    CHECK(rockcat_get_active_profile(dev, &active, &count) == ROCKCAT_OK && active == 4 && count == 5);
+    rockcat_close(dev);
+    dev = device_from_transport(std::unique_ptr<transport>(new lonely(3)), info);
+    CHECK(rockcat_get_active_profile(dev, &active, &count) == ROCKCAT_OK && active == 4 && count == 5);
+    rockcat_close(dev);
+
+    // the dock: effect and speed for all four at once, its odd factory speed stays until somebody picks one
+    wire.clear();
+    dev = open_tapped("kone-xp-air-dock", wire);
+    CHECK(dev && dev->desc && rockcat_get_firmware_version(dev, fw, sizeof fw) == ROCKCAT_OK && std::strcmp(fw, "1.09") == 0);
+    if (!dev)
+        return 1;
+    CHECK(rockcat_get_battery(dev, &percent, &charging) == ROCKCAT_ERR_UNSUPPORTED);
+    CHECK(rockcat_profile_read(dev, 0, &p) == ROCKCAT_OK && rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT_SPEED, &v) == ROCKCAT_OK && v == 9);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT_SPEED, 9) == ROCKCAT_OK && rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_BREATHING) == ROCKCAT_OK);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_BRIGHTNESS, 50) == ROCKCAT_OK && rockcat_profile_set_led(p, 3, rockcat_color{255, 1, 2, 3}, 1) == ROCKCAT_OK);
+    wire.clear();
+    CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
+    CHECK(sent_as(wire, 2) == (std::vector<bytes>{{2, 0, 3, 0x12, 0xfa, 0, 0xff, 0, 0, 50, 3, 0x12, 0xfa, 0, 0xff, 0x7d, 0, 50, 3, 0x12, 0xfa, 0, 0xff, 0xff, 0, 50,
+                                                   3, 0x12, 0xfa, 0, 1, 2, 3, 50, 0, 0, 0, 0, 0}}));
+    rockcat_profile_free(p);
+    wire.clear();
+    const std::vector<rockcat_color> four(4, rockcat_color{255, 1, 2, 3});
+    CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK && rockcat_direct_frame(dev, four.data(), 4) == ROCKCAT_OK && rockcat_direct_end(dev) == ROCKCAT_OK);
+    // it only shows frames with AIMO stored, and gets its own effect back afterwards
+    auto effects = [&] {
+        bytes e;
+        for (const bytes &b : sent_as(wire, 2))
+            e.push_back(b[2]);
+        return e;
+    };
+    CHECK(sent_as(wire, 1) == (std::vector<bytes>{{1, 0xff, 0, 0, 0}, {1, 0xff, 0, 0, 0}}));
+    CHECK((effects() == bytes{9, 3}));
+    CHECK(sent_as(wire, 3) == (std::vector<bytes>{{3, 1, 2, 3, 0xff, 1, 2, 3, 0xff, 1, 2, 3, 0xff, 1, 2, 3, 0xff}}));
+    // after replugging it its empty. an effect picked then has to be one you can see
+    const uint8_t nothing[39] = {2};
+    CHECK(config_set(0x2cb8, 0, "dock_light", ""));
+    CHECK(dev->io->set_feature(nothing, sizeof nothing) == ROCKCAT_OK && rockcat_profile_read(dev, 0, &p) == ROCKCAT_OK);
+    CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_BRIGHTNESS, &v) == ROCKCAT_OK && v == 255);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_FULLY_LIT) == ROCKCAT_OK);
+    wire.clear();
+    CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
+    CHECK(sent_as(wire, 1) == (std::vector<bytes>{{1, 0xff, 0, 0, 0}})); // its own lights need somebody to say hello first
+    CHECK(sent_as(wire, 2) == (std::vector<bytes>{{2, 0, 1, 30, 0xfa, 0, 0xff, 0, 0, 0xff, 1, 30, 0xfa, 0, 0xff, 0x7d, 0, 0xff, 1, 30, 0xfa, 0, 0xff, 0xff, 0, 0xff,
+                                                   1, 30, 0xfa, 0, 0x7d, 0xff, 0, 0xff, 0, 0, 0, 0, 0}}));
+    rockcat_profile_free(p);
+    // black on purpose stays black
+    CHECK(rockcat_profile_read(dev, 0, &p) == ROCKCAT_OK && rockcat_profile_set_led(p, 1, rockcat_color{255, 0, 0, 0}, 1) == ROCKCAT_OK);
+    CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
+    rockcat_profile_free(p);
+    CHECK(rockcat_profile_read(dev, 0, &p) == ROCKCAT_OK && rockcat_profile_get_led(p, 1, &c, &on) == ROCKCAT_OK && !c.r && !c.g && !c.b);
+    rockcat_profile_free(p);
+    // and once more without power: this time there is something to give back, black light included
+    CHECK(dev->io->set_feature(nothing, sizeof nothing) == ROCKCAT_OK);
+    wire.clear();
+    CHECK(rockcat_profile_read(dev, 0, &p) == ROCKCAT_OK && rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_FULLY_LIT);
+    CHECK(rockcat_profile_get_led(p, 1, &c, &on) == ROCKCAT_OK && !c.r && !c.g && !c.b);
+    CHECK(sent_as(wire, 2).size() == 1 && sent_as(wire, 1) == (std::vector<bytes>{{1, 0xff, 0, 0, 0}}));
+    // the byte is a delay: 11 is 5 and 1 is 55. blinking is up to the pc
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_BLINKING) == ROCKCAT_ERR_UNSUPPORTED);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT_SPEED, 11) == ROCKCAT_OK && rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_COLORWAVE) == ROCKCAT_OK);
+    CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT_SPEED, &v) == ROCKCAT_OK && v == 11);
+    // saving something while the engine draws doesnt take the lights away from it
+    CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK);
+    wire.clear();
+    CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
+    CHECK((effects() == bytes{9}) && sent_as(wire, 2).size() == 1 && sent_as(wire, 2)[0][3] == 5);
+    rockcat_profile_free(p);
+    CHECK(rockcat_profile_read(dev, 0, &p) == ROCKCAT_OK && rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_COLORWAVE);
+    CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_BREATHING) == ROCKCAT_OK && rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT_SPEED, 1) == ROCKCAT_OK);
+    CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
+    wire.clear();
+    CHECK(rockcat_direct_end(dev) == ROCKCAT_OK && (effects() == bytes{3}) && sent_as(wire, 2)[0][3] == 55);
+    rockcat_profile_free(p);
+    // one that still has blinking from Swarm in it: the dock does nothing with that, so its fully lit. speed 6 there is 30 + 40
+    uint8_t blinks[39] = {2, 0};
+    for (int i = 0; i < 4; ++i) {
+        const uint8_t l[8] = {2, 70, 0xfa, 0, 1, 2, 3, 0xff};
+        std::memcpy(blinks + 2 + 8 * i, l, sizeof l);
+    }
+    CHECK(dev->io->set_feature(blinks, sizeof blinks) == ROCKCAT_OK && rockcat_profile_read(dev, 0, &p) == ROCKCAT_OK);
+    CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT, &v) == ROCKCAT_OK && v == ROCKCAT_EFFECT_FULLY_LIT);
+    CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT_SPEED, &v) == ROCKCAT_OK && v == 6);
+    rockcat_profile_free(p);
+    // 1 left back, 2 left front, 3 right front, 4 right back
+    const led_geo *at = dev->desc->leds;
+    CHECK(at && at[0].side < 0 && at[1].side < 0 && at[2].side > 0 && at[3].side > 0 && at[0].depth < at[1].depth && at[3].depth < at[2].depth);
+    rockcat_close(dev);
+    // the cable and the dongle are the same mouse and share what is kept on the pc
+    CHECK(config_set(0x2cb6, 1, "engine_effect", "12") && config_get(0x2cb2, 1, "engine_effect") == "12");
+    return failures ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
     own_config config;
@@ -3719,6 +4149,8 @@ int main(int argc, char **argv)
         return isku_checks();
     if (mode == "kain")
         return argc > 2 ? kain_checks(argv[2]) : fail("kain needs the recording");
+    if (mode == "kone-xp-air")
+        return argc > 5 ? kone_xp_air_checks(argv[2], argv[3], argv[4], argv[5]) : fail("kone-xp-air needs the recordings of the mouse, the dock and the mouse on the cable and on bluetooth");
     if (mode == "kone-og")
         return kone_og_checks();
     if (mode == "kone-og-real")

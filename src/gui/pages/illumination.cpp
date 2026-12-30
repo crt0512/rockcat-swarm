@@ -279,7 +279,7 @@ int fill_options(app_state *s, GtkWidget *box, int effect, int slot = 0, const c
         // "Volume only" of the equalizer on such a board: no colours, no rainbow. the way it shows stays (brightness or
         // a bar, the colour ways become brightness, see engine.cpp fit)
         if (one_colour(s) && std::strncmp(o.key, "v_", 2) == 0 && std::strcmp(o.key, "v_fade") != 0 &&
-            std::strcmp(o.key, "v_floor") != 0 && std::strcmp(o.key, "v_style") != 0)
+            std::strcmp(o.key, "v_floor") != 0 && std::strcmp(o.key, "v_style") != 0 && std::strcmp(o.key, "v_flip") != 0)
             continue;
         int value = rockcat_effect_option_get(s->info.product_id, static_cast<uint8_t>(s->edit_profile | slot), effect, o.key);
         GtkWidget *w = nullptr;
@@ -537,7 +537,7 @@ void on_light_reset_device(GtkButton *, gpointer data)
     rockcat_profile_set_int(p, ROCKCAT_SET_BRIGHTNESS, 255);
     rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT_SPEED, std::min(caps->effect_speed_max, std::max(caps->effect_speed_min, 2)));
     rockcat_profile_set_int(p, ROCKCAT_SET_COLOR_FLOW, 0);
-    rockcat_profile_set_int(p, ROCKCAT_SET_IDLE_MINUTES, 15);
+    rockcat_profile_set_int(p, ROCKCAT_SET_IDLE_MINUTES, caps->kind == ROCKCAT_KIND_MOUSE ? 5 : 15);
     rockcat_profile_set_int(p, ROCKCAT_SET_IDLE_BRIGHTNESS, 102);
     rockcat_profile_set_int(p, ROCKCAT_SET_IDLE_STYLE, ROCKCAT_IDLE_DIM);
     rockcat_profile_set_int(p, ROCKCAT_SET_MACRO_FEEDBACK, 1);
@@ -699,6 +699,13 @@ gboolean engine_tick(gpointer data)
     if (open)
         show_window(s);
     update_bluetooth(s);
+    // three questions to the dongle and the engine has to wait for them, so not all the time
+    int every = 0;
+    if (s->dev && s->has_dongle && rockcat_tuning_get(s->info.product_id, ROCKCAT_TUNING_SIGNAL_CHECK, &every, nullptr, nullptr, nullptr) == ROCKCAT_OK &&
+        every && ++s->signal_tick >= 2 * every) {
+        s->signal_tick = 0;
+        update_signal(s);
+    }
     return G_SOURCE_CONTINUE;
 }
 
@@ -1061,9 +1068,11 @@ GtkWidget *build_illumination_page(app_state *s)
             middle += side(i) < 0;
         }
         rows[0] = rows[1] = (middle + 1) / 2;
+        // the dock of the Kone XP Air counts once around: seen from the top its back row is the upper one
+        const bool around = caps->kind == ROCKCAT_KIND_PAD && std::strstr(rockcat_led_label(caps, 0), "back");
         for (int i = 0, n = 0; i < leds; ++i) {
             const int at = sides ? side(i) : -1;
-            const int col = (at < 0 ? n % 2 : at) * 3, r = at < 0 ? n / 2 : rows[at]++;
+            const int col = (at < 0 ? n % 2 : at) * 3, r = around ? std::strstr(rockcat_led_label(caps, i), "front") != nullptr : at < 0 ? n / 2 : rows[at]++;
             n += at < 0;
             char t[40];
             std::snprintf(t, sizeof t, "%d  %s", i + 1, rockcat_led_label(caps, i));
@@ -1083,7 +1092,7 @@ GtkWidget *build_illumination_page(app_state *s)
         GtkWidget *gb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
         s->group_color = gtk_color_button_new();
         gtk_color_chooser_set_use_alpha(GTK_COLOR_CHOOSER(s->group_color), alpha);
-        GdkRGBA def{0.40, 0.76, 0.97, 1.0};
+        GdkRGBA def{0, 0, 1, 1};
         gtk_color_chooser_set_rgba(GTK_COLOR_CHOOSER(s->group_color), &def);
         gtk_box_pack_start(GTK_BOX(gb), label("Set colour for:"), FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(gb), s->group_color, FALSE, FALSE, 0);
@@ -1125,7 +1134,7 @@ GtkWidget *build_illumination_page(app_state *s)
         // one that has no say in how (Skeltr) just goes to sleep
         const bool says_how = has_setting(s, ROCKCAT_SET_IDLE_STYLE) || has_setting(s, ROCKCAT_SET_IDLE_BRIGHTNESS);
         if (!says_how)
-            gtk_grid_attach(GTK_GRID(ig), label("the lights go to sleep, a key wakes them up", "rc-hint"), 1, 1, 1, 1);
+            gtk_grid_attach(GTK_GRID(ig), label(is_keyboard(s) ? "the lights go to sleep, a key wakes them up" : "the lights go out until the mouse is used again", "rc-hint"), 1, 1, 1, 1);
         if (says_how) {
             s->idle_style = gtk_combo_box_text_new();
             gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->idle_style), "0", "Dim");

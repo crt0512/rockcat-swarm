@@ -1,6 +1,6 @@
 # ROCCAT Swarm device modules
 
-Every device module that ROCCAT Swarm 1.9482 can download, as returned by the official update server (`POST https://acpv.prod.turtlebeach.com/swarm1/autoupdate/SWARM`) when queried with each USB product ID listed in the bundled `settings.xml`. Module versions are as of 2026-10-21. `tools/re/allmods.py` regenerates the list from the update server. Devices from before Swarm never had a module, they say "no Swarm module" and come out of [roccat-tools](https://sourceforge.net/projects/roccat/) (GPL), which documented them years ago.
+Every device module that ROCCAT Swarm 1.9482 can download, as returned by the official update server (`POST https://acpv.prod.turtlebeach.com/swarm1/autoupdate/SWARM`) when queried with each USB product ID listed in the bundled `settings.xml`. Module versions are as of 2026-10-21 and are the ones of the Swarm plugin on the pc, not of the firmware on the device. Where I know the firmware its behind "tested". `tools/re/allmods.py` regenerates the list from the update server. Devices from before Swarm never had a module, they say "no Swarm module" and come out of [roccat-tools](https://sourceforge.net/projects/roccat/) (GPL), which documented them years ago.
 
 The list is sorted by how much I trust the support:
 
@@ -20,7 +20,7 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 
 - [x] **Kova** - `1E7D:2CEE`, module `KOVA` v1.2123 (3.7 MB) - tested, firmware 1.18 (gray)
 - [x] **Kova** - `1E7D:2CEF`, module `KOVA` v1.2123 (3.7 MB) - tested, same as above (white)
-- [x] **Kova AIMO** - `1E7D:2CF2`, module `KOVA_AIMO` v1.0017 (1.5 MB) - tested
+- [x] **Kova AIMO** - `1E7D:2CF1`, module `KOVA_AIMO` v1.0017 (1.5 MB) - tested, firmware 1.03 (black)
 - [x] **Kone AIMO Remastered** - `1E7D:2E2C`, module `KONE_AIMO` v1.0009 (1.4 MB) - tested, firmware 1.05 (by upstream, and here since the fork: macros were broken until then)
 - [x] **Lua** - `1E7D:2C2E`, no Swarm module - settings get through on a real one, the mouse cant be read afaik, does what it should when configured from PC though.
 - [x] **Nyth** - `1E7D:2E7C`, module `NYTH` v1.7124 (6.2 MB) - tested, firmware 1.38 (black)
@@ -29,6 +29,11 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 - [x] **Kone EMP** - `1E7D:2E24`, module `KONE_EMP` v1.0624 (3.2 MB) - tested, firmware 1.17. All 4 LEDs can be controlled when saving them to the mouse, lighting engine can only do one color per side live, would need firmware mod to fix.
 - [x] **Kone** (the first one) - `1E7D:2CED`, no Swarm module - tested, firmware 1.41. goes through the kernels `hid-roccat-kone`, you have to be in the `input` group
 - [x] **Kain 120 AIMO** - `1E7D:2D5C`, module `KAIN` v1.0015 (2.4 MB) - tested, firmware 1.15 (gray) - no macros yet
+- [x] **Kone XP Air** (dongle) - `1E7D:2CB6`, module `KONE_XP_AIR` v1.0019 (9.1 MB) - tested, firmware 0.030, macros on profile 5 need a newer one
+- [x] **Kone XP Air** (on the cable or bluetooth) - `1E7D:2CB2`, module `KONE_XP_AIR` v1.0019 (9.1 MB) - tested, the same mouse
+    - In regards to Bluetooth: BlueZ has a bug that makes every request to the mouse hang for 5 seconds. Debian 13 has 5.82, Fixed supposedly in 5.85. If you dont have `libsystemd`, `libelogind` or `basu` you will need the newer BlueZ version!
+    - In regards to Lighting Effect engine : Mouse seems kinda crippled in regards actually following the frames sent no matter if via Dongle, USB Cable or Bluetooth, Faster Lighting Effects might feel chuggy, I blame hardware until someone proofs me otherwise.
+- [x] **Kone XP Air Dock** (charging dock) - `1E7D:2CB8`, module `KONE_XP_AIR_DOCK` v1.0019 (9.1 MB) - tested, firmware 1.09, its lights are all it has
 
 ### Keyboard
 
@@ -157,8 +162,6 @@ Most in here are of the very new ish types of devices made by Roccat in cooperat
 - [ ] **Kone Pure SEL** - `1E7D:2DCB`, module `KONE_PURE_SEL` v1.0014 (1.5 MB)
 - [ ] **Kone Pure Ultra** - `1E7D:2DD2`, module `2DD2` v1.0013 (1.8 MB)
 - [ ] **Kone Pure Ultra iCafe** - `1E7D:2DD7`, module `2DD7` v1.0006 (1.1 MB)
-- [ ] **Kone XP Air** - `1E7D:2CB2`, module `KONE_XP_AIR` v1.0019 (9.1 MB)
-- [ ] **Kone XP Air** - `1E7D:2CB6`, module `KONE_XP_AIR` v1.0019 (9.1 MB)
 - [ ] **Pure Air** - `1E7D:2CCC`, module `PURE_AIR` v1.0007 (2.1 MB)
 - [ ] **Pure Air** - `1E7D:3C6E`, module `PURE_AIR` v1.0007 (2.1 MB)
 - [ ] **Pure SEL** - `1E7D:2CC8`, module `PURE_SEL` v1.0006 (1.7 MB)
@@ -177,10 +180,6 @@ Most in here are of the very new ish types of devices made by Roccat in cooperat
 - [ ] **Syn Max Air** - `1E7D:3A3F`, module `SYN_SERIES` v1.0016 (3.1 MB)
 - [ ] **Syn Max Air** - `1E7D:3A41`, module `SYN_SERIES` v1.0016 (3.1 MB)
 - [ ] **Syn Pro Air** - `1E7D:3A3B`, module `SYN_SERIES` v1.0004 (3.0 MB)
-
-### Mousepad / Dock
-
-- [ ] **Kone XP Air** - `1E7D:2CB8`, module `KONE_XP_AIR_DOCK` v1.0019 (9.1 MB)
 
 ## Software module replacements
 

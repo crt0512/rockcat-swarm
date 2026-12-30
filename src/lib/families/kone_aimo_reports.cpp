@@ -427,12 +427,20 @@ int rockcat_get_lift_off(rockcat_device *dev, int *level)
     return own && own->get_lift_off ? own->get_lift_off(dev, level) : ROCKCAT_ERR_UNSUPPORTED;
 }
 
+unsigned rockcat_lift_off_levels(rockcat_device *dev)
+{
+    const calibration_ops *own = own_calibration(dev);
+    return own && own->set_lift_off ? own->lift_off_levels : 0;
+}
+
 int rockcat_set_lift_off(rockcat_device *dev, int level)
 {
     if (level < ROCKCAT_LIFT_OFF_OFF || level > ROCKCAT_LIFT_OFF_NORMAL)
         return ROCKCAT_ERR_ARGUMENT;
     const calibration_ops *own = own_calibration(dev);
-    return own && own->set_lift_off ? own->set_lift_off(dev, level) : ROCKCAT_ERR_UNSUPPORTED;
+    if (!own || !own->set_lift_off)
+        return ROCKCAT_ERR_UNSUPPORTED;
+    return own->lift_off_levels >> level & 1 ? own->set_lift_off(dev, level) : ROCKCAT_ERR_ARGUMENT;
 }
 
 int rockcat_paddle_calibration_start(rockcat_device *dev)

@@ -9,7 +9,7 @@ Mice that talk like the Kova 2016 ([kova.md](kova.md)), just with reports of the
   - the rest: Swarm
 - Tested on real ones: Nyth, Tyon and Kova AIMO, all black
   - and the Kone EMP
-  - the Kova 2016 I have is gray, see [kova.md](kova.md)
+  - the Kova 2016 was tried in gray and white, see [kova.md](kova.md)
 
 ## Conversation
 

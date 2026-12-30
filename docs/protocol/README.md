@@ -9,9 +9,10 @@ One file per protocol family. A family is a bunch of devices that talk the same 
 | [kone-aimo-original](kone-aimo-original.md) | Kone AIMO                                                   | Swarm                         | nothing                         |
 | [kone-plus](kone-plus.md)                   | Kone[+], Kone XTD, Kone Pure and their variants             | roccat-tools                  | Kone Pure Military              |
 | [kone](kone.md)                             | Kone (the first one)                                        | firmware, kernel driver       | Kone                            |
-| [kova](kova.md)                             | Kova 2016                                                   | roccat-tools                  | gray                            |
+| [kova](kova.md)                             | Kova 2016                                                   | roccat-tools                  | gray, white                     |
 | [classic](classic.md)                       | Nyth, Tyon, Kiro, Savu, Kone EMP, Owl-Eye, Leadr, Kova AIMO | roccat-tools, Swarm           | Nyth, Tyon, Kova AIMO, Kone EMP |
 | [kain](kain.md)                             | Kain 100, Kain 120 AIMO                                     | Swarm                         | Kain 120                        |
+| [kone-xp-air](kone-xp-air.md)               | Kone XP Air and its dock                                    | Swarm                         | both                            |
 | [lua](lua.md)                               | Lua                                                         | roccat-tools                  | Lua                             |
 | [ryos](ryos.md)                             | Ryos MK FX, MK, MK Glow, MK Pro, TKL, TKL Pro               | roccat-tools                  | MK FX, MK Pro                   |
 | [isku](isku.md)                             | Isku, Isku FX                                               | roccat-tools                  | Isku                            |

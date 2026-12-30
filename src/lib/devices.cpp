@@ -43,7 +43,7 @@ const device_desc DEVICES[] = {
     // tested = the gray one on the desk here. white and black are the same mouse in another shell as far as roccat-tools is concerned,
     // but nobody here has held one
     {ROCKCAT_PID_KOVA_2016_GRAY, "ROCCAT Kova 2016 Gray", &KOVA_FAMILY, nullptr, 0x06, KOVA_CAPS(ROCKCAT_TESTED_HARDWARE, "1.18")},
-    {ROCKCAT_PID_KOVA_2016_WHITE, "ROCCAT Kova 2016 White", &KOVA_FAMILY, nullptr, 0x06, KOVA_CAPS(ROCKCAT_TESTED_NO, "")},
+    {ROCKCAT_PID_KOVA_2016_WHITE, "ROCCAT Kova 2016 White", &KOVA_FAMILY, nullptr, 0x06, KOVA_CAPS(ROCKCAT_TESTED_HARDWARE, "1.18")},
     {ROCKCAT_PID_KOVA_2016_BLACK, "ROCCAT Kova 2016 Black", &KOVA_FAMILY, nullptr, 0x06, KOVA_CAPS(ROCKCAT_TESTED_NO, "")},
     // 5 profiles. inputs and leds are both numbered like Swarms key matrix: 120 slots plus the three thumb keys behind a gap,
     // only the 120 have a led. three layers: normal, Easy-Shift, and Fn (which only F1 to Pause have). effects: six the keyboard

@@ -110,6 +110,7 @@ Wave, ripple, equalizer, fire, colour flow and lua on five lights. The keyboards
 - Equalizer
   - the side lights are the bars, lower pair fills first, then the upper
   - `m_split`: how far apart those are
+  - `m_flip`: the bars hang from the top
   - `m_keys`: light under the keys follows the music, keeps its colour or is off
 - Works on the real one with fully lit stored (2026-12-07)
 - NOT known

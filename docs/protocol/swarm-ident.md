@@ -8,7 +8,7 @@
 - Pretend one: `ROCKCAT_SIM=vulcan-ii-mini-air`, answers nothing, to see how the gui copes
 - Product ids are from Swarms module list, see `MODULES.md`
 
-The Burst Core and Pro, Kone Pro and XP ([kone-pro.md](kone-pro.md)), the Sense AIMO pads ([sense.md](sense.md)) and the Burst Pro Air, Kone Pro Air and Elo 7.1 USB ([light-only.md](light-only.md)) moved out, at least their lights work.
+The Burst Core and Pro, Kone Pro and XP ([kone-pro.md](kone-pro.md)), the Sense AIMO pads ([sense.md](sense.md)) and the Burst Pro Air, Kone Pro Air and Elo 7.1 USB ([light-only.md](light-only.md)) moved out, at least their lights work. The Kone XP Air and its dock ([kone-xp-air.md](kone-xp-air.md)) work.
 
 The rest of this is a head start for whoever picks one up, NOT checked.
 
@@ -39,8 +39,6 @@ The rest of this is a head start for whoever picks one up, NOT checked.
 | Kone Pure SEL         | `2dcb`         | mouse      | `kone_pure_sel_device_c`   |
 | Kone Pure Ultra       | `2dd2`         | mouse      |                            |
 | Kone Pure Ultra iCafe | `2dd7`         | mouse      |                            |
-| Kone XP Air           | `2cb2`, `2cb6` | mouse      | `kone_xp_air_device_c`     |
-| Kone XP Air dock      | `2cb8`         | pad        |                            |
 | Burst Pro Air         | `2cab`         | mouse      | `config/burst/`            |
 | Kain 200              | `2d5f`, `2d60` | mouse      | `config/kain/`             |
 | Kone Air              | `afc9`, `afca` | mouse      | `kone_air_device_c`        |

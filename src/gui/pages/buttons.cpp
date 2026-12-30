@@ -138,7 +138,7 @@ void on_reset_buttons(GtkButton *, gpointer data)
     for (int i = 0; i < static_cast<int>(s->buttons.size()); ++i) {
         rockcat_assignment b{};
         rockcat_profile_get_input(s->profile, i / n_inputs(s), i % n_inputs(s), &b);
-        ensure_combo_id(s->buttons[i].combo, b.type);
+        ensure_combo_id(s, s->buttons[i].combo, b.type);
         gtk_spin_button_set_value(GTK_SPIN_BUTTON(s->buttons[i].p1), 0);
         gtk_spin_button_set_value(GTK_SPIN_BUTTON(s->buttons[i].p2), 0);
         update_button_row_sensitivity(s, i);

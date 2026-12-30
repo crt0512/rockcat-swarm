@@ -24,7 +24,7 @@ tools/capture/ryos-mk-fx.sh ryos.cap
 
 Own a ROCCAT device that isnt on the list in the README yet? A capture of it is the single most usefull thing you can send to me. `rockcat-cli raw list` shows which hidraw node has the reports, `rockcat-cli raw get ID LEN` reads one.
 
-> Note : have a look through the file before you post it anywhere. USB serial numbers are never written into it, but macros are your keystrokes, so dont record those if there is a password in one (the scripts skip macros for exactly that reason).
+> Note : have a look through the file before you post it anywhere. USB serial numbers are never written into it, but macros are your keystrokes, so dont record those if there is a password in one (the scripts skip macros for exactly that reason). A wireless Kone XP Air that doesnt answer leaves the radio address of its mouse in there, those are the 8 bytes after `06 00 00 08 09`.
 
 ## Playing one back
 
@@ -68,6 +68,10 @@ All bytes are hex, everything else is decimal. One transfer per line no matter h
 - `kone-aimo-remastered-readonly.cap`: a real Kone AIMO Remastered, firmware 1.05, made with `rockcat-cli capture FILE --device 2e2c backup FILE.rswb`
 - `kone-readonly.cap`: a real Kone (the first one), firmware 1.41, made with `rockcat-cli capture FILE --device 2ced backup FILE.rswb`. the reports in it are made up, see `docs/protocol/kone.md`
 - `kain-120-readonly.cap`: a real Kain 120 AIMO, firmware 1.15, made with `rockcat-cli capture FILE --device 2d5c backup FILE.rswb`
+- `kone-xp-air-readonly.cap`: a real Kone XP Air on its dongle, firmware 0.030, made with `rockcat-cli capture FILE --device 2cb6 backup FILE.rswb`
+- `kone-xp-air-cable-readonly.cap`: the same mouse on the cable, `2cb2`
+- `kone-xp-air-bluetooth-readonly.cap`: the same mouse on bluetooth, `2cb2` too
+- `kone-xp-air-dock-readonly.cap`: its dock, firmware 1.09, the same with `2cb8`
 - `kone-emp-readonly.cap`: a real Kone EMP, firmware 1.17, made with `rockcat-cli capture FILE --device 2e24 backup FILE.rswb`
 - `kova2016-gray-readonly.cap`: a real Kova 2016 Gray, firmware 1.18, made with `tools/capture/kova2016.sh`
 - `ryos-mk-fx-readonly.cap`: a real Ryos MK FX (swiss layout), made with `tools/capture/ryos-mk-fx.sh`

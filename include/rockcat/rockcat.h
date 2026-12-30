@@ -57,7 +57,9 @@ typedef enum rockcat_error {
     ROCKCAT_ERR_CHECKSUM    = -7, /* data read back had a bad checksum       */
     ROCKCAT_ERR_ARGUMENT    = -8, /* parameter out of range                  */
     ROCKCAT_ERR_PROTOCOL    = -9, /* unexpected report id / size             */
-    ROCKCAT_ERR_UNSUPPORTED = -10 /* this device has no such thing           */
+    ROCKCAT_ERR_UNSUPPORTED = -10, /* this device has no such thing           */
+    ROCKCAT_ERR_ASLEEP      = -11, /* wireless: the dongle is there, the mouse is not (off, asleep, out of reach) */
+    ROCKCAT_ERR_FIRMWARE    = -12 /* a newer firmware could do it: macros on profile 5 of a Kone XP Air */
 } rockcat_error;
 
 /* ------------------------------------------------------------------------ */
@@ -105,6 +107,28 @@ ROCKCAT_API int  rockcat_get_info(rockcat_device *dev, rockcat_device_info *info
 ROCKCAT_API int rockcat_get_firmware_version(rockcat_device *dev, char *buf, size_t len);
 /* how many grams of weight sit in the mouse, 0 = none. only the first Kone can tell, ROCKCAT_ERR_UNSUPPORTED elsewhere */
 ROCKCAT_API int rockcat_get_weight(rockcat_device *dev, int *grams);
+/* how full the battery is, 0 to 100, and 1 in *charging while it charges (charging may be NULL). ROCKCAT_ERR_UNSUPPORTED
+ * for everything without one */
+ROCKCAT_API int rockcat_get_battery(rockcat_device *dev, int *percent, int *charging);
+/* the energy saving switch of a wireless mouse, 0 / 1. counts for the whole mouse and at once, its not part of a profile.
+ * ROCKCAT_ERR_UNSUPPORTED for everything without one */
+ROCKCAT_API int rockcat_get_energy_saving(rockcat_device *dev, int *on);
+ROCKCAT_API int rockcat_set_energy_saving(rockcat_device *dev, int on);
+/* the other numbers a device keeps for itself and not in a profile, there at once too. ROCKCAT_ERR_UNSUPPORTED for whatever
+ * it doesnt have (only a Kone XP Air has any so far) */
+typedef enum rockcat_device_setting {
+    ROCKCAT_DEVICE_CLICK_DEBOUNCE = 0, /* ms, 0 to 10, for the left and the right button */
+    ROCKCAT_DEVICE_BATTERY_WARNING,    /* blinks red below that many percent: 10, 20 or 30, 0 = never */
+    ROCKCAT_DEVICE_CHARGE_LIGHT,       /* 0 / 1, the lights show how full it is while it charges */
+    ROCKCAT_DEVICE_SETTING_COUNT
+} rockcat_device_setting;
+ROCKCAT_API int rockcat_device_get_int(rockcat_device *dev, rockcat_device_setting which, int *value);
+ROCKCAT_API int rockcat_device_set_int(rockcat_device *dev, rockcat_device_setting which, int value);
+/* how well the dongle hears its mouse, 0 to 100. ROCKCAT_ERR_ASLEEP while the mouse isnt there, ROCKCAT_ERR_UNSUPPORTED for
+ * everything without a dongle (a wireless mouse on its cable too) */
+ROCKCAT_API int rockcat_get_signal(rockcat_device *dev, int *percent);
+/* tells the dongle to pair with a mouse. ROCKCAT_OK = it says it did. works without a mouse that answers, thats the point */
+ROCKCAT_API int rockcat_pair(rockcat_device *dev);
 /* the laser power of the sensor as its register value, to look at and nothing else. stored = what the factory gave
  * this one mouse, in_use = what it runs with, the two differ while a surface calibration is on. only the first Kone
  * has it, ROCKCAT_ERR_UNSUPPORTED elsewhere */
@@ -421,8 +445,11 @@ typedef enum rockcat_lift_off {
     ROCKCAT_LIFT_OFF_OFF = 0,
     ROCKCAT_LIFT_OFF_EXTRA_LOW = 1,
     ROCKCAT_LIFT_OFF_LOW = 2,
-    ROCKCAT_LIFT_OFF_NORMAL = 3
+    ROCKCAT_LIFT_OFF_NORMAL = 3,
+    ROCKCAT_LIFT_OFF_CALIBRATED = 4 /* only to read: it goes by the sensor calibration (Kone XP Air) */
 } rockcat_lift_off;
+/* which of them it can be set to, bit n = level n. 0 = none, or no such thing */
+ROCKCAT_API unsigned rockcat_lift_off_levels(rockcat_device *dev);
 ROCKCAT_API int rockcat_get_lift_off(rockcat_device *dev, int *level);
 ROCKCAT_API int rockcat_set_lift_off(rockcat_device *dev, int level);
 
@@ -520,6 +547,17 @@ typedef struct rockcat_shift_lighting {
  * stored. Software-only effects (rockcat_effect_is_software) are always
  * rendered this way. */
 ROCKCAT_API int rockcat_engine_effect_load(uint16_t pid, uint8_t profile, uint8_t *effect);
+/* how often the pc talks to a device, kept on the PC for the whole device. whatever runs notices a change by itself */
+typedef enum rockcat_tuning {
+    ROCKCAT_TUNING_FPS = 0,       /* frames a second the engine draws at most. the strobe goes by its own clock */
+    ROCKCAT_TUNING_PROFILE_CHECK, /* seconds between two "which profile is active" while the engine draws, 0 = never */
+    ROCKCAT_TUNING_SIGNAL_CHECK,  /* seconds between two looks at the signal of a wireless mouse, 0 = never */
+    ROCKCAT_TUNING_FRAME_GAP,     /* ms a dongle gets left alone after a frame */
+    ROCKCAT_TUNING_COUNT
+} rockcat_tuning;
+/* any of the pointers may be NULL. ROCKCAT_ERR_UNSUPPORTED if the device has nothing to do with that one */
+ROCKCAT_API int rockcat_tuning_get(uint16_t pid, rockcat_tuning which, int *value, int *min, int *max, int *factory);
+ROCKCAT_API int rockcat_tuning_set(uint16_t pid, rockcat_tuning which, int value);
 ROCKCAT_API int rockcat_engine_effect_save(uint16_t pid, uint8_t profile, uint8_t effect);
 /* where the host side settings live. moves an old ~/.config/rossat over the first time its called */
 ROCKCAT_API const char *rockcat_config_dir(void);

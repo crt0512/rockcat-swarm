@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(rockcat-swarm VERSION 2.6.6 LANGUAGES C CXX)
+project(rockcat-swarm VERSION 2.6.7 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -11,6 +11,7 @@ endif()
 option(ROCKCAT_BUILD_GUI "Build the GTK3 GUI" ON)
 option(ROCKCAT_BUILD_CLI "Build the command line tool" ON)
 option(ROCKCAT_BUILD_TESTS "Build offline unit tests" ON)
+option(ROCKCAT_SYSTEMD "Use libsystemd and install the user service" ON)
 # the device pictures are ROCCATs and not ours to license, see assets/roccat/ATTRIBUTION.md. OFF swaps in our own placeholder drawings
 option(ROCKCAT_ROCCAT_ASSETS "Ship the original ROCCAT device artwork" ON)
 
@@ -30,6 +31,25 @@ set(CMAKE_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
   OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(HIDAPI REQUIRED IMPORTED_TARGET hidapi-hidraw>=0.14)
+# only for a mouse on bluetooth (transport_bluetooth.cpp says why), without any of them that needs bluez 5.85.
+# elogind and basu have the very same api, for the people who dont want systemd anywhere near their computer
+set(SDBUS_NAMES libelogind basu)
+if(ROCKCAT_SYSTEMD)
+  list(INSERT SDBUS_NAMES 0 libsystemd)
+endif()
+set(ROCKCAT_SDBUS "")
+foreach(name ${SDBUS_NAMES})
+  # (one prefix each: pkg_check_modules remembers what it found, and flipping the switch later wouldnt do a thing)
+  pkg_check_modules(SDBUS_${name} QUIET IMPORTED_TARGET ${name})
+  if(SDBUS_${name}_FOUND)
+    set(ROCKCAT_SDBUS PkgConfig::SDBUS_${name})
+    message(STATUS "bluetooth: over dbus with ${name}")
+    break()
+  endif()
+endforeach()
+if(NOT ROCKCAT_SDBUS)
+  message(STATUS "bluetooth: no libsystemd, libelogind or basu, so it needs bluez 5.85 or newer")
+endif()
 
 # ---- library -------------------------------------------------------------
 find_package(Threads REQUIRED)
@@ -43,6 +63,7 @@ add_library(rockcat-objs OBJECT
   src/lib/engine.cpp
   src/lib/config.cpp
   src/lib/transport_hid.cpp
+  src/lib/transport_bluetooth.cpp
   src/lib/capture.cpp
   src/lib/sim.cpp
   src/lib/devices.cpp
@@ -59,11 +80,14 @@ target_include_directories(rockcat-objs PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_compile_definitions(rockcat-objs PRIVATE ROCKCAT_BUILDING_SHARED)
 target_compile_options(rockcat-objs PRIVATE -Wall -Wextra)
+if(ROCKCAT_SDBUS)
+  target_compile_definitions(rockcat-objs PRIVATE ROCKCAT_HAVE_SDBUS $<$<STREQUAL:${ROCKCAT_SDBUS},PkgConfig::SDBUS_basu>:ROCKCAT_BASU>)
+endif()
 set_target_properties(rockcat-objs PROPERTIES
   POSITION_INDEPENDENT_CODE ON
   CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN ON)
-target_link_libraries(rockcat-objs PRIVATE PkgConfig::HIDAPI Threads::Threads)
+target_link_libraries(rockcat-objs PRIVATE PkgConfig::HIDAPI ${ROCKCAT_SDBUS} Threads::Threads)
 
 add_library(rockcat SHARED $<TARGET_OBJECTS:rockcat-objs>)
 target_include_directories(rockcat PUBLIC
@@ -72,7 +96,7 @@ target_include_directories(rockcat PUBLIC
 set_target_properties(rockcat PROPERTIES
   VERSION ${PROJECT_VERSION}
   SOVERSION ${PROJECT_VERSION_MAJOR})
-target_link_libraries(rockcat PRIVATE PkgConfig::HIDAPI Threads::Threads)
+target_link_libraries(rockcat PRIVATE PkgConfig::HIDAPI ${ROCKCAT_SDBUS} Threads::Threads)
 
 install(TARGETS rockcat EXPORT rockcatTargets
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
@@ -85,8 +109,10 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/rockcatConfig.cmake DESTINATION ${CMAK
 configure_file(data/rockcat.pc.in rockcat.pc @ONLY)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/rockcat.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
 install(FILES data/70-rockcat.rules DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/udev/rules.d)
-configure_file(data/rockcat-engine.service.in rockcat-engine.service @ONLY)
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/rockcat-engine.service DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/user)
+if(ROCKCAT_SYSTEMD)
+  configure_file(data/rockcat-engine.service.in rockcat-engine.service @ONLY)
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/rockcat-engine.service DESTINATION ${CMAKE_INSTALL_PREFIX}/lib/systemd/user)
+endif()
 
 install(FILES README.md docs/CAPTURES.md LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
 install(DIRECTORY docs/protocol DESTINATION ${CMAKE_INSTALL_DOCDIR})
@@ -190,7 +216,7 @@ if(ROCKCAT_BUILD_TESTS)
   enable_testing()
   add_executable(rockcat-test tests/test_codec.cpp $<TARGET_OBJECTS:rockcat-objs>)
   target_include_directories(rockcat-test PRIVATE include src/lib)
-  target_link_libraries(rockcat-test PRIVATE PkgConfig::HIDAPI Threads::Threads)
+  target_link_libraries(rockcat-test PRIVATE PkgConfig::HIDAPI ${ROCKCAT_SDBUS} Threads::Threads)
   add_test(NAME codec COMMAND rockcat-test)
   add_executable(rockcat-test-config tests/test_config.cpp)
   target_link_libraries(rockcat-test-config PRIVATE rockcat)
@@ -199,7 +225,7 @@ if(ROCKCAT_BUILD_TESTS)
   endforeach()
   add_executable(rockcat-test-replay tests/test_replay.cpp $<TARGET_OBJECTS:rockcat-objs>)
   target_include_directories(rockcat-test-replay PRIVATE include src/lib)
-  target_link_libraries(rockcat-test-replay PRIVATE PkgConfig::HIDAPI Threads::Threads)
+  target_link_libraries(rockcat-test-replay PRIVATE PkgConfig::HIDAPI ${ROCKCAT_SDBUS} Threads::Threads)
   set(KONE_CAPTURE ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/kone-aimo-remastered-synthetic.cap)
   add_test(NAME replay-kone COMMAND rockcat-test-replay check ${KONE_CAPTURE})
   add_test(NAME replay-diverge COMMAND rockcat-test-replay diverge ${KONE_CAPTURE})
@@ -220,6 +246,9 @@ if(ROCKCAT_BUILD_TESTS)
   add_test(NAME kone-emp COMMAND rockcat-test-replay kone-emp ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/kone-emp-readonly.cap)
   add_test(NAME isku COMMAND rockcat-test-replay isku)
   add_test(NAME kain COMMAND rockcat-test-replay kain ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/kain-120-readonly.cap)
+  add_test(NAME kone-xp-air COMMAND rockcat-test-replay kone-xp-air ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/kone-xp-air-readonly.cap
+           ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/kone-xp-air-dock-readonly.cap ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/kone-xp-air-cable-readonly.cap
+           ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/kone-xp-air-bluetooth-readonly.cap)
   add_test(NAME horde-aimo COMMAND rockcat-test-replay horde-aimo ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/horde-aimo-readonly.cap)
   add_test(NAME skeltr COMMAND rockcat-test-replay skeltr ${CMAKE_CURRENT_SOURCE_DIR}/tests/captures/skeltr-readonly.cap)
   add_test(NAME isku-plus COMMAND rockcat-test-replay isku-plus)

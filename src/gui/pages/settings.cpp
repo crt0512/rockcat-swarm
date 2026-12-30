@@ -137,7 +137,7 @@ GtkWidget *device_panel(app_state *s)
     std::snprintf(usb, sizeof usb, "%04x:%04x", s->info.vendor_id, s->info.product_id);
     fact("MODEL", s->info.name);
     fact("FIRMWARE", s->firmware.empty() ? "?" : s->firmware);
-    fact("USB ID", usb);
+    fact(s->info.interface_number < 0 ? "BLUETOOTH ID" : "USB ID", usb);
     // a device known by name only has no numbers worth showing
     const bool known = caps->profile_count > 0;
     if (known) {
@@ -177,6 +177,10 @@ GtkWidget *device_panel(app_state *s)
         if (s->weight_grams >= 0) {
             std::snprintf(text, sizeof text, s->weight_grams ? "%d g in the bottom" : "none in it", s->weight_grams);
             fact("WEIGHT", text);
+        }
+        if (s->battery >= 0) {
+            std::snprintf(text, sizeof text, "%d %%%s", s->battery, s->charging ? ", charging" : "");
+            fact("BATTERY", text);
         }
     }
     std::string can;
@@ -288,6 +292,194 @@ static GtkWidget *bluetooth_panel(app_state *s)
     return box_panel("PHONE (BLUETOOTH)", box);
 }
 
+// not part of any profile, so it doesnt wait for Save: the mouse has it as soon as its clicked
+static void on_energy_saving(GtkToggleButton *b, gpointer data)
+{
+    auto *s = static_cast<app_state *>(data);
+    const int on = gtk_toggle_button_get_active(b) ? 1 : 0;
+    if (!s->dev || on == s->energy_saving)
+        return;
+    const int before = s->energy_saving;
+    s->energy_saving = on;
+    rockcat_device *dev = s->dev;
+    const int gen = s->dev_gen;
+    auto r = std::make_shared<int>(ROCKCAT_OK);
+    // the page can be gone by the time the mouse has answered
+    auto box = std::shared_ptr<GtkWidget>(GTK_WIDGET(g_object_ref(b)), [](GtkWidget *w) { g_object_unref(w); });
+    device_job(s, [dev, on, r] { *r = rockcat_set_energy_saving(dev, on); }, [s, gen, r, on, before, box] {
+        if (gen != s->dev_gen)
+            return;
+        if (*r == ROCKCAT_OK) {
+            set_status(s, on ? "Energy saving is on" : "Energy saving is off", "connected");
+            return;
+        }
+        s->energy_saving = before;
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(box.get()), before);
+        report_error(s, "Switching energy saving failed", *r);
+    });
+}
+
+// a chooser for one of the rockcat_device_setting, same idea as the switch above
+static void on_device_choice(GtkComboBox *b, gpointer data)
+{
+    auto *s = static_cast<app_state *>(data);
+    const auto which = static_cast<rockcat_device_setting>(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "rc-which")));
+    const char *id = gtk_combo_box_get_active_id(b);
+    if (!s->dev || !id || std::atoi(id) == s->device_ints[which])
+        return;
+    const int now = std::atoi(id), before = s->device_ints[which];
+    s->device_ints[which] = now;
+    rockcat_device *dev = s->dev;
+    const int gen = s->dev_gen;
+    auto r = std::make_shared<int>(ROCKCAT_OK);
+    auto box = std::shared_ptr<GtkWidget>(GTK_WIDGET(g_object_ref(b)), [](GtkWidget *w) { g_object_unref(w); });
+    device_job(s, [dev, which, now, r] { *r = rockcat_device_set_int(dev, which, now); }, [s, gen, r, which, before, box] {
+        if (gen != s->dev_gen)
+            return;
+        if (*r == ROCKCAT_OK) {
+            set_status(s, "The mouse has it", "connected");
+            return;
+        }
+        s->device_ints[which] = before;
+        gtk_combo_box_set_active_id(GTK_COMBO_BOX(box.get()), std::to_string(before).c_str());
+        report_error(s, "The mouse didnt take that", *r);
+    });
+}
+
+GtkWidget *device_choice(app_state *s, rockcat_device_setting which, const char *const *names, const int *values, int count)
+{
+    GtkWidget *b = gtk_combo_box_text_new();
+    for (int i = 0; i < count; ++i)
+        gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(b), std::to_string(values[i]).c_str(), names[i]);
+    gtk_combo_box_set_active_id(GTK_COMBO_BOX(b), std::to_string(s->device_ints[which]).c_str());
+    g_object_set_data(G_OBJECT(b), "rc-which", GINT_TO_POINTER(which));
+    g_object_set_data(G_OBJECT(b), "rc-no-autoapply", GINT_TO_POINTER(1));
+    g_signal_connect(b, "changed", G_CALLBACK(on_device_choice), s);
+    return b;
+}
+
+static void show_signal(app_state *s)
+{
+    if (!s->signal_label)
+        return;
+    // the steps are the ones of Swarm, it has four words for it too
+    const int v = s->signal;
+    char text[48];
+    std::snprintf(text, sizeof text, v < 0 ? "no mouse" : "%s, %d %%", v >= 90 ? "very good" : v >= 70 ? "good" : v >= 50 ? "okay" : "weak", v);
+    gtk_label_set_text(GTK_LABEL(s->signal_label), text);
+    gtk_level_bar_set_value(GTK_LEVEL_BAR(s->signal_bar), std::max(0, v));
+}
+
+// off the half second tick like the bluetooth, and only the dongle gets asked, the mouse can sleep on
+void update_signal(app_state *s)
+{
+    if (!s->dev || !s->signal_label || s->signal_asking || !gtk_widget_get_mapped(s->signal_label))
+        return;
+    rockcat_device *dev = s->dev;
+    const int gen = s->dev_gen;
+    auto percent = std::make_shared<int>(-1);
+    s->signal_asking = true;
+    device_job(s, [dev, percent] {
+        if (rockcat_get_signal(dev, percent.get()) != ROCKCAT_OK)
+            *percent = -1;
+    }, [s, gen, percent] {
+        s->signal_asking = false;
+        if (gen != s->dev_gen)
+            return;
+        s->signal = *percent;
+        show_signal(s);
+    }, false);
+}
+
+static void on_pair(GtkButton *, gpointer data)
+{
+    auto *s = static_cast<app_state *>(data);
+    if (!s->dev)
+        return;
+    GtkWidget *d = gtk_message_dialog_new(GTK_WINDOW(s->window), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "Pair the dongle with a mouse?");
+    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(d), "Only needed for a new dongle or a new mouse, or when the two dont find each other any more. "
+                                             "The dongle may forget the mouse it has now.\n\nPut the slider underneath the mouse on 2.4GHz, hold its pairing "
+                                             "button for 3 seconds, then press PAIR.");
+    gtk_dialog_add_buttons(GTK_DIALOG(d), "CANCEL", GTK_RESPONSE_CANCEL, "PAIR", GTK_RESPONSE_ACCEPT, nullptr);
+    gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_CANCEL);
+    add_class(d, "rockcat");
+    const bool yes = gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_ACCEPT;
+    gtk_widget_destroy(d);
+    // (unplugged while the question was up)
+    if (!yes || !s->dev)
+        return;
+    rockcat_device *dev = s->dev;
+    const int gen = s->dev_gen;
+    auto r = std::make_shared<int>(ROCKCAT_OK);
+    if (s->pair_button)
+        gtk_widget_set_sensitive(s->pair_button, FALSE);
+    set_status(s, "Pairing...", nullptr);
+    device_job(s, [dev, r] { *r = rockcat_pair(dev); }, [s, gen, r] {
+        if (gen != s->dev_gen)
+            return;
+        if (s->pair_button)
+            gtk_widget_set_sensitive(s->pair_button, TRUE);
+        if (*r == ROCKCAT_OK)
+            set_status(s, "Paired", "connected");
+        else if (*r == ROCKCAT_ERR_ASLEEP)
+            set_status(s, "The dongle found no mouse to pair with", "error");
+        else
+            report_error(s, "Pairing failed", *r);
+        update_signal(s);
+    });
+}
+
+// what a mouse without a cable has on top. none of it is part of a profile
+static GtkWidget *wireless_panel(app_state *s)
+{
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    auto hint = [](const char *text) {
+        GtkWidget *h = label(text, "rc-hint");
+        gtk_label_set_line_wrap(GTK_LABEL(h), TRUE);
+        gtk_label_set_xalign(GTK_LABEL(h), 0);
+        gtk_label_set_max_width_chars(GTK_LABEL(h), 50);
+        return h;
+    };
+    if (s->has_dongle) {
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+        s->signal_bar = gtk_level_bar_new_for_interval(0, 100);
+        gtk_widget_set_size_request(s->signal_bar, 140, -1);
+        gtk_widget_set_valign(s->signal_bar, GTK_ALIGN_CENTER);
+        s->signal_label = label("");
+        s->pair_button = gtk_button_new_with_label("PAIR");
+        gtk_widget_set_tooltip_text(s->pair_button, "Pair the dongle with a mouse");
+        g_signal_connect(s->pair_button, "clicked", G_CALLBACK(on_pair), s);
+        gtk_box_pack_start(GTK_BOX(row), label("SIGNAL", "rc-hint"), FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(row), s->signal_bar, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(row), s->signal_label, FALSE, FALSE, 0);
+        gtk_box_pack_end(GTK_BOX(row), s->pair_button, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+        show_signal(s);
+    }
+    if (s->energy_saving >= 0) {
+        GtkWidget *es = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4), *b = gtk_check_button_new_with_label("Energy saving");
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(b), s->energy_saving != 0);
+        g_object_set_data(G_OBJECT(b), "rc-no-autoapply", GINT_TO_POINTER(1));
+        g_signal_connect(b, "toggled", G_CALLBACK(on_energy_saving), s);
+        gtk_box_pack_start(GTK_BOX(es), b, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(es), hint("Dims the LEDs while the mouse is being used. Counts for all profiles, and right away."), FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(box), es, FALSE, FALSE, 0);
+    }
+    auto row = [&](const char *what, rockcat_device_setting which, const char *const *names, const int *values, int count) {
+        if (s->device_ints[which] < 0)
+            return;
+        GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+        gtk_box_pack_start(GTK_BOX(line), label(what), FALSE, FALSE, 0);
+        gtk_box_pack_end(GTK_BOX(line), device_choice(s, which, names, values, count), FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(box), line, FALSE, FALSE, 0);
+    };
+    static const char *const warn[] = {"Never", "Below 10 %", "Below 20 %", "Below 30 %"}, *const charge[] = {"Off", "On"};
+    static const int warn_at[] = {0, 10, 20, 30}, off_on[] = {0, 1};
+    row("Blink red when the battery is low", ROCKCAT_DEVICE_BATTERY_WARNING, warn, warn_at, 4);
+    row("Lights show the charge while charging", ROCKCAT_DEVICE_CHARGE_LIGHT, charge, off_on, 2);
+    return box_panel("WIRELESS", box);
+}
+
 GtkWidget *build_settings_page(app_state *s)
 {
     GtkWidget *page = gtk_grid_new();
@@ -388,6 +580,8 @@ GtkWidget *build_settings_page(app_state *s)
         }
         if (dpi || polling) {
             gtk_box_pack_start(GTK_BOX(right), dp, FALSE, FALSE, 0);
+            if (s->energy_saving >= 0 || s->has_dongle)
+                gtk_box_pack_start(GTK_BOX(right), wireless_panel(s), FALSE, FALSE, 0);
             // the last box of each column takes what is left, so both columns end at the same height
             gtk_box_pack_start(GTK_BOX(right), fp, TRUE, TRUE, 0);
             gtk_grid_attach(GTK_GRID(page), left, 0, 0, 1, 1);

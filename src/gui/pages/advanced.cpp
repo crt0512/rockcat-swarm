@@ -3,6 +3,7 @@
 
 #include "../app.h"
 
+#include <cstring>
 #include <memory>
 
 namespace gui {
@@ -52,6 +53,8 @@ void update_tdcu_label(app_state *s)
             gtk_widget_set_visible(s->calib_off, got->ok && t.mode == 2);
         if (got->has_level && s->lift_off) {
             s->updating = true;
+            // calibrated is no choice, that comes out of the calibration. then theres nothing picked
+            gtk_combo_box_set_active(GTK_COMBO_BOX(s->lift_off), -1);
             char id[4];
             std::snprintf(id, sizeof id, "%d", got->level);
             gtk_combo_box_set_active_id(GTK_COMBO_BOX(s->lift_off), id);
@@ -499,6 +502,57 @@ void on_paddle_calibrate(GtkButton *, gpointer data)
     gtk_widget_show_all(c->dialog);
 }
 
+// all of these are kept on the pc, and whoever uses them looks again by itself
+static void on_tuning(GtkRange *r, gpointer data)
+{
+    auto *s = static_cast<app_state *>(data);
+    const int which = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(r), "tuning"));
+    if (s->dev)
+        rockcat_tuning_set(s->info.product_id, static_cast<rockcat_tuning>(which), static_cast<int>(gtk_range_get_value(r)));
+}
+
+static gchar *on_tuning_text(GtkScale *, gdouble v, gpointer unit)
+{
+    const int n = static_cast<int>(v);
+    // (only the ones in seconds have a never)
+    return n || std::strcmp(static_cast<const char *>(unit), "s") ? g_strdup_printf("%d %s", n, static_cast<const char *>(unit)) : g_strdup("never");
+}
+
+static GtkWidget *tuning_panel(app_state *s)
+{
+    static const struct { rockcat_tuning which; const char *name, *unit, *hint; } rows[] = {
+        {ROCKCAT_TUNING_FPS, "ENGINE FRAMES", "fps", "More is smoother, if the device keeps up"},
+        {ROCKCAT_TUNING_PROFILE_CHECK, "PROFILE CHECK", "s", "How often the engine asks which profile is active while it draws. With never, a switch on the device may go unnoticed"},
+        {ROCKCAT_TUNING_SIGNAL_CHECK, "SIGNAL CHECK", "s", "How often the settings page asks for the signal while its open"},
+        {ROCKCAT_TUNING_FRAME_GAP, "GAP AFTER A FRAME", "ms", "How long the dongle gets left alone after a frame. Below 5 it starts refusing things"},
+    };
+    GtkWidget *grid = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 4);
+    int line = 0;
+    for (const auto &t : rows) {
+        int v = 0, min = 0, max = 0, factory = 0;
+        if (rockcat_tuning_get(s->info.product_id, t.which, &v, &min, &max, &factory) != ROCKCAT_OK)
+            continue;
+        GtkWidget *w = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, min, max, 1);
+        gtk_widget_set_hexpand(w, TRUE);
+        // the mark is where it starts out
+        gtk_scale_add_mark(GTK_SCALE(w), factory, GTK_POS_BOTTOM, nullptr);
+        gtk_range_set_value(GTK_RANGE(w), v);
+        g_object_set_data(G_OBJECT(w), "rc-no-autoapply", GINT_TO_POINTER(1));
+        g_object_set_data(G_OBJECT(w), "tuning", GINT_TO_POINTER(static_cast<int>(t.which)));
+        g_signal_connect(w, "format-value", G_CALLBACK(on_tuning_text), const_cast<char *>(t.unit));
+        g_signal_connect(w, "value-changed", G_CALLBACK(on_tuning), s);
+        GtkWidget *h = label(t.hint, "rc-hint");
+        gtk_label_set_line_wrap(GTK_LABEL(h), TRUE);
+        gtk_label_set_xalign(GTK_LABEL(h), 0);
+        gtk_grid_attach(GTK_GRID(grid), label(t.name), 0, line, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), w, 1, line++, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), h, 1, line++, 1, 1);
+    }
+    return box_panel("ENGINE AND POLLING (all profiles, right away)", grid);
+}
+
 GtkWidget *build_advanced_page(app_state *s)
 {
     const rockcat_caps *caps = s->caps;
@@ -531,6 +585,17 @@ GtkWidget *build_advanced_page(app_state *s)
         gtk_box_pack_start(GTK_BOX(db), label("ms  (factory: 8)", "rc-hint"), FALSE, FALSE, 0);
         place(box_panel("DEBOUNCE TIME", db));
     }
+    if (s->device_ints[ROCKCAT_DEVICE_CLICK_DEBOUNCE] >= 0) {
+        GtkWidget *db = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        static const char *const ms[] = {"0 ms", "1 ms", "2 ms", "3 ms", "4 ms", "5 ms", "6 ms", "7 ms", "8 ms", "9 ms", "10 ms"};
+        static const int at[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+        GtkWidget *h = label("For left and right click, factory: 10. Too low and one click becomes two. Counts for all profiles, and right away.", "rc-hint");
+        gtk_label_set_line_wrap(GTK_LABEL(h), TRUE);
+        gtk_label_set_xalign(GTK_LABEL(h), 0);
+        gtk_box_pack_start(GTK_BOX(db), device_choice(s, ROCKCAT_DEVICE_CLICK_DEBOUNCE, ms, at, 11), FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(db), h, TRUE, TRUE, 0);
+        place(box_panel("DEBOUNCE TIME", db));
+    }
     if (has_setting(s, ROCKCAT_SET_LEFT_HANDED)) {
         GtkWidget *lb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
         s->left_handed = gtk_switch_new();
@@ -542,13 +607,8 @@ GtkWidget *build_advanced_page(app_state *s)
     if (small % 2 == 1 && last)
         gtk_container_child_set(GTK_CONTAINER(page), last, "width", 2, nullptr);
     int row = (small + 1) / 2;
-
-    s->raw_view = gtk_text_view_new();
-    gtk_text_view_set_editable(GTK_TEXT_VIEW(s->raw_view), FALSE);
-    gtk_text_view_set_monospace(GTK_TEXT_VIEW(s->raw_view), TRUE);
-    gtk_widget_set_hexpand(s->raw_view, TRUE);
-    // on the Kone this always was the settings report with the buttons behind it and the title said only half of that
-    gtk_grid_attach(GTK_GRID(page), box_panel(is_kone(s) ? "RAW SETTINGS REPORT 0x06 (as last read)" : "RAW PROFILE (as last read)", s->raw_view), 0, row++, 2, 1);
+    if (caps->software_effects)
+        gtk_grid_attach(GTK_GRID(page), tuning_panel(s), 0, row++, 2, 1);
 
     if (caps->features & ROCKCAT_HAS_CALIBRATION) {
         GtkWidget *cb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -572,6 +632,8 @@ GtkWidget *build_advanced_page(app_state *s)
         s->lift_off = gtk_combo_box_text_new();
         const char *levels[] = {"Off", "Extra low", "Low", "Normal"};
         for (int i = 0; i < 4; ++i) {
+            if (!(s->lift_off_levels >> i & 1))
+                continue;
             char id[4];
             std::snprintf(id, sizeof id, "%d", i);
             gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(s->lift_off), id, levels[i]);
@@ -595,6 +657,13 @@ GtkWidget *build_advanced_page(app_state *s)
                            FALSE, FALSE, 0);
         gtk_grid_attach(GTK_GRID(page), box_panel("PADDLE (X-CELERATOR)", pb), 0, row++, 2, 1);
     }
+
+    s->raw_view = gtk_text_view_new();
+    gtk_text_view_set_editable(GTK_TEXT_VIEW(s->raw_view), FALSE);
+    gtk_text_view_set_monospace(GTK_TEXT_VIEW(s->raw_view), TRUE);
+    gtk_widget_set_hexpand(s->raw_view, TRUE);
+    // on the Kone this always was the settings report with the buttons behind it and the title said only half of that
+    gtk_grid_attach(GTK_GRID(page), box_panel(is_kone(s) ? "RAW SETTINGS REPORT 0x06 (as last read)" : "RAW PROFILE (as last read)", s->raw_view), 0, row++, 2, 1);
     return page;
 }
 

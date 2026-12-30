@@ -71,6 +71,8 @@ struct calibration_ops {
     int (*paddle_start)(rockcat_device *dev) = nullptr;
     int (*paddle_poll)(rockcat_device *dev, rockcat_paddle *out) = nullptr;
     int (*paddle_finish)(rockcat_device *dev, int save) = nullptr;
+    // the lift-off distances there are, bit n = rockcat_lift_off n
+    unsigned lift_off_levels = 0xf;
 };
 
 struct family_ops {
@@ -108,6 +110,23 @@ struct family_ops {
     bool (*type_settable)(uint8_t type) = nullptr;
     // rockcat_get_laser_power, read only
     int (*laser_power)(rockcat_device *dev, int *stored, int *in_use) = nullptr;
+    // rockcat_get_battery, for the wireless ones
+    int (*battery)(rockcat_device *dev, int *percent, int *charging) = nullptr;
+    // rockcat_get_energy_saving
+    int (*energy_saving_get)(rockcat_device *dev, int *on) = nullptr;
+    int (*energy_saving_set)(rockcat_device *dev, bool on) = nullptr;
+    // rockcat_device_get_int
+    int (*device_get)(rockcat_device *dev, rockcat_device_setting which, int *value) = nullptr;
+    int (*device_set)(rockcat_device *dev, rockcat_device_setting which, int value) = nullptr;
+    // rockcat_get_signal and rockcat_pair, for a mouse behind a dongle
+    int (*signal)(rockcat_device *dev, int *percent) = nullptr;
+    int (*pair)(rockcat_device *dev) = nullptr;
+    // ROCKCAT_TUNING_PROFILE_CHECK: while the engine draws it asks this often which profile is active, for a switch nobody told it about
+    int ask_every_s = 2;
+    // only for the preview, so it looks like the device: how fast it does its own effects compared to a Kone AIMO (nullptr = the same),
+    // and if its heartbeat is one beat and a rest instead of two
+    double (*tempo)(int effect) = nullptr;
+    bool one_beat = false;
 };
 
 struct device_desc {
@@ -146,6 +165,8 @@ struct device_desc {
     // Turtle Beach sells a few of the boards under its own usb vendor id (ROCKCAT_VID_TURTLE_BEACH). everything on the pc
     // side goes by product id alone, so those must not collide with a ROCCAT one
     uint16_t vid = ROCKCAT_VID;
+    // what its called when it comes in over bluetooth (interface_number -1) under the same id
+    const char *bluetooth_name = nullptr;
 };
 
 // a family in a file of its own adds its devices from there, at file scope:
