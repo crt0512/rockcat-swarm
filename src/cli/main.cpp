@@ -245,7 +245,7 @@ std::vector<int> led_selection(const std::string &s, const rockcat_caps *caps)
         // (unless it has a few big lights, those have names of their own: top-left)
         const bool zones = rockcat_keyboard_light_outline(caps, 0, nullptr, 0) >= 0;
         int key = is_keyboard(caps) && !zones ? key_by_name(caps, part, led_count) : -1;
-        if (zones) {
+        if (zones || caps->kind == ROCKCAT_KIND_PAD) {
             std::string name = part;
             std::replace(name.begin(), name.end(), '-', ' ');
             for (int i = 0; i < led_count; ++i)
@@ -1776,6 +1776,8 @@ int cmd_tuning(const options &o)
                 fail((std::string(names[i]) + " goes from " + std::to_string(min) + " to " + std::to_string(max)).c_str());
         }
         std::printf("%-14s %d %s  (%d to %d, normally %d)\n", names[i], v, units[i], min, max, factory);
+        if (which == ROCKCAT_TUNING_FPS && info.product_id == 0x3a56 && v > factory)
+            std::printf("  careful, this fast the mute button can get slow or stop working while the pc draws\n");
     }
     if (!found)
         fail("tuning knows fps, profile-check, signal-check and frame-gap");

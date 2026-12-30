@@ -123,6 +123,8 @@ struct family_ops {
     int (*pair)(rockcat_device *dev) = nullptr;
     // ROCKCAT_TUNING_PROFILE_CHECK: while the engine draws it asks this often which profile is active, for a switch nobody told it about
     int ask_every_s = 2;
+    // ROCKCAT_TUNING_FPS: from, to, and what it starts with
+    int fps_min = 30, fps_max = 60, fps = 30;
     // only for the preview, so it looks like the device: how fast it does its own effects compared to a Kone AIMO (nullptr = the same),
     // and if its heartbeat is one beat and a rest instead of two
     double (*tempo)(int effect) = nullptr;

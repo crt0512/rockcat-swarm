@@ -19,7 +19,7 @@ You don't need this most likely, this is for Linux, the original drivers still w
 
 ## What works
 
-TLDR: 75 devices, 37 of them supported (Same Hardware/Firmware as tested ones), 22 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into how well their supported.
+TLDR: 75 devices, 39 of them supported (Same Hardware/Firmware as tested ones), 24 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into how well their supported.
 
 **Tested on a real hardware :**
 
@@ -43,6 +43,8 @@ TLDR: 75 devices, 37 of them supported (Same Hardware/Firmware as tested ones), 
 - Kone, the first one from 2007/2008 (`1e7d:2ced`) -> needs you to be in the `input` group.
 - Kain 120 AIMO (`1e7d:2d5c`) -> no macros yet, the Kain 100 should work too
 - Kone XP Air, on its dongle (`1e7d:2cb6`), on the cable and on bluetooth (both `1e7d:2cb2`), and its dock (`1e7d:2cb8`) -> macros on profile 5 need a newer firmware than 0.030, thats a bug in the mouse
+- Sense AIMO (`1e7d:343a`) -> the XXL (`1e7d:343b`) should work too, Swarm runs both with the same code
+- Torch, the microphone (`1e7d:3a56`) -> effects from the pc are a bit chuggy like on the Kone XP Air, blame the hardware
 
 **Soon to be tested/supported** (I made VERY bad financial decissions) **:**
 - Mice
@@ -52,8 +54,6 @@ TLDR: 75 devices, 37 of them supported (Same Hardware/Firmware as tested ones), 
     - Valo (their first Keyboard from 2009)
     - Magma
 - Other
-    - Sense AIMO (mousepad with Lights)
-    - Torch (Microphone)
     - Khan AIMO (USB Headset with lights)
 
 Devices on here might disappear and not be tested if they arrive broken beyond what I can fix or if they dont show up at all.

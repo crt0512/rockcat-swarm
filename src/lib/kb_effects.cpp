@@ -149,6 +149,11 @@ struct listener {
     // what to listen for, whoever draws may change these any time: the bars spread from low to high (Hz), and tilt is
     // how much more every band counts than the one below it (on the 50 Hz to 14 kHz scale, wherever the bars sit on it)
     std::atomic<double> low{50}, high{14000}, tilt{0.18};
+    // what counts as full and as nothing. adjust: the loudest thing lately is full, forgets is how many seconds it takes to get over
+    // that, and depth how much of what never stops playing gets taken off at the bottom (0 to 1). without adjust full is always FULL.
+    // fit_loud does the same to loud, a lua script (which never sets any of these) gets that one as it is
+    std::atomic<bool> adjust{true}, fit_loud{false};
+    std::atomic<double> forgets{4.6}, depth{0};
     std::mutex lock;
     double band[BANDS] = {}; // how loud each band was at its loudest since somebody last took them
     double loud = 0;
@@ -156,7 +161,25 @@ struct listener {
     unsigned chunks = 0;     // counts up with every bit of sound that got looked at
     bool joined = false;
     // (only touched from the thread of the audio source)
+    // a loud song that uses all there is gets about this far in its loudest band, and this far as a whole
+    static constexpr double FULL = 60, FULL_RMS = 1 / 6.0;
+    struct span {
+        double top = 0, bottom = 0;
+        // up at once and down slowly for the top, the other way around for the bottom. keep is what is left of it after one chunk
+        void see_top(double v, double keep) { top = std::max(v, top * keep); }
+        void see_bottom(double v, double keep, bool silent)
+        {
+            // a pause says nothing about how quiet the music gets
+            if (silent)
+                bottom *= keep;
+            else
+                bottom += (v - bottom) * (v < bottom ? 0.5 : 1 - keep);
+        }
+    };
+    span whole, each[BANDS];
     double peak = 1e-3, had_low = 0, had_high = 0;
+
+    static double fit(double v, double top, double bottom) { return clamp01((v - bottom) / std::max(top - bottom, 1e-6)); }
 
     // one chunk of sound: its spectrum (CHUNK / 2 steps), how loud it was (root of the mean square, 0 to 1) and whether
     // that is under the quietest that counts
@@ -190,22 +213,38 @@ struct listener {
             top = std::max(top, now[b]);
         }
         // loudness sets itself: the loudest thing lately in what is being listened to is "full", and that slowly
-        // forgets. another range starts over, it has nothing to do with how loud the old one was
-        if (low_hz != had_low || high_hz != had_high)
+        // forgets. what every band has going on all the time is its "nothing", so its the beat that shows and not the wall of sound
+        // behind it. another range starts over, it has nothing to do with how loud the old one was
+        if (low_hz != had_low || high_hz != had_high) {
             peak = 1e-3;
+            for (span &e : each)
+                e = span{};
+        }
         had_low = low_hz;
         had_high = high_hz;
-        peak = std::max(top, peak * 0.995);
+        const double keep = std::exp(-(CHUNK / static_cast<double>(RATE)) / std::max(0.05, forgets.load()));
+        const bool adjusts = adjust;
+        // (never all of it: a tone that just stays on would be its own bottom, and go dark)
+        const double off = adjusts ? 0.95 * clamp01(depth) : 0;
+        peak = std::max({top, peak * keep, 1e-3});
+        whole.see_top(rms, keep);
+        whole.see_bottom(rms, keep, silent);
+        for (int b = 0; b < BANDS; ++b)
+            each[b].see_bottom(now[b], keep, silent);
+        const double full = adjusts ? peak : FULL;
+        double all = clamp01(rms / FULL_RMS);
+        if (adjusts && fit_loud)
+            all = fit(rms, std::max(whole.top, 1e-4), off * whole.bottom);
         std::lock_guard<std::mutex> g(lock);
         // as heard, nothing smoothed in here: how lazy or jumpy the bars are is for whoever draws them to say. the
         // loudest value since the last look is kept, so a short hit between two frames does not get lost
         for (int b = 0; b < BANDS; ++b) {
-            double v = clamp01(now[b] / std::max(peak, 1e-3));
+            double v = fit(now[b], full, std::min(full, each[b].bottom) * off);
             band[b] = taken ? v : std::max(band[b], v);
         }
         taken = false;
         ++chunks;
-        loud = loud * 0.7 + (silent ? 0.0 : clamp01(rms * 6)) * 0.3;
+        loud = loud * 0.7 + (silent ? 0.0 : all) * 0.3;
     }
 
     void start()
@@ -363,6 +402,11 @@ const R DRIP_OPTIONS[] = {
     {"speed", "Speed", ROCKCAT_OPTION_RANGE, 1, 30, 10, nullptr},
     {"drain", "Pool drains (0 = never)", ROCKCAT_OPTION_RANGE, 0, 30, 8, nullptr},
 };
+// the range the volume gets fitted into, the same three for everything with an equalizer
+#define EQ_ADJUST                                                                                                        \
+    {"auto", "Adjusts to how loud it is", ROCKCAT_OPTION_TOGGLE, 0, 1, 0, nullptr},                                      \
+        {"adapt", "Adjusts how fast (1 = a minute, 20 = half a second)", ROCKCAT_OPTION_RANGE, 1, 20, 15, nullptr},     \
+        {"depth", "Contrast (0 = as played, 100 = only what changes)", ROCKCAT_OPTION_RANGE, 0, 100, 25, nullptr}
 const R EQUALIZER_OPTIONS[] = {
     {"style", "Style", ROCKCAT_OPTION_CHOICE, 0, 0, 0, "Bars|Bars in rainbow colours|Volume only"},
     {"flip", "Bars hang from the top", ROCKCAT_OPTION_TOGGLE, 0, 1, 0, nullptr},
@@ -373,6 +417,7 @@ const R EQUALIZER_OPTIONS[] = {
     {"base_level", "Background brightness", ROCKCAT_OPTION_RANGE, 0, 100, 40, nullptr},
     {"follow", "Brightness follows the volume", ROCKCAT_OPTION_TOGGLE, 0, 1, 0, nullptr},
     {"gain", "Sensitivity", ROCKCAT_OPTION_RANGE, 1, 30, 10, nullptr},
+    EQ_ADJUST,
     // which part of what is playing the bars show, left to right. the lists are EQ_LOW and EQ_HIGH
     {"low", "Lowest frequency", ROCKCAT_OPTION_CHOICE, 0, 0, 3,
      "20 Hz|30 Hz|40 Hz|50 Hz|60 Hz|80 Hz|100 Hz|150 Hz|200 Hz|300 Hz|400 Hz|600 Hz|800 Hz|1 kHz|1.5 kHz|2 kHz|3 kHz|4 kHz|6 kHz|8 kHz"},
@@ -413,6 +458,7 @@ const R EQUALIZER_OPTIONS[] = {
         {"m_loud", "Colour when loud", ROCKCAT_OPTION_COLOR, 0, 0, 0xff2000, nullptr},                                  \
         {"m_floor", "Brightness when silent", ROCKCAT_OPTION_RANGE, 0, 100, 10, nullptr},                               \
         {"gain", "Sensitivity", ROCKCAT_OPTION_RANGE, 1, 30, 10, nullptr},                                              \
+        EQ_ADJUST,                                                                                                      \
         {"low", "Lowest frequency", ROCKCAT_OPTION_CHOICE, 0, 0, 3,                                                     \
          "20 Hz|30 Hz|40 Hz|50 Hz|60 Hz|80 Hz|100 Hz|150 Hz|200 Hz|300 Hz|400 Hz|600 Hz|800 Hz|1 kHz|1.5 kHz|2 kHz|3 kHz|4 kHz|6 kHz|8 kHz"}, \
         {"high", "Highest frequency", ROCKCAT_OPTION_CHOICE, 0, 0, 15,                                                  \
@@ -763,6 +809,8 @@ bool applies(int effect, const std::string &key, bool mouse, const std::function
             return get("colours") <= 1;
         return key != "colour2" || get("colours") == 1;
     case ROCKCAT_EFFECT_EQUALIZER: {
+        if (key == "adapt" || key == "depth")
+            return get("auto") != 0;
         if (mouse)
             return key.compare(0, 2, "m_") != 0 || volume("m_");
         const int style = get("style");
@@ -1168,6 +1216,37 @@ void kb_fx_report(kb_fx *fx, uint16_t pid, uint8_t profile)
         config_set(pid, profile, stored_key(fx->effect, "error"), line);
 }
 
+// the settings of the equalizer that are about hearing. (kb_fx_options has them in range, a caller with its own map may not)
+static void tune(listener &ears, const std::map<std::string, int> &opt)
+{
+    auto o = [&](const char *key) {
+        const R *known = find(ROCKCAT_EFFECT_EQUALIZER, key);
+        const auto it = opt.find(key);
+        return it == opt.end() ? known->fallback : in_range(*known, it->second);
+    };
+    ears.low = EQ_LOW[o("low")];
+    ears.high = EQ_HIGH[o("high")];
+    ears.tilt = o("tilt") / 100.0;
+    ears.adjust = o("auto") != 0;
+    ears.fit_loud = true;
+    // 1 = a minute, 11 = about five seconds, 15 = not quite two, 20 = half a second
+    ears.forgets = 60 * std::pow(1 / 120.0, (o("adapt") - 1) / 19.0);
+    ears.depth = o("depth") / 100.0;
+}
+
+std::vector<kb_heard> kb_fx_pretend_listen(const std::map<std::string, int> &options, const std::vector<double> &levels)
+{
+    listener ears;
+    tune(ears, options);
+    std::vector<kb_heard> out;
+    for (double level : levels) {
+        ears.taken = true;
+        ears.feed(std::vector<double>(CHUNK / 2, level * listener::FULL), level * listener::FULL_RMS, level <= 0);
+        out.push_back({*std::max_element(ears.band, ears.band + BANDS), ears.loud});
+    }
+    return out;
+}
+
 void kb_fx_setup(kb_fx *fx, int effect, const std::map<std::string, int> &options, const std::map<std::string, std::string> &texts)
 {
     if (effect != fx->effect) {
@@ -1216,13 +1295,7 @@ void kb_fx_setup(kb_fx *fx, int effect, const std::map<std::string, int> &option
     if (effect == ROCKCAT_EFFECT_EQUALIZER) {
         if (!fx->ears)
             fx->ears = new listener;
-        // (kb_fx_options has them in range, a caller with its own map may not)
-        auto pick = [&](const char *key, const double *list, size_t n, size_t unset) {
-            return fx->opt.count(key) ? list[std::min<size_t>(static_cast<size_t>(std::max(0, fx->o(key))), n - 1)] : list[unset];
-        };
-        fx->ears->low = pick("low", EQ_LOW, std::size(EQ_LOW), 3);
-        fx->ears->high = pick("high", EQ_HIGH, std::size(EQ_HIGH), 15);
-        fx->ears->tilt = fx->opt.count("tilt") ? fx->o("tilt") / 100.0 : 0.18;
+        tune(*fx->ears, fx->opt);
         if (fx->pretend < 0)
             fx->ears->start();
     } else if (fx->ears && effect != ROCKCAT_EFFECT_LUA) {

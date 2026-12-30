@@ -47,6 +47,12 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 - [x] **Horde AIMO** - `1E7D:303E`, module `HORDE_AIMO` v1.0136 (4.6 MB) - tested, firmware 1.28. 5 profiles, keys on three layers, M keys, six light strips and pc effects. what the dial does cant be changed yet
 - [x] **Suora FX** - `1E7D:3246`, module `SUORA_FX` v1.0128 (5.9 MB) - tested, firmware 3.00. static per key controll possible, engine can only do one color for the whole board as per key would require writting to keyboards flash -> If someone figures out how to get around that please tell me!
 
+### Other
+
+- [x] **Sense AIMO *(no module on server)*** - `1E7D:343A`, module `AIMO_PAD` - tested, firmware 1.16. 5 profiles, both lights, effects from the pc
+- [x] **Torch** (microphone) - `1E7D:3A56`, module `TORCH` v1.0005 (0.4 MB) - tested, the light of the logo (Swarm cant do more either), effects from the pc. nothing can be read back, so rockcat remembers what it set. the sound part is a normal usb sound card and needs nothing
+    - In regards to Lighting Effect engine : a bit chuggy, same story as the Kone XP Air, I blame hardware here too.
+
 ## Assumed to Work
 
 ### Mouse
@@ -124,8 +130,7 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 
 - [x] **Elo 7.1 USB** - `1E7D:3A34`, module `KHAN_AIMO` v1.0022 (12.3 MB) - untested, from OpenRGB: its one light, effects from the pc. nothing can be read back, so rockcat remembers what it set. no sound settings
     - Funny name, no wireless hell, might buy if I can buy cheaply locally.
-- [x] **Sense Aimo *(no module on server)*** - `1E7D:343A`, module `AIMO_PAD` - untested, from OpenRGB: both lights, effects from the pc
-- [x] **Sense AIMO XXL** - `1E7D:343B`, module `AIMO_PAD_WIDE` v1.0013 (2.2 MB) - untested, from OpenRGB: both lights, effects from the pc
+- [x] **Sense AIMO XXL** - `1E7D:343B`, module `AIMO_PAD_WIDE` v1.0013 (2.2 MB) - untested, the same reports as the tested smaller one: 5 profiles, both lights, effects from the pc
 - [x] **Turtle Beach Command Series KP7** (keypad) - `10F5:503A`, no Swarm module - untested, from OpenRGB: every light, but only while the gui or the engine runs. no keys
 
 ## Todo 
@@ -144,8 +149,6 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 ### Headsets and Mics
 - [ ] **Khan AIMO** - `1E7D:39D0`, module `KHAN_AIMO` v1.0052 (13.5 MB)
     - Looks sexy
-- [ ] **Torch** - `1E7D:3A56`, module `TORCH` v1.0005 (0.4 MB)
-    - New enough to be found cheap on local marked from time to time
 
 
 ## Todo Someday

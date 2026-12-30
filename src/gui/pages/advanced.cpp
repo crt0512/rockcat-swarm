@@ -543,7 +543,10 @@ static GtkWidget *tuning_panel(app_state *s)
         g_object_set_data(G_OBJECT(w), "tuning", GINT_TO_POINTER(static_cast<int>(t.which)));
         g_signal_connect(w, "format-value", G_CALLBACK(on_tuning_text), const_cast<char *>(t.unit));
         g_signal_connect(w, "value-changed", G_CALLBACK(on_tuning), s);
-        GtkWidget *h = label(t.hint, "rc-hint");
+        const bool mute = t.which == ROCKCAT_TUNING_FPS && s->info.product_id == 0x3a56;
+        GtkWidget *h = label(mute ? "More is smoother, but the mute button only gets through between two frames. Up to 25 it reacts right away, "
+                                    "faster than that it can get slow or stop working while the pc draws"
+                                  : t.hint, "rc-hint");
         gtk_label_set_line_wrap(GTK_LABEL(h), TRUE);
         gtk_label_set_xalign(GTK_LABEL(h), 0);
         gtk_grid_attach(GTK_GRID(grid), label(t.name), 0, line, 1, 1);

@@ -1,7 +1,7 @@
-// devices where only the light is known and nothing can be read back: Elo 7.1 USB, Burst Pro Air, Kone Pro Air and the Turtle Beach KP7
-// keypad. so what they are set to is kept on the pc, in the config file: one profile with an effect, its speed, a brightness and a
-// colour per light. a profile write sends all of it, the engine draws the rest. every byte in here is from the controllers OpenRGB has
-// for them, nobody here has one. docs/protocol/light-only.md
+// devices where only the light is known and nothing can be read back: Elo 7.1 USB, Burst Pro Air, Kone Pro Air, the Turtle Beach KP7
+// keypad and the Torch microphone. so what they are set to is kept on the pc, in the config file: one profile with an effect, its speed, a brightness and a
+// colour per light. a profile write sends all of it, the engine draws the rest. the bytes are from the controllers OpenRGB has
+// for them and nobody here has one, except for the Torch: that one is on the desk and its bytes are Swarms. docs/protocol/light-only.md
 
 #include "../internal.h"
 
@@ -34,6 +34,7 @@ struct model {
     int (*frame)(rockcat_device *dev, const rockcat_color *colors, int count);
     void (*stop)(rockcat_device *dev); // before the kept profile goes back on, may be nullptr
     int fallback; // the effect while nothing was ever picked
+    bool forgets = false; // loses its light without power, so it gets the kept profile again when it shows up
 };
 const model &model_of(uint16_t pid);
 
@@ -90,7 +91,9 @@ struct light_profile final : rockcat_profile {
             if (config_get(desc->pid, 0, a.key) != a.value && !config_set(desc->pid, 0, a.key, a.value))
                 return ROCKCAT_ERR_IO;
         // always sent, also when nothing changed: the device may have been unplugged since and forgotten it
-        return model_of(desc->pid).show(dev, s);
+        const int r = model_of(desc->pid).show(dev, s);
+        dev->light_shown = dev->light_shown || r == ROCKCAT_OK;
+        return r;
     }
 
     int set_index(int i) override { return i == 0 ? ROCKCAT_OK : ROCKCAT_ERR_ARGUMENT; }
@@ -391,6 +394,68 @@ void kp7_stop(rockcat_device *dev) { dev->extra.reset(); }
 // nothing to put on it: either the engine draws, or it is left alone and does its own thing
 int kp7_show(rockcat_device *, const light_state &) { return ROCKCAT_OK; }
 
+// ---- Torch: a usb sound chip (SSS1630) with four registers behind an output report without an id on interface 3. 80 in the
+// first one means the rest is for the little controller that does the light: 3 bits what to do, then 7 bits each of r, g and b.
+// all zeros lets go of the registers again. Swarm puts an 08 in front, thats just where windows wants a report id
+
+enum torch_mode : uint8_t { TORCH_STATIC = 0, TORCH_BREATHING = 1, TORCH_FRAME = 2, TORCH_ENTER = 4 }; // 3 gives the light back to the mic
+constexpr int TORCH_GAP_MS = 100; // Swarm never sends faster than that. frames do, see torch_frame
+enum { TORCH_WAIT, TORCH_HALF, TORCH_READ }; // in dev->cal: ms the last report still gets, half a frame in ms, the second that was read in
+
+int torch_send(rockcat_device *dev, int gap, uint8_t a, uint8_t b, uint8_t c, uint8_t d)
+{
+    auto now = [] { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    const long long wait = dev->side_last_ms + dev->cal[TORCH_WAIT] - now();
+    if (dev->side_last_ms && wait > 0)
+        dev->io->sleep_ms(static_cast<int>(wait));
+    const uint8_t rep[5] = {0x00, a, b, c, d};
+    dev->side_last_ms = now();
+    dev->cal[TORCH_WAIT] = gap;
+    const int r = dev->io->write(rep, sizeof rep);
+    return r < 0 ? r : ROCKCAT_OK;
+}
+
+int torch_light(rockcat_device *dev, torch_mode mode, const rockcat_color &c, int brightness, int gap = TORCH_GAP_MS)
+{
+    const int by = c.a * brightness / 255;
+    // the last register is also the eeprom control of the chip, its top bit starts an access and the one below makes that a write.
+    // the top bit is where the lowest bit of green ends up, so green goes without it. Swarm doesnt care and yolos it
+    const int r = scaled(c.r, by) >> 1, g = scaled(c.g, by) >> 1 & 0x7e, b = scaled(c.b, by) >> 1;
+    return torch_send(dev, gap, 0x80, static_cast<uint8_t>(mode << 5 | r >> 2), static_cast<uint8_t>(r << 6 | g >> 1), static_cast<uint8_t>(b));
+}
+
+int torch_release(rockcat_device *dev, int gap = TORCH_GAP_MS) { return torch_send(dev, gap, 0, 0, 0, 0); }
+int torch_begin(rockcat_device *dev) { return torch_light(dev, TORCH_ENTER, rockcat_color{}, 0); }
+
+// the mute button does nothing until the registers are let go of, and nobody knows if theres a next frame. so every frame lets go,
+// half the time is for the colour and half for the button. tried on the mic: at 25 a second mute is instant, at 50 it gets slow
+int torch_frame(rockcat_device *dev, const rockcat_color *colors, int)
+{
+    const int second = static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+    if (!dev->cal[TORCH_HALF] || dev->cal[TORCH_READ] != second) {
+        int fps = 25;
+        rockcat_tuning_get(dev->desc->pid, ROCKCAT_TUNING_FPS, &fps, nullptr, nullptr, nullptr);
+        dev->cal[TORCH_HALF] = 500 / std::max(fps, 1);
+        dev->cal[TORCH_READ] = second;
+    }
+    const int r = torch_light(dev, TORCH_FRAME, colors[0], 255, dev->cal[TORCH_HALF]);
+    return r == ROCKCAT_OK ? torch_release(dev, dev->cal[TORCH_HALF]) : r;
+}
+
+int torch_show(rockcat_device *dev, const light_state &s)
+{
+    int r = torch_begin(dev);
+    if (r == ROCKCAT_OK)
+        r = torch_light(dev, s.effect == ROCKCAT_EFFECT_BREATHING ? TORCH_BREATHING : TORCH_STATIC, s.led[0], s.effect == ROCKCAT_EFFECT_OFF ? 0 : s.brightness);
+    if (r != ROCKCAT_OK)
+        return r;
+    dev->io->sleep_ms(TORCH_GAP_MS); // a colour that stays gets twice the time
+    return torch_release(dev);
+}
+
+// theres no room for a speed in there
+int torch_takes(int effect, rockcat_setting which) { return which != ROCKCAT_SET_EFFECT_SPEED || effect != ROCKCAT_EFFECT_BREATHING; }
+
 // ----
 
 const model MODELS[] = {
@@ -399,6 +464,7 @@ const model MODELS[] = {
     {0x2c8e, kpa_show, kpa_begin, kpa_frame, nullptr, ROCKCAT_EFFECT_FULLY_LIT},
     {0x2c92, kpa_show, kpa_begin, kpa_frame, nullptr, ROCKCAT_EFFECT_FULLY_LIT},
     {0x503a, kp7_show, kp7_begin, kp7_frame, kp7_stop, ROCKCAT_EFFECT_COLORWAVE},
+    {0x3a56, torch_show, torch_begin, torch_frame, nullptr, ROCKCAT_EFFECT_FULLY_LIT, true},
 };
 
 const model &model_of(uint16_t pid)
@@ -452,13 +518,19 @@ int direct_end(rockcat_device *dev)
     const model &m = model_of(dev->desc->pid);
     if (m.stop)
         m.stop(dev);
-    if (config_get(m.pid, 0, "light_taken").empty())
+    // the engine comes by here right after it opened a device it has nothing to draw on. once per opening is enough for one that
+    // forgets, and only if somebody ever picked something
+    const bool again = m.forgets && !dev->light_shown && !config_get(m.pid, 0, "light_colours").empty();
+    if (config_get(m.pid, 0, "light_taken").empty() && !again)
         return ROCKCAT_OK;
     light_profile p(dev->desc, 0);
     p.read(dev);
     const int r = m.show(dev, p.s);
-    if (r == ROCKCAT_OK)
-        config_set(m.pid, 0, "light_taken", "");
+    if (r == ROCKCAT_OK) {
+        dev->light_shown = true;
+        if (!config_get(m.pid, 0, "light_taken").empty())
+            config_set(m.pid, 0, "light_taken", "");
+    }
     return r;
 }
 
@@ -468,6 +540,7 @@ bool decode_event(const uint8_t *, int, rockcat_event *) { return false; }
 const char *no_label(int) { return "?"; }
 
 const char *elo_led(int led) { return led == 0 ? "Headset" : "?"; }
+const char *torch_led(int led) { return led == 0 ? "Logo" : "?"; }
 const char *air_led(int led)
 {
     static const char *names[4] = {"Wheel", "Logo", "Left button", "Right button"};
@@ -487,24 +560,37 @@ const char *kp7_led(int led)
     {firmware, get_active, set_active, new_profile, direct_begin, direct_frame, direct_end, direct_switch, direct_active, decode_event, \
      no_label, leds, no_label}
 const family_ops ELO = LIGHT_OPS(elo_led), AIR = LIGHT_OPS(air_led), KPA = LIGHT_OPS(kpa_led), KP7 = LIGHT_OPS(kp7_led);
+const family_ops TORCH = [] {
+    family_ops f{firmware,      get_active,   set_active, new_profile, direct_begin, direct_frame, direct_end, direct_switch,
+                 direct_active, decode_event, no_label,   torch_led,   no_label,     nullptr,      nullptr,    nullptr,
+                 nullptr,       nullptr,      torch_takes};
+    f.fps_min = 5;
+    f.fps_max = 100;
+    f.fps = 25;
+    return f;
+}();
 
 constexpr uint64_t bit(int n) { return 1ull << n; }
 constexpr uint64_t DRAWN = bit(ROCKCAT_EFFECT_AIMO) | bit(ROCKCAT_EFFECT_COLOR_FLOW) | MOUSE_MORE_EFFECTS;
 constexpr uint64_t LIT = bit(ROCKCAT_EFFECT_FULLY_LIT), BLINK = bit(ROCKCAT_EFFECT_BLINKING), BREATHE = bit(ROCKCAT_EFFECT_BREATHING),
                    HEART = bit(ROCKCAT_EFFECT_HEARTBEAT), CWAVE = bit(ROCKCAT_EFFECT_COLORWAVE), OFF = bit(ROCKCAT_EFFECT_OFF);
 
-#define LIGHT_CAPS(kind, leds, own, drawn)                                                                                        \
-    {kind, "light-only", ROCKCAT_TESTED_NO, "", ROCKCAT_HAS_RGB | ROCKCAT_HAS_LED_BRIGHTNESS | ROCKCAT_HAS_DIRECT_LIGHT, 1, 0, 0, leds, \
+#define LIGHT_CAPS(tested, firmware, kind, leds, own, drawn)                                                                                        \
+    {kind, "light-only", tested, firmware, ROCKCAT_HAS_RGB | ROCKCAT_HAS_LED_BRIGHTNESS | ROCKCAT_HAS_DIRECT_LIGHT, 1, 0, 0, leds, \
      0, 0, 0, 0, {0}, (own) | (drawn), drawn, 1, 11, ROCKCAT_EFFECT_FULLY_LIT}
 
 const device_desc DEVICES[] = {
-    {0x3a34, "ROCCAT Elo 7.1 USB", &ELO, nullptr, 0xff, LIGHT_CAPS(ROCKCAT_KIND_HEADSET, 1, LIT, DRAWN | BLINK | BREATHE | HEART), nullptr, 150, 3},
-    {0x2ca6, "ROCCAT Burst Pro Air", &AIR, nullptr, 0x06, LIGHT_CAPS(ROCKCAT_KIND_MOUSE, 4, LIT | BLINK | BREATHE | CWAVE, DRAWN | HEART), nullptr, 150, 0},
-    {0x2c8e, "ROCCAT Kone Pro Air", &KPA, nullptr, 0, LIGHT_CAPS(ROCKCAT_KIND_MOUSE, 2, OFF | LIT | BLINK | BREATHE | HEART | CWAVE, DRAWN), nullptr, 150, 2},
-    {0x2c92, "ROCCAT Kone Pro Air", &KPA, nullptr, 0, LIGHT_CAPS(ROCKCAT_KIND_MOUSE, 2, OFF | LIT | BLINK | BREATHE | HEART | CWAVE, DRAWN), nullptr, 150, 1},
+    {0x3a34, "ROCCAT Elo 7.1 USB", &ELO, nullptr, 0xff, LIGHT_CAPS(ROCKCAT_TESTED_NO, "", ROCKCAT_KIND_HEADSET, 1, LIT, DRAWN | BLINK | BREATHE | HEART), nullptr, 150, 3},
+    {0x2ca6, "ROCCAT Burst Pro Air", &AIR, nullptr, 0x06, LIGHT_CAPS(ROCKCAT_TESTED_NO, "", ROCKCAT_KIND_MOUSE, 4, LIT | BLINK | BREATHE | CWAVE, DRAWN | HEART), nullptr, 150, 0},
+    {0x2c8e, "ROCCAT Kone Pro Air", &KPA, nullptr, 0, LIGHT_CAPS(ROCKCAT_TESTED_NO, "", ROCKCAT_KIND_MOUSE, 2, OFF | LIT | BLINK | BREATHE | HEART | CWAVE, DRAWN), nullptr, 150, 2},
+    {0x2c92, "ROCCAT Kone Pro Air", &KPA, nullptr, 0, LIGHT_CAPS(ROCKCAT_TESTED_NO, "", ROCKCAT_KIND_MOUSE, 2, OFF | LIT | BLINK | BREATHE | HEART | CWAVE, DRAWN), nullptr, 150, 1},
     // a keypad really. colour wave is what it does when nobody tells it anything, everything else has to come from the pc
-    {0x503a, "Turtle Beach Command Series KP7", &KP7, nullptr, 0xef, LIGHT_CAPS(ROCKCAT_KIND_PAD, MAX_LEDS, CWAVE, DRAWN | LIT | BLINK | BREATHE | HEART),
+    {0x503a, "Turtle Beach Command Series KP7", &KP7, nullptr, 0xef, LIGHT_CAPS(ROCKCAT_TESTED_NO, "", ROCKCAT_KIND_PAD, MAX_LEDS, CWAVE, DRAWN | LIT | BLINK | BREATHE | HEART),
      nullptr, 150, 4, false, false, false, nullptr, -1, ROCKCAT_VID_TURTLE_BEACH},
+    // a microphone, the closest kind there is. no strobe, it gets a new colour ten times a second at best. no AIMO, the engine only draws
+    // that for the Kones and everybody else gets black
+    {0x3a56, "ROCCAT Torch", &TORCH, nullptr, 0,
+     LIGHT_CAPS(ROCKCAT_TESTED_HARDWARE, "1.00", ROCKCAT_KIND_HEADSET, 1, OFF | LIT | BREATHE, (DRAWN & ~(bit(ROCKCAT_EFFECT_STROBE) | bit(ROCKCAT_EFFECT_AIMO))) | BLINK | HEART), nullptr, 150, 3},
 };
 const device_registration reg(DEVICES, sizeof DEVICES / sizeof DEVICES[0]);
 
@@ -524,6 +610,8 @@ struct light_sim final : transport {
             return buf[0] == 0xff && len == 16 ? ROCKCAT_OK : ROCKCAT_ERR_IO;
         if (PID == 0x503a)
             return buf[0] == 0xef && buf[1] < 2 && len == 64 ? ROCKCAT_OK : ROCKCAT_ERR_IO;
+        if (PID == 0x3a56) // the top bit of the last one is the eeprom, nothing may ever set that
+            return buf[0] == 0 && len == 5 && (buf[1] == 0x80 || buf[1] == 0) && !(buf[4] & 0x80) ? ROCKCAT_OK : ROCKCAT_ERR_IO;
         if (PID != 0x2c8e || buf[0] != 0)
             return ROCKCAT_ERR_IO;
         asked = asked || (buf[1] == 0x90 && len == 9);
@@ -548,5 +636,6 @@ const sim_registration sim_elo({"elo-usb", 0x3a34, "ROCCAT Elo 7.1 USB", 3, [] {
 const sim_registration sim_air({"burst-pro-air", 0x2ca6, "ROCCAT Burst Pro Air", 0, [] { return std::unique_ptr<transport>(new light_sim<0x2ca6>); }});
 const sim_registration sim_kpa({"kone-pro-air", 0x2c8e, "ROCCAT Kone Pro Air", 2, [] { return std::unique_ptr<transport>(new light_sim<0x2c8e>); }});
 const sim_registration sim_kp7({"kp7", 0x503a, "Turtle Beach Command Series KP7", 4, [] { return std::unique_ptr<transport>(new light_sim<0x503a>); }});
+const sim_registration sim_torch({"torch", 0x3a56, "ROCCAT Torch", 3, [] { return std::unique_ptr<transport>(new light_sim<0x3a56>); }});
 
 } // namespace

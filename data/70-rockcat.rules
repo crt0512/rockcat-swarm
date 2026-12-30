@@ -88,6 +88,8 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2c8e", MODE="0660
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2c92", MODE="0660", TAG+="uaccess"
 # Turtle Beach Command Series KP7
 KERNEL=="hidraw*", ATTRS{idVendor}=="10f5", ATTRS{idProduct}=="503a", MODE="0660", TAG+="uaccess"
+# ROCCAT Torch
+KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3a56", MODE="0660", TAG+="uaccess"
 # ROCCAT Lua
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="2c2e", MODE="0660", TAG+="uaccess"
 # ROCCAT Ryos MK
@@ -158,8 +160,6 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3a3d", MODE="0660
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3a3f", MODE="0660", TAG+="uaccess"
 # ROCCAT Syn Max Air
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3a41", MODE="0660", TAG+="uaccess"
-# ROCCAT Torch
-KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3a56", MODE="0660", TAG+="uaccess"
 # ROCCAT Vulcan 100 AIMO
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="307a", MODE="0660", TAG+="uaccess"
 # ROCCAT Vulcan 120 AIMO

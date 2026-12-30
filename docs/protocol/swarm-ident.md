@@ -8,7 +8,7 @@
 - Pretend one: `ROCKCAT_SIM=vulcan-ii-mini-air`, answers nothing, to see how the gui copes
 - Product ids are from Swarms module list, see `MODULES.md`
 
-The Burst Core and Pro, Kone Pro and XP ([kone-pro.md](kone-pro.md)), the Sense AIMO pads ([sense.md](sense.md)) and the Burst Pro Air, Kone Pro Air and Elo 7.1 USB ([light-only.md](light-only.md)) moved out, at least their lights work. The Kone XP Air and its dock ([kone-xp-air.md](kone-xp-air.md)) work.
+The Burst Core and Pro, Kone Pro and XP ([kone-pro.md](kone-pro.md)), the Sense AIMO pads ([sense.md](sense.md)) and the Burst Pro Air, Kone Pro Air, Elo 7.1 USB and Torch ([light-only.md](light-only.md)) moved out, at least their lights work. The Kone XP Air and its dock ([kone-xp-air.md](kone-xp-air.md)) work.
 
 The rest of this is a head start for whoever picks one up, NOT checked.
 
@@ -48,7 +48,6 @@ The rest of this is a head start for whoever picks one up, NOT checked.
 | Elo 7.1 Air           | `3a37`, `3a39` | headset    | `ca300rx_device_c` (GUESS) |
 | Syn Pro Air           | `3a3b`, `3a3d` | headset    | `config/syn_series/`       |
 | Syn Max Air           | `3a3f`, `3a41` | headset    | `config/syn_series/`       |
-| Torch                 | `3a56`         | microphone |                            |
 
 - Vulcan II Mini Air: wireless, the monitor yaps alot of `pre_check_*` logging around its dongle
 - Kone Pure SEL: firmware in the module, `kone_pure_sel_V1.02.bin`
@@ -60,7 +59,6 @@ The rest of this is a head start for whoever picks one up, NOT checked.
   - Syn: `syn_pro_air_device_c`, `syn_max_air_device_c`
 - Elo 7.1 Air: probably `ca300rx_device_c` and `ca300tx_device_c` (receiver and headset)
   - GUESS because the CA300 battery pictures are the Elo Air ones
-- Torch: module is `TORCH`, a headset in the code because theres no microphone kind
 - Files worth a look
   - default profiles
     - `config/kone_xp_air/kone_xp_air_default_profile.dat`

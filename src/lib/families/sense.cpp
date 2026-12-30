@@ -1,7 +1,6 @@
 // Sense AIMO, the mousepad with a light left and right (343a, the wide one is 343b). not the usual conversation at all: no select, no status,
-// no checksum, just a mode report that can be read back and a frame. all of it from the RoccatSenseAimo controller of OpenRGB, the pause
-// between two writes from the Swarm monitor. nobody here has one.
-// the pad has profiles, but it only ever hands out the one that is active, so thats the one profile here. docs/protocol/sense.md
+// no checksum, just reports that say what they mean. started out as the RoccatSenseAimo controller of OpenRGB, the five profiles are from the
+// Swarm monitor and a real 343a (firmware 1.16). nobody here has the wide one, Swarm uses the same code for both though. docs/protocol/sense.md
 
 #include "../internal.h"
 
@@ -12,12 +11,36 @@
 
 namespace {
 
-constexpr uint8_t REPORT_VERSION = 0x01, REPORT_MODE = 0x02, REPORT_FRAME = 0x03;
-constexpr int LEDS = 2, WRITE_GAP_MS = 15;
-constexpr size_t MODE_SIZE = 19;
+constexpr uint8_t REPORT_VERSION = 0x01, REPORT_MODE = 0x02, REPORT_FRAME = 0x03, REPORT_ALL = 0x06;
+constexpr int LEDS = 2, PROFILES = 5, WRITE_GAP_MS = 15;
+constexpr size_t MODE_SIZE = 19, ALL_SIZE = 96;
 // [02 profile], per light [mode speed brightness 00 r g b ff], then the colour theme of Swarm (kept)
 enum : size_t { L_MODE = 0, L_SPEED = 1, L_BRIGHTNESS = 2, L_RED = 4, L_ALPHA = 7 };
 constexpr size_t light_at(int led) { return 2 + 8 * static_cast<size_t>(led); }
+// 06 has all five in a row, each one is a 02 without its id and a 00 behind it
+constexpr size_t RECORD_SIZE = MODE_SIZE - 1;
+constexpr size_t record_at(int profile) { return 1 + (RECORD_SIZE + 1) * static_cast<size_t>(profile); }
+
+// 02 answers with the active profile, number included
+int active_profile(rockcat_device *dev, uint8_t *profile)
+{
+    uint8_t now[MODE_SIZE] = {REPORT_MODE};
+    const int r = get_raw(dev, now, sizeof now);
+    if (r != ROCKCAT_OK)
+        return r;
+    if (now[1] >= PROFILES)
+        return ROCKCAT_ERR_PROTOCOL;
+    *profile = now[1];
+    return ROCKCAT_OK;
+}
+
+int send(rockcat_device *dev, const uint8_t *rep, size_t len)
+{
+    const int r = set_raw(dev, rep, len, false);
+    if (r == ROCKCAT_OK)
+        dev->io->sleep_ms(WRITE_GAP_MS);
+    return r;
+}
 
 // the pad counts from 0 (fast) to 255 (slow), here its 1 to 11 with 11 fast. 7 is what OpenRGB starts with, thats an 11
 int speed_from_pad(uint8_t v) { return 11 - (v * 10 + 127) / 255; }
@@ -34,34 +57,52 @@ struct sense_profile final : rockcat_profile {
 
     int read(rockcat_device *dev) override
     {
-        uint8_t fresh[MODE_SIZE] = {REPORT_MODE};
-        const int r = get_raw(dev, fresh, sizeof fresh);
+        uint8_t all[ALL_SIZE] = {REPORT_ALL};
+        const int r = get_raw(dev, all, sizeof all);
         if (r != ROCKCAT_OK)
             return r;
-        std::memcpy(mode, fresh, sizeof mode);
+        mode[0] = REPORT_MODE;
+        std::memcpy(mode + 1, all + record_at(index), RECORD_SIZE);
+        mode[1] = static_cast<uint8_t>(index);
         dirty = false;
         return ROCKCAT_OK;
     }
 
+    // 02 stores a profile but also switches to it, so one that isnt active has to go in through 06
     int write(rockcat_device *dev) override
     {
         if (!dirty)
             return ROCKCAT_OK;
-        // one made from a backup may have the number of a profile that is not active any more
-        uint8_t now[MODE_SIZE] = {REPORT_MODE};
-        int r = get_raw(dev, now, sizeof now);
+        uint8_t active = 0;
+        int r = active_profile(dev, &active);
         if (r != ROCKCAT_OK)
             return r;
-        mode[1] = now[1];
-        r = set_raw(dev, mode, sizeof mode, false);
-        if (r != ROCKCAT_OK)
-            return r;
-        dev->io->sleep_ms(WRITE_GAP_MS);
-        dirty = false;
+        mode[1] = static_cast<uint8_t>(index);
+        if (index == active) {
+            r = send(dev, mode, sizeof mode);
+        } else {
+            uint8_t all[ALL_SIZE] = {REPORT_ALL};
+            r = get_raw(dev, all, sizeof all);
+            if (r != ROCKCAT_OK)
+                return r;
+            std::memcpy(all + record_at(index), mode + 1, RECORD_SIZE);
+            r = send(dev, all, sizeof all);
+        }
+        if (r == ROCKCAT_OK)
+            dirty = false;
+        return r;
+    }
+
+    int set_index(int i) override
+    {
+        if (i < 0 || i >= PROFILES)
+            return ROCKCAT_ERR_ARGUMENT;
+        if (i != index)
+            dirty = true;
+        index = i;
         return ROCKCAT_OK;
     }
 
-    int set_index(int i) override { return i == 0 ? ROCKCAT_OK : ROCKCAT_ERR_ARGUMENT; }
     void export_payload(std::vector<uint8_t> &out) const override { out.insert(out.end(), mode, mode + sizeof mode); }
 
     int import_payload(const uint8_t *buf, size_t len) override
@@ -152,7 +193,7 @@ struct sense_profile final : rockcat_profile {
 
 rockcat_profile *new_profile(const device_desc *desc, int index) { return new sense_profile(desc, index); }
 
-// two bytes that read as they are, 01 12 = 1.12
+// two bytes that read as they are, 01 16 = 1.16
 int firmware(rockcat_device *dev, char *buf, size_t len)
 {
     uint8_t info[5] = {REPORT_VERSION};
@@ -162,15 +203,32 @@ int firmware(rockcat_device *dev, char *buf, size_t len)
     return r;
 }
 
-int get_active(rockcat_device *, uint8_t *profile, uint8_t *count)
+int get_active(rockcat_device *dev, uint8_t *profile, uint8_t *count)
 {
+    uint8_t now = 0;
+    const int r = active_profile(dev, &now);
+    if (r != ROCKCAT_OK)
+        return r;
     if (profile)
-        *profile = 0;
+        *profile = now;
     if (count)
-        *count = 1;
+        *count = PROFILES;
     return ROCKCAT_OK;
 }
-int set_active(rockcat_device *, uint8_t profile) { return profile == 0 ? ROCKCAT_OK : ROCKCAT_ERR_ARGUMENT; }
+
+// Swarm sends a 04 with the number afterwards, but that one does nothing on its own. the 02 is what switches
+int set_active(rockcat_device *dev, uint8_t profile)
+{
+    if (profile >= PROFILES)
+        return ROCKCAT_ERR_ARGUMENT;
+    uint8_t now = 0;
+    const int r = active_profile(dev, &now);
+    if (r != ROCKCAT_OK || now == profile)
+        return r;
+    sense_profile p(dev->desc, profile);
+    const int read = p.read(dev);
+    return read == ROCKCAT_OK ? send(dev, p.mode, sizeof p.mode) : read;
+}
 
 // it takes frames while 11 is stored as the mode, thats what OpenRGB does before it draws. the one it had comes back afterwards
 int direct_begin(rockcat_device *dev) { return park_effect(dev, true, false); }
@@ -202,23 +260,35 @@ const family_ops SENSE_FAMILY = {firmware,   get_active,    set_active,    new_p
 
 constexpr uint64_t bit(int n) { return 1ull << n; }
 constexpr uint64_t DRAWN = bit(ROCKCAT_EFFECT_AIMO) | bit(ROCKCAT_EFFECT_COLOR_FLOW) | MOUSE_MORE_EFFECTS;
-#define SENSE_CAPS                                                                                                                  \
-    {ROCKCAT_KIND_PAD, "sense", ROCKCAT_TESTED_NO, "", ROCKCAT_HAS_RGB | ROCKCAT_HAS_LED_BRIGHTNESS | ROCKCAT_HAS_DIRECT_LIGHT, 1, 0, 0, \
+#define SENSE_CAPS(tested, firmware)                                                                                                                  \
+    {ROCKCAT_KIND_PAD, "sense", tested, firmware, ROCKCAT_HAS_RGB | ROCKCAT_HAS_LED_BRIGHTNESS | ROCKCAT_HAS_DIRECT_LIGHT, PROFILES, 0, 0, \
      LEDS, 0, 0, 0, 0, {0},                                                                                                         \
      bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BREATHING) | bit(ROCKCAT_EFFECT_HEARTBEAT) | bit(ROCKCAT_EFFECT_COLORWAVE) | DRAWN, \
      DRAWN, 1, 11, ROCKCAT_EFFECT_FADE}
 
 const device_desc DEVICES[] = {
-    {0x343a, "ROCCAT Sense AIMO", &SENSE_FAMILY, nullptr, REPORT_MODE, SENSE_CAPS, nullptr, 150, 0},
-    {0x343b, "ROCCAT Sense AIMO XXL", &SENSE_FAMILY, nullptr, REPORT_MODE, SENSE_CAPS, nullptr, 150, 0},
+    {0x343a, "ROCCAT Sense AIMO", &SENSE_FAMILY, nullptr, REPORT_MODE, SENSE_CAPS(ROCKCAT_TESTED_HARDWARE, "1.16"), nullptr, 150, 0},
+    {0x343b, "ROCCAT Sense AIMO XXL", &SENSE_FAMILY, nullptr, REPORT_MODE, SENSE_CAPS(ROCKCAT_TESTED_NO, ""), nullptr, 150, 0},
 };
 const device_registration reg(DEVICES, sizeof DEVICES / sizeof DEVICES[0]);
 
-// a pretend one, made from the same facts as the code above
+// a pretend one that does what the real one did, factory light included
 struct sense_sim final : transport {
     struct state {
-        uint8_t mode[MODE_SIZE] = {REPORT_MODE, 0, 9, 7, 255, 0, 0x00, 0x48, 0xff, 0xff, 9, 7, 255, 0, 0x00, 0x48, 0xff, 0xff, 0x80};
+        uint8_t all[ALL_SIZE] = {REPORT_ALL};
+        uint8_t active = 0;
         std::mutex lock;
+        state()
+        {
+            const uint8_t factory[RECORD_SIZE] = {0, 9, 7, 255, 0, 0xff, 0, 0, 0xff, 9, 7, 255, 0, 0xff, 0, 0, 0xff, 0x80};
+            for (int p = 0; p < PROFILES; ++p)
+                store(p, factory);
+        }
+        void store(int profile, const uint8_t *record)
+        {
+            std::memcpy(all + record_at(profile), record, RECORD_SIZE);
+            all[record_at(profile)] = static_cast<uint8_t>(profile);
+        }
     };
     static state &shared()
     {
@@ -227,20 +297,33 @@ struct sense_sim final : transport {
     }
     int get_feature(uint8_t *buf, size_t len) override
     {
-        const uint8_t version[5] = {REPORT_VERSION, 0x01, 0x12, 0, 0};
         std::lock_guard<std::mutex> g(shared().lock);
-        const bool v = buf[0] == REPORT_VERSION;
-        if (!v && buf[0] != REPORT_MODE)
-            return ROCKCAT_ERR_IO;
-        const size_t n = std::min(len, v ? sizeof version : MODE_SIZE);
-        std::memcpy(buf, v ? version : shared().mode, n);
+        const uint8_t version[5] = {REPORT_VERSION, 0x01, 0x16, 0x01, 0};
+        uint8_t mode[MODE_SIZE] = {REPORT_MODE};
+        std::memcpy(mode + 1, shared().all + record_at(shared().active), RECORD_SIZE);
+        const uint8_t *from = nullptr;
+        size_t n = 0;
+        switch (buf[0]) {
+        case REPORT_VERSION: from = version; n = sizeof version; break;
+        case REPORT_MODE:    from = mode; n = sizeof mode; break;
+        case REPORT_ALL:     from = shared().all; n = ALL_SIZE; break;
+        default:             return ROCKCAT_ERR_IO;
+        }
+        n = std::min(len, n);
+        std::memcpy(buf, from, n);
         return static_cast<int>(n);
     }
     int set_feature(const uint8_t *buf, size_t len) override
     {
         std::lock_guard<std::mutex> g(shared().lock);
-        if (buf[0] == REPORT_MODE && len == MODE_SIZE) {
-            std::memcpy(shared().mode, buf, len);
+        if (buf[0] == REPORT_MODE && len == MODE_SIZE && buf[1] < PROFILES) {
+            shared().active = buf[1];
+            shared().store(buf[1], buf + 1);
+            return ROCKCAT_OK;
+        }
+        if (buf[0] == REPORT_ALL && len == ALL_SIZE) {
+            for (int p = 0; p < PROFILES; ++p)
+                shared().store(p, buf + record_at(p));
             return ROCKCAT_OK;
         }
         return buf[0] == REPORT_FRAME && len == 9 ? ROCKCAT_OK : ROCKCAT_ERR_IO;

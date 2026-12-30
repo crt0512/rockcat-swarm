@@ -191,17 +191,22 @@ extern "C" int rockcat_tuning_get(uint16_t pid, rockcat_tuning which, int *value
     const bool wireless = which == ROCKCAT_TUNING_SIGNAL_CHECK || which == ROCKCAT_TUNING_FRAME_GAP;
     if (wireless ? !d->family->signal : !d->caps.software_effects)
         return ROCKCAT_ERR_UNSUPPORTED;
+    // (nothing to switch between)
+    if (which == ROCKCAT_TUNING_PROFILE_CHECK && d->caps.profile_count <= 1)
+        return ROCKCAT_ERR_UNSUPPORTED;
     const auto &t = TUNING[which];
-    const int own = which == ROCKCAT_TUNING_PROFILE_CHECK ? d->family->ask_every_s : t.factory;
+    const bool frames = which == ROCKCAT_TUNING_FPS;
+    const int low = frames ? d->family->fps_min : t.min, high = frames ? d->family->fps_max : t.max;
+    const int own = frames ? d->family->fps : which == ROCKCAT_TUNING_PROFILE_CHECK ? d->family->ask_every_s : t.factory;
     if (min)
-        *min = t.min;
+        *min = low;
     if (max)
-        *max = t.max;
+        *max = high;
     if (factory)
         *factory = own;
     if (value) {
         const std::string v = config_get(pid, 0, t.key);
-        *value = v.empty() ? own : std::min(std::max(std::atoi(v.c_str()), t.min), t.max);
+        *value = v.empty() ? own : std::min(std::max(std::atoi(v.c_str()), low), high);
     }
     return ROCKCAT_OK;
 }

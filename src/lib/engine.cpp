@@ -150,7 +150,7 @@ int tuning(uint16_t pid, rockcat_tuning which)
 double frame_time_ms(uint16_t pid)
 {
     const int fps = tuning(pid, ROCKCAT_TUNING_FPS);
-    return fps <= 30 ? 33 : 1000.0 / fps;
+    return fps == 30 || fps <= 0 ? 33 : 1000.0 / fps;
 }
 
 // both Kone AIMOs (the Remastered and the original, two families with the same lights): they have the worker run() below

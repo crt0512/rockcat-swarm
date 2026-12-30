@@ -29,6 +29,7 @@ struct rockcat_device {
     // a second node of the same device, opened by the family when it needs one (the Vulcan AIMO streams its lights to
     // interface 3), and when the last frame went out there
     std::unique_ptr<transport> side;
+    bool light_shown = false; // light_only: the kept profile went out since this was opened
     long long side_last_ms = 0;
     // the node events come from when that isnt io (device_desc::event_interface), opened on the first poll
     std::unique_ptr<transport> events;

@@ -484,6 +484,10 @@ static int keyboard_engine_checks()
     CHECK(rockcat_tuning_get(0x2cb6, ROCKCAT_TUNING_FRAME_GAP, &every, nullptr, nullptr, nullptr) == ROCKCAT_OK && every == 10);
     CHECK(rockcat_tuning_get(0x2cb2, ROCKCAT_TUNING_FRAME_GAP, &every, nullptr, nullptr, nullptr) == ROCKCAT_ERR_UNSUPPORTED);
     CHECK(rockcat_tuning_set(pid, ROCKCAT_TUNING_FPS, 30) == ROCKCAT_OK);
+    // the Torch has its own range, and one profile so theres nothing to check
+    int low = 0, high = 0;
+    CHECK(rockcat_tuning_get(0x3a56, ROCKCAT_TUNING_FPS, &fps, &low, &high, &every) == ROCKCAT_OK && fps == 25 && low == 5 && high == 100 && every == 25);
+    CHECK(rockcat_tuning_get(0x3a56, ROCKCAT_TUNING_PROFILE_CHECK, &every, nullptr, nullptr, nullptr) == ROCKCAT_ERR_UNSUPPORTED);
     // one per keyboard, a second one gets turned away
     rockcat_engine *second = nullptr;
     CHECK(rockcat_engine_start(info.path, ROCKCAT_ENGINE_AUTO, &second) == ROCKCAT_ERR_BUSY && !second);
@@ -1365,6 +1369,54 @@ static int effects_checks(const std::string &dir)
             CHECK(rockcat_effect_option_set(0x2fda, 3, ROCKCAT_EFFECT_EQUALIZER, "style", 2) == ROCKCAT_OK);
             CHECK(rockcat_effect_option_applies(nullptr, 0x2fda, 3, ROCKCAT_EFFECT_EQUALIZER, "v_style") == 1);
             CHECK(rockcat_effect_option_applies(nullptr, 0x2fda, 3, ROCKCAT_EFFECT_EQUALIZER, "bar_colour") == 0);
+            // how fast and how much it adjusts only matters while it does, on a mouse and on a keyboard
+            // (off until somebody turns it on)
+            const std::pair<const rockcat_caps *, uint16_t> both[] = {{kc, kp}, {nullptr, 0x2fda}};
+            for (const auto &d : both) {
+                for (int on : {0, 1}) {
+                    if (on)
+                        CHECK(rockcat_effect_option_set(d.second, 3, ROCKCAT_EFFECT_EQUALIZER, "auto", 1) == ROCKCAT_OK);
+                    CHECK(rockcat_effect_option_applies(d.first, d.second, 3, ROCKCAT_EFFECT_EQUALIZER, "auto") == 1);
+                    for (const char *key : {"adapt", "depth"})
+                        CHECK(rockcat_effect_option_applies(d.first, d.second, 3, ROCKCAT_EFFECT_EQUALIZER, key) == on);
+                }
+            }
+            {
+                // a beat: one loud chunk in ten, the rest at 60%. twenty seconds of it (43 chunks a second)
+                auto beat = [](double volume, int chunks) {
+                    std::vector<double> v;
+                    for (int i = 0; i < chunks; ++i)
+                        v.push_back(volume * (i % 10 == 9 ? 1.0 : 0.6));
+                    return v;
+                };
+                auto ends = [](const std::vector<kb_heard> &h) { // the quietest and the loudest of the last ten
+                    double lo = 1, hi = 0;
+                    for (size_t i = h.size() - 10; i < h.size(); ++i) {
+                        lo = std::min(lo, h[i].band);
+                        hi = std::max(hi, h[i].band);
+                    }
+                    return std::make_pair(lo, hi);
+                };
+                // ten times quieter comes out the same, unless it is told not to adjust
+                const auto loud = ends(kb_fx_pretend_listen({{"auto", 1}}, beat(1.0, 860))), quiet = ends(kb_fx_pretend_listen({{"auto", 1}}, beat(0.1, 860)));
+                CHECK(loud.second > 0.95 && std::fabs(loud.first - quiet.first) < 0.02 && std::fabs(loud.second - quiet.second) < 0.02);
+                CHECK(ends(kb_fx_pretend_listen({}, beat(0.1, 860))).second < 0.7 * ends(kb_fx_pretend_listen({}, beat(0.3, 860))).second);
+                // more contrast, more room between the beat and what is behind it. a tone that just stays on never goes dark
+                const auto flat = ends(kb_fx_pretend_listen({{"auto", 1}, {"depth", 0}}, beat(1.0, 860))), deep = ends(kb_fx_pretend_listen({{"auto", 1}, {"depth", 100}}, beat(1.0, 860)));
+                CHECK(flat.first > loud.first + 0.05 && loud.first > deep.first + 0.05 && deep.second > 0.95);
+                CHECK(ends(kb_fx_pretend_listen({{"auto", 1}, {"depth", 100}}, std::vector<double>(4300, 0.5))).first > 0.95);
+                // loud, then ten times quieter for three seconds: fast is over it by then, slow is not
+                std::vector<double> drop = beat(1.0, 430);
+                for (double v : beat(0.1, 130))
+                    drop.push_back(v);
+                CHECK(ends(kb_fx_pretend_listen({{"auto", 1}, {"adapt", 20}}, drop)).second > 0.9);
+                CHECK(ends(kb_fx_pretend_listen({{"auto", 1}, {"adapt", 1}}, drop)).second < 0.2);
+                CHECK(kb_fx_pretend_listen({{"auto", 1}, {"adapt", 20}}, drop).back().loud > 0.3 && kb_fx_pretend_listen({{"auto", 1}, {"adapt", 1}}, drop).back().loud < 0.2);
+                // silence is silence
+                drop.insert(drop.end(), 200, 0.0);
+                const kb_heard end = kb_fx_pretend_listen({{"auto", 1}}, drop).back();
+                CHECK(end.band == 0 && end.loud < 0.001);
+            }
             // a board without colours (Sova MK) gets no choice that is about colours, the key colours stay
             rockcat_caps grey{};
             grey.kind = ROCKCAT_KIND_KEYBOARD;
@@ -3557,7 +3609,7 @@ static int light_checks()
         if (!dev || !dev->desc)
             return 1;
         char fw[16] = "";
-        CHECK(rockcat_get_firmware_version(dev, fw, sizeof fw) == ROCKCAT_OK && std::strcmp(fw, "1.12") == 0);
+        CHECK(rockcat_get_firmware_version(dev, fw, sizeof fw) == ROCKCAT_OK && std::strcmp(fw, "1.16") == 0);
         // a new pad has 9, and gets it back
         CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK && stored_effect_of(dev, 0) == 11);
         CHECK(rockcat_direct_end(dev) == ROCKCAT_OK && stored_effect_of(dev, 0) == ROCKCAT_EFFECT_AIMO);
@@ -3566,7 +3618,7 @@ static int light_checks()
         CHECK(rockcat_profile_read(dev, 0, &p) == ROCKCAT_OK && p);
         if (!p)
             return 1;
-        CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_BREATHING) == ROCKCAT_OK && rockcat_profile_set_led(p, 1, red, 1) == ROCKCAT_OK);
+        CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_BREATHING) == ROCKCAT_OK && rockcat_profile_set_led(p, 1, rockcat_color{255, 0, 0xff, 0}, 1) == ROCKCAT_OK);
         for (int v = 1; v <= 11; ++v) {
             int back = 0;
             CHECK(rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT_SPEED, v) == ROCKCAT_OK && rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT_SPEED, &back) == ROCKCAT_OK && back == v);
@@ -3574,18 +3626,31 @@ static int light_checks()
         CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
         rockcat_profile_free(p);
         // 11 = as fast as it goes = 0 on the pad. the theme byte at the end is Swarms and stays
-        CHECK(sent_as(wire, 2) == (std::vector<bytes>{{2, 0, 3, 0, 255, 0, 0, 0x48, 0xff, 0xff, 3, 0, 255, 0, 0xff, 0, 0, 0xff, 0x80}}));
+        CHECK(sent_as(wire, 2) == (std::vector<bytes>{{2, 0, 3, 0, 255, 0, 0xff, 0, 0, 0xff, 3, 0, 255, 0, 0, 0xff, 0, 0xff, 0x80}}));
         wire.clear();
         const rockcat_color two[2] = {red, half};
         CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK && stored_effect_of(dev, 0) == 11);
         CHECK(rockcat_direct_frame(dev, two, 2) == ROCKCAT_OK);
         CHECK(sent_as(wire, 3) == (std::vector<bytes>{{3, 0xff, 0, 0, 0xff, 0, 128, 0, 0xff}}));
         CHECK(rockcat_direct_end(dev) == ROCKCAT_OK && stored_effect_of(dev, 0) == ROCKCAT_EFFECT_BREATHING);
+        // one that isnt active goes in through 06, a 02 would switch to it
+        wire.clear();
+        uint8_t active = 9, count = 0;
+        CHECK(rockcat_profile_read(dev, 3, &p) == ROCKCAT_OK && rockcat_profile_set_int(p, ROCKCAT_SET_EFFECT, ROCKCAT_EFFECT_HEARTBEAT) == ROCKCAT_OK);
+        CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
+        rockcat_profile_free(p);
+        CHECK(sent_as(wire, 2).empty() && sent_as(wire, 6).size() == 1);
+        CHECK(rockcat_get_active_profile(dev, &active, &count) == ROCKCAT_OK && active == 0 && count == 5);
+        CHECK(stored_effect_of(dev, 3) == ROCKCAT_EFFECT_HEARTBEAT && stored_effect_of(dev, 0) == ROCKCAT_EFFECT_BREATHING && stored_effect_of(dev, 4) == ROCKCAT_EFFECT_AIMO);
+        // switching takes the profile along and changes nothing in it
+        CHECK(rockcat_set_active_profile(dev, 3) == ROCKCAT_OK && rockcat_get_active_profile(dev, &active, nullptr) == ROCKCAT_OK && active == 3);
+        CHECK(stored_effect_of(dev, 3) == ROCKCAT_EFFECT_HEARTBEAT && stored_effect_of(dev, 0) == ROCKCAT_EFFECT_BREATHING);
+        CHECK(rockcat_set_active_profile(dev, 5) != ROCKCAT_OK);
         rockcat_close(dev);
     }
 
     // the ones that cant be read: set, then opened again
-    for (const char *name : {"elo-usb", "burst-pro-air", "kone-pro-air", "kp7"}) {
+    for (const char *name : {"elo-usb", "burst-pro-air", "kone-pro-air", "kp7", "torch"}) {
         std::fprintf(stderr, "%s\n", name);
         std::vector<bytes> wire;
         rockcat_device *dev = open_tapped(name, wire);
@@ -3614,6 +3679,10 @@ static int light_checks()
         CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_EFFECT_SPEED, &v) == ROCKCAT_OK && v == 4);
         rockcat_profile_free(p);
         CHECK(wire.empty());
+        // freshly plugged in and nothing to draw: the one that forgets its colour gets it back, once. the others are left alone
+        CHECK(rockcat_direct_end(dev) == ROCKCAT_OK && rockcat_direct_end(dev) == ROCKCAT_OK);
+        CHECK(wire == (std::strcmp(name, "torch") == 0 ? stored : std::vector<bytes>{}));
+        wire.clear();
         std::vector<rockcat_color> frame(static_cast<size_t>(leds), red);
         CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK && rockcat_direct_frame(dev, frame.data(), leds) == ROCKCAT_OK);
         if (std::strcmp(name, "elo-usb") == 0) {
@@ -3630,6 +3699,18 @@ static int light_checks()
             CHECK(stored.size() == 3 && stored[1].size() == 25 && stored[1][2] == 0x50 && stored[1][5] == 10 && stored[1][23] == 28 && stored[1][24] == 41);
             CHECK(stored.size() == 3 && stored[2] == (bytes{0, 0x10, 0x50, 0x0b, 1, 1, 100, 100, 100, 4, 0x11, 0x22, 0x33, 0, 0x48, 0xff}));
             CHECK(wire == (std::vector<bytes>{{0, 0x10, 0x10, 0x0b, 0, 9, 100, 100, 100, 11, 0xff, 0, 0, 0xff, 0, 0}}));
+        } else if (std::strcmp(name, "torch") == 0) {
+            // green 0x22 is 17 in 7 bits and loses its lowest one, that would start an eeprom access
+            CHECK(stored == (std::vector<bytes>{{0, 0x80, 0x80, 0, 0}, {0, 0x80, 0x02, 0x08, 0x19}, {0, 0, 0, 0, 0}}));
+            CHECK(wire == (std::vector<bytes>{{0, 0x80, 0x80, 0, 0}, {0, 0x80, 0x5f, 0xc0, 0}, {0, 0, 0, 0, 0}}));
+            // the pretend one refuses a set top bit in the last byte, so every green and blue has to get past it
+            const rockcat_color picky[] = {{255, 0xff, 0xff, 0xff}, {255, 0, 0x02, 0xff}, {255, 0, 0x03, 0x80}, {200, 0x55, 0xab, 0xcd}};
+            for (const rockcat_color &pick : picky)
+                CHECK(rockcat_direct_frame(dev, &pick, 1) == ROCKCAT_OK);
+            // it lets go after every frame, or the mute button is dead
+            CHECK(wire.size() == 11 && wire[3] == (bytes{0, 0x80, 0x5f, 0xff, 0x7f}));
+            for (size_t i = 2; i < wire.size(); i += 2)
+                CHECK(wire[i] == (bytes{0, 0, 0, 0, 0}));
         } else {
             // the last frame has to go out again and again, or the keypad takes its lights back
             CHECK(stored.empty());

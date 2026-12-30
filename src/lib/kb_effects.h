@@ -48,6 +48,11 @@ void kb_fx_render(kb_fx *fx, const kb_board &board, double t, double dt, rockcat
 int kb_fx_frame_ms(const kb_fx *fx);
 // for the tests: from now on every band of the equalizer is that loud (0 to 1), whatever is playing
 void kb_fx_pretend_sound(kb_fx *fx, double level);
+// for the tests too: what the equalizer makes of sound that is that loud (1 = a loud song), one level per chunk of 23 ms
+struct kb_heard {
+    double band, loud; // the loudest band and the whole, 0 to 1
+};
+std::vector<kb_heard> kb_fx_pretend_listen(const std::map<std::string, int> &options, const std::vector<double> &levels);
 // every option of that effect as it is stored for this device and profile
 std::map<std::string, int> kb_fx_options(uint16_t pid, uint8_t profile, int effect);
 std::map<std::string, std::string> kb_fx_texts(uint16_t pid, uint8_t profile, int effect);

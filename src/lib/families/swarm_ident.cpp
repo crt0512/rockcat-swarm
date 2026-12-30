@@ -68,8 +68,6 @@ const device_desc DEVICES[] = {
     {0x3a3d, "ROCCAT Syn Pro Air", &IDENT_FAMILY, nullptr, 0x04, IDENT(ROCKCAT_KIND_HEADSET)},
     {0x3a3f, "ROCCAT Syn Max Air", &IDENT_FAMILY, nullptr, 0x04, IDENT(ROCKCAT_KIND_HEADSET)},
     {0x3a41, "ROCCAT Syn Max Air", &IDENT_FAMILY, nullptr, 0x04, IDENT(ROCKCAT_KIND_HEADSET)},
-    // a usb microphone, the closest kind we have
-    {0x3a56, "ROCCAT Torch", &IDENT_FAMILY, nullptr, 0x04, IDENT(ROCKCAT_KIND_HEADSET)},
 };
 
 const device_registration reg(DEVICES, static_cast<int>(sizeof DEVICES / sizeof DEVICES[0]));
