@@ -506,15 +506,17 @@ int rockcat_set_direct_colors(rockcat_device *dev, const rockcat_color colors[RO
 
 const char *rockcat_button_name(int index)
 {
-    static std::string shifted[ROCKCAT_BUTTON_COUNT / 2];
+    static const std::vector<std::string> shifted = [] {
+        std::vector<std::string> all;
+        for (int i = 0; i < ROCKCAT_BUTTON_COUNT / 2; ++i)
+            all.push_back(std::string("Easy-Shift + ") + BUTTON_NAMES[i]);
+        return all;
+    }();
     if (index < 0 || index >= ROCKCAT_BUTTON_COUNT)
         return "?";
     if (index < ROCKCAT_BUTTON_COUNT / 2)
         return BUTTON_NAMES[index];
-    int base = index - ROCKCAT_BUTTON_COUNT / 2;
-    if (shifted[base].empty())
-        shifted[base] = std::string("Easy-Shift + ") + BUTTON_NAMES[base];
-    return shifted[base].c_str();
+    return shifted[static_cast<size_t>(index - ROCKCAT_BUTTON_COUNT / 2)].c_str();
 }
 
 void rockcat_buttons_default(uint8_t profile, rockcat_buttons *out)

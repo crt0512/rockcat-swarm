@@ -12,6 +12,8 @@
 //   rockcat-test-replay regen FILE    rewrites the recording. only do that when the traffic was MEANT to change
 
 #include "internal.h"
+#include "host_keys.h"
+#include "lcd.h"
 #include "kb_effects.h"
 #include "kb_font.h"
 #include "kb_gif.h"
@@ -3016,6 +3018,8 @@ static std::string own_config_dir()
     std::string dir = "/tmp/rockcat-test-" + std::to_string(getpid());
     mkdir(dir.c_str(), 0700);
     setenv("XDG_CONFIG_HOME", dir.c_str(), 1);
+    // the locks of the engines are in there. a rockcat that is running for the real keyboard would keep the pretend one from getting its own
+    setenv("XDG_RUNTIME_DIR", dir.c_str(), 1);
     return dir;
 }
 
@@ -3646,6 +3650,350 @@ static int light_checks()
         CHECK(rockcat_set_active_profile(dev, 3) == ROCKCAT_OK && rockcat_get_active_profile(dev, &active, nullptr) == ROCKCAT_OK && active == 3);
         CHECK(stored_effect_of(dev, 3) == ROCKCAT_EFFECT_HEARTBEAT && stored_effect_of(dev, 0) == ROCKCAT_EFFECT_BREATHING);
         CHECK(rockcat_set_active_profile(dev, 5) != ROCKCAT_OK);
+        rockcat_close(dev);
+    }
+
+    {
+        std::fprintf(stderr, "valo\n");
+        std::vector<bytes> wire;
+        rockcat_device *dev = open_tapped("valo", wire);
+        CHECK(dev && dev->desc);
+        if (!dev || !dev->desc)
+            return 1;
+        char fw[16] = "";
+        uint8_t active = 9, count = 0;
+        int v = -1;
+        CHECK(rockcat_get_firmware_version(dev, fw, sizeof fw) == ROCKCAT_OK && std::strcmp(fw, "1.93") == 0);
+        CHECK(rockcat_get_active_profile(dev, &active, &count) == ROCKCAT_OK && active == 4 && count == 5);
+        rockcat_profile *before = nullptr;
+        CHECK(rockcat_profile_read(dev, 4, &before) == ROCKCAT_OK && before);
+        // one brightness, everything else as it was, and the checksum made new (the one it hands out is stale)
+        wire.clear();
+        CHECK(rockcat_device_set_int(dev, ROCKCAT_DEVICE_KEY_LIGHT, 2) == ROCKCAT_OK && rockcat_device_get_int(dev, ROCKCAT_DEVICE_KEY_LIGHT, &v) == ROCKCAT_OK && v == 2);
+        CHECK(sent_as(wire, 0x11) == (std::vector<bytes>{{0x11, 0x10, 0, 5, 5, 2, 0x32, 0x32, 0xc8, 0, 0xc8, 0, 0x1f, 0, 0, 0x2f, 0x02}}));
+        // locked is the opposite of what the keyboard keeps
+        CHECK(rockcat_device_get_int(dev, ROCKCAT_DEVICE_LOCKED_KEYS, &v) == ROCKCAT_OK && v == 0);
+        CHECK(rockcat_device_set_int(dev, ROCKCAT_DEVICE_LOCKED_KEYS, 0x09) == ROCKCAT_OK && rockcat_device_get_int(dev, ROCKCAT_DEVICE_LOCKED_KEYS, &v) == ROCKCAT_OK && v == 0x09);
+        CHECK(sent_as(wire, 0x11).back()[12] == 0x16);
+        CHECK(rockcat_device_set_int(dev, ROCKCAT_DEVICE_LCD_CONTRAST, 3) == ROCKCAT_OK && rockcat_device_set_int(dev, ROCKCAT_DEVICE_ESC_SWAP, 1) == ROCKCAT_OK);
+        CHECK(sent_as(wire, 0x13) == (std::vector<bytes>{{0x13, 3}}) && sent_as(wire, 0x14) == (std::vector<bytes>{{0x14, 1}}));
+        for (const auto &bad : {std::make_pair(ROCKCAT_DEVICE_KEY_LIGHT, 6), std::make_pair(ROCKCAT_DEVICE_DIM_AFTER, 0), std::make_pair(ROCKCAT_DEVICE_LOCKED_KEYS, 32)})
+            CHECK(rockcat_device_set_int(dev, bad.first, bad.second) == ROCKCAT_ERR_ARGUMENT);
+        CHECK(rockcat_device_get_int(dev, ROCKCAT_DEVICE_CLICK_DEBOUNCE, &v) == ROCKCAT_ERR_UNSUPPORTED);
+        // another profile: the layers stay, only the one there is no such layer for becomes the first
+        wire.clear();
+        CHECK(rockcat_set_active_profile(dev, 1) == ROCKCAT_OK && rockcat_get_active_profile(dev, &active, nullptr) == ROCKCAT_OK && active == 1);
+        CHECK(sent_as(wire, 0x12) == (std::vector<bytes>{{0x12, 0x0d, 0, 1, 0, 0, 1, 0, 2, 0, 3, 0, 4, 0}}));
+        // a backup brings the keyboard back, once
+        wire.clear();
+        CHECK(before && rockcat_profile_write(dev, before) == ROCKCAT_OK && rockcat_profile_write(dev, before) == ROCKCAT_OK);
+        rockcat_profile_free(before);
+        CHECK(sent_as(wire, 0x11).size() == 1 && sent_as(wire, 0x12).empty() && sent_as(wire, 0x13).size() == 1 && sent_as(wire, 0x14).size() == 1);
+        CHECK(rockcat_device_get_int(dev, ROCKCAT_DEVICE_KEY_LIGHT, &v) == ROCKCAT_OK && v == 5);
+        // what it says by itself
+        rockcat_event ev{};
+        const uint8_t typing[12] = {0, 0, 4}, profile[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 0}, macro[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 37, 0};
+        CHECK(!dev->desc->family->decode_event(typing, 12, &ev));
+        CHECK(dev->desc->family->decode_event(profile, 12, &ev) && ev.type == ROCKCAT_EVENT_CHANGED);
+        CHECK(dev->desc->family->decode_event(macro, 12, &ev) && ev.type == ROCKCAT_EVENT_HOST_ACTION && ev.value == 37);
+
+        // its macro keys: kept on the pc, the keyboard only gets told on which layers it should leave them alone
+        rockcat_profile *p = nullptr;
+        rockcat_assignment a{};
+        CHECK(rockcat_profile_read(dev, 4, &p) == ROCKCAT_OK && p);
+        CHECK(rockcat_profile_get_input(p, 0, 1, &a) == ROCKCAT_OK && a.type == ROCKCAT_KF_SHORTCUT && a.param1 == 2 && a.param2 == 0x1e);
+        CHECK(rockcat_profile_get_input(p, 3, 19, &a) == ROCKCAT_OK && a.type == ROCKCAT_KF_SHORTCUT && a.param1 == 1 && a.param2 == 0x1e);
+        CHECK(rockcat_profile_get_input(p, 0, 17, &a) == ROCKCAT_OK && a.type == ROCKCAT_KF_MUTE && rockcat_profile_get_input(p, 0, 40, &a) == ROCKCAT_OK && a.type == ROCKCAT_KF_DISABLED);
+        CHECK(rockcat_profile_get_input(p, 4, 0, &a) != ROCKCAT_OK && rockcat_profile_get_input(p, 0, 41, &a) != ROCKCAT_OK);
+        const rockcat_assignment easy{0xbf, 0, 0}, macro_key{ROCKCAT_KF_MACRO, 0, 0}, copy{ROCKCAT_KF_SHORTCUT, 1, 0x06}, f13{0x68, 0, 0}, second{ROCKCAT_KF_PROFILE_1 + 1, 0, 0};
+        CHECK(rockcat_profile_set_input(p, 0, 0, &easy) == ROCKCAT_ERR_ARGUMENT);
+        rockcat_macro m{};
+        m.loop = 2;
+        std::snprintf(m.name, sizeof m.name, "two; words");
+        for (int i = 0; i < 2; ++i) {
+            m.keys[m.count++] = rockcat_keystroke{static_cast<uint8_t>(0x04 + i), ROCKCAT_KEY_PRESS, 5};
+            m.keys[m.count++] = rockcat_keystroke{static_cast<uint8_t>(0x04 + i), ROCKCAT_KEY_RELEASE, 5};
+        }
+        rockcat_macro forever = m;
+        forever.mode = ROCKCAT_MACRO_INFINITE;
+        forever.name[0] = 0;
+        CHECK(rockcat_profile_set_macro(p, 1, 0, &m) == ROCKCAT_OK && rockcat_profile_set_input(p, 1, 0, &macro_key) == ROCKCAT_OK);
+        CHECK(rockcat_profile_set_macro(p, 1, 2, &forever) == ROCKCAT_OK && rockcat_profile_set_input(p, 1, 2, &macro_key) == ROCKCAT_OK);
+        CHECK(rockcat_profile_set_input(p, 1, 36, &copy) == ROCKCAT_OK && rockcat_profile_set_input(p, 1, 37, &f13) == ROCKCAT_OK && rockcat_profile_set_input(p, 1, 38, &second) == ROCKCAT_OK);
+        wire.clear();
+        CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK && rockcat_profile_write(dev, p) == ROCKCAT_OK);
+        bytes where{0x15, 0x18, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0x1b, 0};
+        CHECK(sent_as(wire, 0x15) == std::vector<bytes>{where} && wire.size() == 1);
+        std::vector<uint8_t> saved(20000);
+        const int size = rockcat_profile_export(p, saved.data(), saved.size());
+        rockcat_profile_free(p);
+        auto kept = [&](rockcat_profile *q) {
+            rockcat_macro got{};
+            CHECK(rockcat_profile_get_macro(dev, q, 1, 0, &got) == ROCKCAT_OK && got.count == 4 && got.loop == 2 && std::strcmp(got.name, "two; words") == 0 &&
+                  got.keys[3].key == 5 && got.keys[3].action == ROCKCAT_KEY_RELEASE && got.keys[3].delay_ms == 5);
+            CHECK(rockcat_profile_get_input(q, 1, 36, &a) == ROCKCAT_OK && a.type == copy.type && a.param1 == 1 && a.param2 == 0x06);
+        };
+        CHECK(rockcat_profile_read(dev, 4, &p) == ROCKCAT_OK && p);
+        kept(p);
+        // a backup carries them, one from before they existed leaves them alone, one with nonsense in it is refused
+        CHECK(size > 19 && rockcat_profile_reset_inputs(p) == ROCKCAT_OK && rockcat_profile_write(dev, p) == ROCKCAT_OK && sent_as(wire, 0x15).size() == 2);
+        where[20] = 1;
+        where[23] = 0x1c;
+        CHECK(sent_as(wire, 0x15).back() == where);
+        rockcat_profile_free(p);
+        p = nullptr;
+        // (the header in front of what the family wrote is the same for every device)
+        CHECK(rockcat_profile_import(dev, saved.data(), static_cast<size_t>(size), &p) == ROCKCAT_OK && p);
+        if (p) {
+            kept(p);
+            CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
+        }
+        rockcat_profile_free(p);
+        std::vector<uint8_t> payload;
+        CHECK(rockcat_profile_read(dev, 4, &p) == ROCKCAT_OK);
+        p->export_payload(payload);
+        CHECK(payload.size() > 19 && p->import_payload(payload.data(), 19) == ROCKCAT_OK && rockcat_profile_write(dev, p) == ROCKCAT_OK);
+        payload.push_back('!');
+        CHECK(p->import_payload(payload.data(), payload.size()) == ROCKCAT_ERR_ARGUMENT);
+        rockcat_profile_free(p);
+        CHECK(rockcat_profile_read(dev, 4, &p) == ROCKCAT_OK);
+        kept(p);
+        rockcat_profile_free(p);
+
+        // somebody presses them. nothing gets typed for real, what would have been lands in here
+        std::mutex lock;
+        std::vector<std::pair<int, bool>> typed;
+        typist::listen = [&](int code, bool down) {
+            std::lock_guard<std::mutex> g(lock);
+            typed.push_back({code, down});
+        };
+        using strokes = std::vector<std::pair<int, bool>>;
+        auto press = [&](int type, int value) {
+            const uint8_t rep[3] = {0x1f, static_cast<uint8_t>(type), static_cast<uint8_t>(value)};
+            CHECK(dev->io->set_feature(rep, sizeof rep) >= 0);
+        };
+        // waits until that is what was typed and a moment longer, so something too much is noticed as well
+        auto expect = [&](const strokes &want) {
+            strokes got;
+            for (int i = 0; i < 400; ++i) {
+                {
+                    std::lock_guard<std::mutex> g(lock);
+                    got = typed;
+                }
+                if (got.size() >= want.size())
+                    break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(40));
+            std::lock_guard<std::mutex> g(lock);
+            const bool same = typed == want;
+            typed.clear();
+            return same;
+        };
+        CHECK(rockcat_set_active_profile(dev, 4) == ROCKCAT_OK);
+
+        // the LCD. what a line turns into first
+        char seen[ROCKCAT_LCD_WIDTH + 1], back[ROCKCAT_LCD_TEXT];
+        auto looks = [&](const char *text, const char *want) {
+            rockcat_lcd_preview(text, 0, 2, 1, seen);
+            return std::strcmp(seen, want) == 0;
+        };
+        CHECK(looks("P{profile} L{layer}", "P3 L2           ") && looks("longer than sixteen", "longer than sixt") && looks("{what} {", "{what} {        "));
+        CHECK(looks("gr\u00fc\u00dfe \u0416 21\u00b0C\n", "gruesse ? 21C   ") && looks("{%Y}{", "2") == false && std::isdigit(seen[3]) && seen[4] == '{');
+        rockcat_lcd_preview("{time}", 0, 0, 0, seen);
+        CHECK(seen[2] == ':' && seen[5] == ' ');
+        rockcat_lcd_preview("{cpu} {ram}", 0, 0, 0, seen);
+        int cpu = -1, ram = -1;
+        CHECK(std::sscanf(seen, "%d%% %d%%", &cpu, &ram) == 2 && cpu >= 0 && cpu <= 100 && ram > 0 && ram <= 100);
+        CHECK(rockcat_lcd_state(dev) == ROCKCAT_LCD_READY && rockcat_lcd_set_line(dev, 2, 0, "a") == ROCKCAT_ERR_ARGUMENT && rockcat_lcd_set_line(dev, 0, 3, "a") == ROCKCAT_ERR_ARGUMENT);
+        CHECK(rockcat_lcd_set_line(dev, 0, 0, std::string(ROCKCAT_LCD_TEXT, 'a').c_str()) == ROCKCAT_ERR_ARGUMENT && rockcat_lcd_set_seconds(dev, 0, 0) == ROCKCAT_ERR_ARGUMENT);
+        CHECK(rockcat_lcd_set_line(dev, 0, 0, "  P{profile} L{layer} = \"1\"\n;") == ROCKCAT_OK && rockcat_lcd_get_line(dev, 0, 0, back, sizeof back) == ROCKCAT_OK &&
+              std::strcmp(back, "  P{profile} L{layer} = \"1\" ;") == 0);
+        CHECK(rockcat_lcd_set_line(dev, 0, 0, "P{profile} L{layer}") == ROCKCAT_OK && rockcat_lcd_set_line(dev, 1, 0, "one") == ROCKCAT_OK && rockcat_lcd_set_line(dev, 1, 2, "two") == ROCKCAT_OK &&
+              rockcat_lcd_set_seconds(dev, 1, 1) == ROCKCAT_OK);
+        // too long ones. every 50 ms like a clock would, that is what gets written down when it changes: when and what
+        auto played = [](std::vector<const char *> lines, int seconds, int scroll, int speed, int until, int centered = 0) {
+            lines.resize(ROCKCAT_LCD_LINES);
+            rockcat_lcd_player play{};
+            std::vector<std::pair<int, std::string>> out;
+            char now[ROCKCAT_LCD_WIDTH + 1];
+            for (int ms = 0; ms <= until; ms += 50) {
+                rockcat_lcd_play(&play, lines.data(), seconds, scroll, centered, speed, 1000000 + ms, 0, 0, now);
+                if (out.empty() || out.back().second != now)
+                    out.push_back({ms, now});
+            }
+            return out;
+        };
+        using film = std::vector<std::pair<int, std::string>>;
+        const char *const wide = "0123456789abcdefXY"; // 18, so with the gap its 21 steps around
+        film f = played({wide}, 5, ROCKCAT_LCD_SCROLL_LEFT, 4, 7000);
+        CHECK(f.size() == 22 && f[0].second == "0123456789abcdef" && f[1] == std::make_pair(1250, std::string("123456789abcdefX")) && f[2].first == 1500 &&
+              f[3].second == "3456789abcdefXY " && f[20].second == " 0123456789abcde" && f[21] == std::make_pair(6250, f[0].second));
+        f = played({wide}, 5, ROCKCAT_LCD_SCROLL_RIGHT, 2, 2600);
+        CHECK(f.size() == 4 && f[0].second == "0123456789abcdef" && f[1] == std::make_pair(1500, std::string(" 0123456789abcde")) && f[3] == std::make_pair(2500, std::string("   0123456789abc")));
+        f = played({wide}, 5, ROCKCAT_LCD_SCROLL_BOUNCE, 4, 4000);
+        CHECK(f.size() == 5 && f[2] == std::make_pair(1500, std::string("23456789abcdefXY")) && f[3] == std::make_pair(2750, std::string("123456789abcdefX")) && f[4].second == f[0].second);
+        f = played({wide}, 5, ROCKCAT_LCD_SCROLL_OFF, 4, 9000);
+        CHECK(f.size() == 1 && f[0].second == "0123456789abcdef");
+        // one that fits exactly stands still. a long one gets to its end before its the next ones turn, however short its time is
+        f = played({"0123456789abcdef"}, 1, ROCKCAT_LCD_SCROLL_LEFT, 4, 9000);
+        CHECK(f.size() == 1);
+        f = played({wide, nullptr, "short"}, 1, ROCKCAT_LCD_SCROLL_LEFT, 4, 7400);
+        CHECK(f.size() == 23 && f[21] == std::make_pair(6250, std::string("short           ")) && f[22] == std::make_pair(7250, f[0].second));
+        // in the middle: only what fits, a long one still starts at its start
+        f = played({"even", "odd", wide}, 1, ROCKCAT_LCD_SCROLL_OFF, 4, 2500, 1);
+        CHECK(f.size() == 3 && f[0].second == "      even      " && f[1].second == "      odd       " && f[2].second == "0123456789abcdef");
+        f = played({wide}, 1, ROCKCAT_LCD_SCROLL_LEFT, 4, 1300, 1);
+        CHECK(f.size() == 2 && f[0].second == "0123456789abcdef" && f[1].second == "123456789abcdefX");
+        f = played({"0123456789abcdef"}, 1, ROCKCAT_LCD_SCROLL_LEFT, 4, 1300, 1);
+        CHECK(f.size() == 1 && f[0].second == "0123456789abcdef");
+        int way = -1;
+        CHECK(rockcat_lcd_get_centered(dev, 0, &way) == ROCKCAT_OK && way == 0 && rockcat_lcd_set_centered(dev, 0, 1) == ROCKCAT_OK &&
+              rockcat_lcd_get_centered(dev, 0, &way) == ROCKCAT_OK && way == 1 && rockcat_lcd_get_centered(dev, 1, &way) == ROCKCAT_OK && way == 0 &&
+              rockcat_lcd_set_centered(dev, 0, 0) == ROCKCAT_OK && rockcat_lcd_set_centered(dev, 2, 1) == ROCKCAT_ERR_ARGUMENT);
+        CHECK(rockcat_lcd_get_scroll(dev, 0, &way) == ROCKCAT_OK && way == ROCKCAT_LCD_SCROLL_LEFT && rockcat_lcd_set_scroll(dev, 1, ROCKCAT_LCD_SCROLL_BOUNCE) == ROCKCAT_OK &&
+              rockcat_lcd_get_scroll(dev, 1, &way) == ROCKCAT_OK && way == ROCKCAT_LCD_SCROLL_BOUNCE && rockcat_lcd_set_scroll(dev, 0, 4) == ROCKCAT_ERR_ARGUMENT);
+        CHECK(rockcat_lcd_get_speed(dev, &way) == ROCKCAT_OK && way == 3 && rockcat_lcd_set_speed(dev, 5) == ROCKCAT_ERR_ARGUMENT && rockcat_lcd_set_speed(dev, 4) == ROCKCAT_OK);
+        std::mutex screen_lock;
+        std::vector<lcd_rows> screens;
+        char on[ROCKCAT_LCD_ROWS][ROCKCAT_LCD_WIDTH + 1];
+        CHECK(rockcat_lcd_shown(dev, on) == ROCKCAT_ERR_BUSY); // nobody runs an engine yet
+        lcd_show::listen = [&](const lcd_rows &r) {
+            std::lock_guard<std::mutex> g(screen_lock);
+            screens.push_back(r);
+        };
+        auto shows = [&](const char *first, const char *second, int from) {
+            for (int i = 0; i < 600; ++i) {
+                {
+                    std::lock_guard<std::mutex> g(screen_lock);
+                    for (size_t k = static_cast<size_t>(from); k < screens.size(); ++k)
+                        if (screens[k][0].compare(0, std::strlen(first), first) == 0 && screens[k][1].compare(0, std::strlen(second), second) == 0)
+                            return static_cast<int>(k);
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            return -1;
+        };
+        setenv("ROCKCAT_SIM", "valo", 1);
+        rockcat_engine *engine = nullptr;
+        CHECK(rockcat_engine_start("sim:valo", ROCKCAT_ENGINE_AUTO, &engine) == ROCKCAT_OK && engine);
+        if (!engine)
+            return 1;
+        rockcat_engine_status st{};
+        for (int i = 0; i < 400 && st.profile != 4; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            rockcat_engine_get_status(engine, &st);
+        }
+        CHECK(st.profile == 4 && st.last_error == ROCKCAT_OK);
+        const strokes ab{{30, true}, {30, false}, {48, true}, {48, false}};
+        strokes twice = ab;
+        twice.insert(twice.end(), ab.begin(), ab.end());
+        // two lines take turns, over and over
+        const int one = shows("P5 L1 ", "one ", 0), two = shows("P5 L1 ", "two ", one + 1), again = shows("P5 L1 ", "one ", two + 1);
+        CHECK(one == 0 && two == 1 && again == 2);
+        press(3, 2); // still on layer 1: shift + 1, like out of the box
+        CHECK(expect({{42, true}, {2, true}, {2, false}, {42, false}}));
+        size_t before_layer = 0;
+        press(2, 2); // layer 2
+        const auto pressed = std::chrono::steady_clock::now();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        {
+            std::lock_guard<std::mutex> g(screen_lock);
+            before_layer = screens.size();
+        }
+        press(3, 1);
+        CHECK(expect(twice));
+        press(3, 37);
+        CHECK(expect({{29, true}, {46, true}, {46, false}, {29, false}}));
+        press(3, 38);
+        CHECK(expect({{183, true}, {183, false}}));
+        press(3, 18); // a key with no usage of its own
+        CHECK(expect({{113, true}, {113, false}}));
+        press(3, 41); // nothing on it
+        CHECK(expect({}));
+        // one that runs until its pressed again, and once more until the stop key. it never leaves a key down
+        for (const auto &end : {std::make_pair(3, 3), std::make_pair(0x0d, 1)}) {
+            press(3, 3);
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            press(end.first, end.second);
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            size_t n = 0;
+            {
+                std::lock_guard<std::mutex> g(lock);
+                n = typed.size();
+                CHECK(n > ab.size() && n % 2 == 0 && !typed.back().second);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            std::lock_guard<std::mutex> g(lock);
+            CHECK(typed.size() == n);
+            typed.clear();
+        }
+        // a key that switches the profile, the keys count for the new one at once. and back from the pc
+        press(3, 39);
+        press(3, 1);
+        CHECK(expect({{42, true}, {41, true}, {41, false}, {42, false}}));
+        CHECK(rockcat_get_active_profile(dev, &active, nullptr) == ROCKCAT_OK && active == 1);
+        CHECK(rockcat_set_active_profile(dev, 4) == ROCKCAT_OK);
+        for (int i = 0; i < 400 && (st.profile != 4 || i < 1); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            rockcat_engine_get_status(engine, &st);
+            if (i == 0)
+                st.profile = 1;
+        }
+        press(3, 38);
+        CHECK(expect({{183, true}, {183, false}}));
+        // the profile key on the keyboard
+        press(1, 1);
+        press(3, 36);
+        CHECK(expect({{165, true}, {165, false}}));
+        // saved while it runs: counts from the next press on
+        CHECK(rockcat_profile_read(dev, 0, &p) == ROCKCAT_OK && rockcat_profile_set_input(p, 0, 36, &f13) == ROCKCAT_OK && rockcat_profile_write(dev, p) == ROCKCAT_OK);
+        rockcat_profile_free(p);
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        press(3, 37);
+        CHECK(expect({{183, true}, {183, false}}));
+        // a key that makes it save: nothing may be sent for 4 seconds, that would break what it saves. then its the new layer
+        CHECK(rockcat_lcd_set_line(dev, 1, 2, "") == ROCKCAT_OK);
+        press(2, 3);
+        const auto last_key = std::chrono::steady_clock::now();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        {
+            std::lock_guard<std::mutex> g(screen_lock);
+            if (last_key - pressed < std::chrono::milliseconds(3900))
+                CHECK(screens.size() == before_layer);
+            before_layer = screens.size();
+        }
+        for (int i = 0; i < 700; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            std::lock_guard<std::mutex> g(screen_lock);
+            if (screens.size() > before_layer)
+                break;
+        }
+        CHECK(std::chrono::steady_clock::now() - last_key > std::chrono::milliseconds(3900));
+        CHECK(shows("P1 L3 ", "one ", static_cast<int>(before_layer)) == static_cast<int>(before_layer));
+        // both rows scroll at once: they step together, so its never more than 4 texts a second
+        CHECK(rockcat_lcd_set_line(dev, 0, 0, wide) == ROCKCAT_OK && rockcat_lcd_set_line(dev, 1, 0, "another one thats too long") == ROCKCAT_OK);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1600));
+        size_t some = 0;
+        {
+            std::lock_guard<std::mutex> g(screen_lock);
+            some = screens.size();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+        {
+            std::lock_guard<std::mutex> g(screen_lock);
+            // (or the one before, the next one may be on its way this very moment)
+            const lcd_rows &last = screens.back(), &before = screens[screens.size() - 2];
+            CHECK(rockcat_lcd_shown(dev, on) == ROCKCAT_OK && ((last[0] == on[0] && last[1] == on[1]) || (before[0] == on[0] && before[1] == on[1])));
+            CHECK(screens.size() - some >= 3 && screens.size() - some <= 5 && screens.back()[0] != screens[some][0] && screens.back()[1] != screens[some][1]);
+        }
+        // closing: a profile number that never changes again is worse than none
+        rockcat_engine_stop(engine);
+        CHECK(rockcat_lcd_shown(dev, on) == ROCKCAT_ERR_BUSY);
+        CHECK(screens.back()[0] == "     ROCCAT     " && screens.back()[1] == " SET THE RULES  ");
+        lcd_show::listen = nullptr;
+        typist::listen = nullptr;
+        unsetenv("ROCKCAT_SIM");
         rockcat_close(dev);
     }
 

@@ -120,10 +120,66 @@ typedef enum rockcat_device_setting {
     ROCKCAT_DEVICE_CLICK_DEBOUNCE = 0, /* ms, 0 to 10, for the left and the right button */
     ROCKCAT_DEVICE_BATTERY_WARNING,    /* blinks red below that many percent: 10, 20 or 30, 0 = never */
     ROCKCAT_DEVICE_CHARGE_LIGHT,       /* 0 / 1, the lights show how full it is while it charges */
+    /* the Valo. its lights are 0 (off) to 5 */
+    ROCKCAT_DEVICE_KEY_LIGHT,
+    ROCKCAT_DEVICE_LOGO_LIGHT,
+    ROCKCAT_DEVICE_LCD_LIGHT,
+    ROCKCAT_DEVICE_LCD_CONTRAST,       /* 0 to 5 */
+    ROCKCAT_DEVICE_DIM_AFTER,          /* the keys go to half after that long without typing, in tenths of a minute, 1 to 255 */
+    ROCKCAT_DEVICE_OFF_AFTER,          /* and dark after that long, the same */
+    ROCKCAT_DEVICE_LOCKED_KEYS,        /* keys that do nothing: bit 0 left windows, 1 right windows, 2 menu, 3 caps lock, 4 tab */
+    ROCKCAT_DEVICE_ESC_SWAP,           /* 0 / 1, Esc and the record key swap places */
     ROCKCAT_DEVICE_SETTING_COUNT
 } rockcat_device_setting;
 ROCKCAT_API int rockcat_device_get_int(rockcat_device *dev, rockcat_device_setting which, int *value);
 ROCKCAT_API int rockcat_device_set_int(rockcat_device *dev, rockcat_device_setting which, int value);
+/* the text on the LCD (Valo). 2 rows, up to 3 lines each that take turns, an empty one is left out. they are kept on the pc, whoever runs
+ * rockcat_engine_start() for the keyboard puts them on it. in a line {time} {date} {cpu} {ram} {profile} {layer} get filled in, {%H:%M:%S} and the
+ * like is anything strftime knows */
+enum { ROCKCAT_LCD_ROWS = 2, ROCKCAT_LCD_LINES = 3, ROCKCAT_LCD_WIDTH = 16, ROCKCAT_LCD_TEXT = 512 /* longest line, with its 0 */ };
+/* text only gets there with a kernel driver (driver/valo-lcd). this is what stands in the way, or an error: ROCKCAT_ERR_UNSUPPORTED = no LCD */
+typedef enum rockcat_lcd_driver {
+    ROCKCAT_LCD_READY      = 0,
+    ROCKCAT_LCD_NO_DRIVER  = 1, /* not installed */
+    ROCKCAT_LCD_NOT_BUILT  = 2, /* DKMS has its source, but theres none for the kernel that runs */
+    ROCKCAT_LCD_NOT_LOADED = 3, /* installed, but it doesnt run or doesnt have the keyboard */
+    ROCKCAT_LCD_NO_ACCESS  = 4  /* it runs, but this user may not use it (udev rules) */
+} rockcat_lcd_driver;
+ROCKCAT_API int rockcat_lcd_state(rockcat_device *dev);
+ROCKCAT_API int rockcat_lcd_get_line(rockcat_device *dev, int row, int line, char *buf, size_t len);
+ROCKCAT_API int rockcat_lcd_set_line(rockcat_device *dev, int row, int line, const char *text);
+/* how long every line of a row stays, 1 to 255 */
+ROCKCAT_API int rockcat_lcd_get_seconds(rockcat_device *dev, int row, int *seconds);
+ROCKCAT_API int rockcat_lcd_set_seconds(rockcat_device *dev, int row, int seconds);
+/* what happens to a line that is longer than the row: cut off, or it moves. a scrolling line gets to its end before the next one has its turn */
+typedef enum rockcat_lcd_scroll {
+    ROCKCAT_LCD_SCROLL_LEFT   = 0, /* the way its read, round and round. how it starts out */
+    ROCKCAT_LCD_SCROLL_RIGHT  = 1,
+    ROCKCAT_LCD_SCROLL_BOUNCE = 2, /* to the end and back */
+    ROCKCAT_LCD_SCROLL_OFF    = 3
+} rockcat_lcd_scroll;
+ROCKCAT_API int rockcat_lcd_get_scroll(rockcat_device *dev, int row, int *scroll);
+ROCKCAT_API int rockcat_lcd_set_scroll(rockcat_device *dev, int row, int scroll);
+/* 1 = a line that is shorter than the row sits in the middle, 0 = on the left. how it starts out */
+ROCKCAT_API int rockcat_lcd_get_centered(rockcat_device *dev, int row, int *centered);
+ROCKCAT_API int rockcat_lcd_set_centered(rockcat_device *dev, int row, int centered);
+/* characters per second for both rows, 1 to ROCKCAT_LCD_SPEED_MAX. the keyboard needs a fifth of a second for one text, so thats as fast as it gets */
+enum { ROCKCAT_LCD_SPEED_MAX = 4 };
+ROCKCAT_API int rockcat_lcd_get_speed(rockcat_device *dev, int *speed);
+ROCKCAT_API int rockcat_lcd_set_speed(rockcat_device *dev, int speed);
+/* one row the way the engine plays it, for a preview. all 0 to start (over), now_ms = any clock that only goes forward */
+typedef struct rockcat_lcd_player {
+    int started, line, pos, once; /* once = this line was all the way through */
+    int moves;                    /* out: what is shown doesnt stand still */
+    long long began, next;
+} rockcat_lcd_player;
+ROCKCAT_API void rockcat_lcd_play(rockcat_lcd_player *play, const char *const lines[ROCKCAT_LCD_LINES], int seconds, int scroll, int centered, int speed,
+                                  long long now_ms, int profile, int layer, char out[ROCKCAT_LCD_WIDTH + 1]);
+/* whats on the LCD right now, the text the engine sent last (its own one if there was none). only knows about engines of this program,
+ * ROCKCAT_ERR_BUSY = none is running for it here */
+ROCKCAT_API int rockcat_lcd_shown(rockcat_device *dev, char out[ROCKCAT_LCD_ROWS][ROCKCAT_LCD_WIDTH + 1]);
+/* the start of a line with everything filled in, as much as fits */
+ROCKCAT_API void rockcat_lcd_preview(const char *text, int centered, int profile, int layer, char out[ROCKCAT_LCD_WIDTH + 1]);
 /* how well the dongle hears its mouse, 0 to 100. ROCKCAT_ERR_ASLEEP while the mouse isnt there, ROCKCAT_ERR_UNSUPPORTED for
  * everything without a dongle (a wireless mouse on its cable too) */
 ROCKCAT_API int rockcat_get_signal(rockcat_device *dev, int *percent);
@@ -596,7 +652,10 @@ enum { /* rockcat_caps.features */
     ROCKCAT_DIRECT_ONE_COLOUR  = 1 << 15, /* goes with DIRECT_LIGHT: from the pc all leds only get one colour together,
                                            * a frame with more of them shows what they add up to on average */
     ROCKCAT_DIRECT_PAIRS       = 1 << 16, /* the same two by two: leds 0 and 1 share a colour, 2 and 3 the next one */
-    ROCKCAT_DPI_FIXED          = 1 << 17  /* goes with DPI: every level has its one value, a profile only switches levels on and off */
+    ROCKCAT_DPI_FIXED          = 1 << 17, /* goes with DPI: every level has its one value, a profile only switches levels on and off */
+    ROCKCAT_HAS_HOST_KEYS      = 1 << 18, /* keys that only say which one they are, the pc does the rest (Valo): they do nothing
+                                           * unless rockcat_engine_start() runs for the device. their macros are kept on the pc */
+    ROCKCAT_HAS_LCD            = 1 << 19  /* a display for text, rockcat_lcd_* */
 };
 
 typedef struct rockcat_caps {
@@ -608,7 +667,8 @@ typedef struct rockcat_caps {
     int profile_count;
     int input_count;                /* buttons on a mouse, keys on a keyboard */
     int layer_count;                /* 2 on a mouse: normal and Easy-Shift[+]. 3 on a Ryos, Fn comes on top. not every
-                                     * key has something on every layer, then get/set answer ROCKCAT_ERR_UNSUPPORTED */
+                                     * key has something on every layer, then get/set answer ROCKCAT_ERR_UNSUPPORTED. 4 on a Valo,
+                                     * those get switched and not held */
     int led_count;
     int dpi_levels, dpi_min, dpi_max, dpi_step;
     int polling_hz[8];              /* zero terminated */

@@ -160,6 +160,8 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3a3d", MODE="0660
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3a3f", MODE="0660", TAG+="uaccess"
 # ROCCAT Syn Max Air
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3a41", MODE="0660", TAG+="uaccess"
+# ROCCAT Valo
+KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3201", MODE="0660", TAG+="uaccess"
 # ROCCAT Vulcan 100 AIMO
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="307a", MODE="0660", TAG+="uaccess"
 # ROCCAT Vulcan 120 AIMO
@@ -198,5 +200,11 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="10f5", ATTRS{idProduct}=="501b", MODE="0660
 KERNEL=="hidraw*", ATTRS{idVendor}=="10f5", ATTRS{idProduct}=="5001", MODE="0660", TAG+="uaccess"
 # ROCCAT Kone XP Air over bluetooth
 KERNEL=="hidraw*", KERNELS=="0005:1E7D:2CB2.*", MODE="0660", TAG+="uaccess"
+# ROCCAT Valo, the usb device next to its hidraw nodes
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1e7d", ATTR{idProduct}=="3201", MODE="0660", TAG+="uaccess"
+# to play the macro keys of the Valo
+KERNEL=="uinput", SUBSYSTEM=="misc", MODE="0660", TAG+="uaccess", OPTIONS+="static_node=uinput"
+# the LCD of the Valo, from driver/valo-lcd
+KERNEL=="valo_lcd*", SUBSYSTEM=="misc", MODE="0660", TAG+="uaccess"
 # ROCCAT Kone, the files of hid-roccat-kone. whoever is in the input group gets to use them
 ACTION=="add", SUBSYSTEM=="kone", KERNEL=="roccatkone*", RUN+="/bin/sh -c 'cd /sys%p && chgrp input profile1 profile2 profile3 profile4 profile5 settings startup_profile tcu actual_profile actual_dpi firmware_version weight'"

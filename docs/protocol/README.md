@@ -24,12 +24,11 @@ One file per protocol family. A family is a bunch of devices that talk the same 
 | [vulcan-pro](vulcan-pro.md)                 | Vulcan Pro, TKL Pro, II, II Max, II Mini, Pyro, Magmas      | Swarm, OpenRGB                | nothing                         |
 | [kone-pro](kone-pro.md)                     | Burst Core, Burst Pro, Kone Pro, Kone XP: lights only       | OpenRGB, Swarm                | nothing                         |
 | [sense](sense.md)                           | Sense AIMO, Sense AIMO XXL                                  | OpenRGB, Swarm                | Sense AIMO                      |
+| [valo](valo.md)                             | Valo                                                        | vendor driver, firmware       | Valo                            |
 | [light-only](light-only.md)                 | Elo 7.1 USB, Burst Pro Air, Kone Pro Air, KP7, Torch        | OpenRGB, Swarm (Torch)        | Torch (it takes everything)     |
 | [swarm-ident](swarm-ident.md)               | the rest of the Swarm era, nothing gets sent                | Swarm                         | name only                       |
 
 "nothing" means nobody here ever had one, so the doc could be wrong in fun ways. Whats missing or a guess is in the doc of each family.
-
-No code yet, only a doc: [valo](valo.md), from the vendor driver and firmware.
 
 What all of them have in common (the code for it is `src/lib/reports.cpp`):
 

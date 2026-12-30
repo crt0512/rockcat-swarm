@@ -152,12 +152,17 @@ GtkWidget *device_panel(app_state *s)
         int ids[16], n = rockcat_keyboard_regions(caps, ids, 16), keys = 0;
         for (int i = 0; i < n && i < 16; ++i)
             keys = std::max(keys, rockcat_keyboard_keys(caps, ids[i], nullptr));
-        if (caps->layer_count > 0)
+        if (caps->features & ROCKCAT_HAS_HOST_KEYS)
+            std::snprintf(text, sizeof text, "%d, %d of them macro keys with %d layers", keys, caps->input_count, caps->layer_count);
+        else if (caps->layer_count > 0)
             std::snprintf(text, sizeof text, "%d, on %d layers", keys, caps->layer_count);
         else // only its light is known
             std::snprintf(text, sizeof text, "%d", keys);
-        fact("KEYS", text);
-        if (light_zones(s))
+        if (keys > 0)
+            fact("KEYS", text);
+        if (caps->led_count == 0) // just a brightness (Valo)
+            std::snprintf(text, sizeof text, "one colour, only the brightness can be set");
+        else if (light_zones(s))
             std::snprintf(text, sizeof text, "%d, %s%s", caps->led_count, rockcat_keyboard_light_strips(caps) ? "strips under the keys" : "the keys are one of them",
                           caps->features & ROCKCAT_HAS_RGB ? ", any colour" : "");
         else
@@ -184,7 +189,7 @@ GtkWidget *device_panel(app_state *s)
         }
     }
     std::string can;
-    for (auto &f : {std::pair<uint32_t, const char *>{ROCKCAT_HAS_MACROS, "macros"}, {ROCKCAT_HAS_EASYSHIFT, "Easy-Shift[+]"},
+    for (auto &f : {std::pair<uint32_t, const char *>{ROCKCAT_HAS_MACROS, "macros"}, {ROCKCAT_HAS_EASYSHIFT, "Easy-Shift[+]"}, {ROCKCAT_HAS_LCD, "text on the LCD"},
                     {ROCKCAT_HAS_DIRECT_LIGHT, caps->features & ROCKCAT_DIRECT_ONE_COLOUR ? "light from the pc (one colour for the whole board)" : caps->features & ROCKCAT_DIRECT_PAIRS ? "lights from the pc (left and right)" : "lights from the pc"}, {ROCKCAT_HAS_CALIBRATION, "sensor calibration"}, {ROCKCAT_HAS_LIFT_OFF, "lift-off distance"},
                     {ROCKCAT_HAS_SENSITIVITY, "sensitivity"}, {ROCKCAT_HAS_PADDLE, "paddle calibration"},
                     {ROCKCAT_HAS_BLUETOOTH, "bluetooth"}})
@@ -227,8 +232,10 @@ void update_bluetooth(app_state *s)
         if (rockcat_bluetooth_get(dev, state.get()) != ROCKCAT_OK)
             *state = -1;
     }, [s, gen, state] {
+        if (gen != s->dev_gen)
+            return;
         s->bt_asking = false;
-        if (gen != s->dev_gen || !s->bt_label)
+        if (!s->bt_label)
             return;
         s->bt_state = *state;
         show_bluetooth(s);
@@ -241,9 +248,11 @@ static void on_bluetooth_pair(GtkButton *, gpointer data)
     if (!s->dev)
         return;
     rockcat_device *dev = s->dev;
-    const int on = s->bt_state != ROCKCAT_BLUETOOTH_PAIRING;
+    const int on = s->bt_state != ROCKCAT_BLUETOOTH_PAIRING, gen = s->dev_gen;
     auto r = std::make_shared<int>(ROCKCAT_OK);
-    device_job(s, [dev, on, r] { *r = rockcat_bluetooth_pair(dev, on); }, [s, on, r] {
+    device_job(s, [dev, on, r] { *r = rockcat_bluetooth_pair(dev, on); }, [s, gen, on, r] {
+        if (gen != s->dev_gen)
+            return;
         if (*r != ROCKCAT_OK)
             report_error(s, on ? "Start pairing" : "Stop pairing", *r);
         update_bluetooth(s);
@@ -319,31 +328,54 @@ static void on_energy_saving(GtkToggleButton *b, gpointer data)
     });
 }
 
-// a chooser for one of the rockcat_device_setting, same idea as the switch above
-static void on_device_choice(GtkComboBox *b, gpointer data)
+// a control for one of the rockcat_device_setting, same idea as the switch above
+// what a widget has to look like for that value. the locked keys are one number and a checkbox for each of them
+static void show_device_int(GtkWidget *w, int value)
 {
-    auto *s = static_cast<app_state *>(data);
-    const auto which = static_cast<rockcat_device_setting>(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "rc-which")));
-    const char *id = gtk_combo_box_get_active_id(b);
-    if (!s->dev || !id || std::atoi(id) == s->device_ints[which])
+    if (GTK_IS_COMBO_BOX(w))
+        gtk_combo_box_set_active_id(GTK_COMBO_BOX(w), std::to_string(value).c_str());
+    else if (GTK_IS_RANGE(w))
+        gtk_range_set_value(GTK_RANGE(w), value);
+    else
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w), (value & GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "rc-bit"))) != 0);
+}
+
+static void set_device_int(app_state *s, GtkWidget *w, int now)
+{
+    const auto which = static_cast<rockcat_device_setting>(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(w), "rc-which")));
+    if (!s->dev || now == s->device_ints[which])
         return;
-    const int now = std::atoi(id), before = s->device_ints[which];
+    const int before = s->device_ints[which];
     s->device_ints[which] = now;
     rockcat_device *dev = s->dev;
     const int gen = s->dev_gen;
     auto r = std::make_shared<int>(ROCKCAT_OK);
-    auto box = std::shared_ptr<GtkWidget>(GTK_WIDGET(g_object_ref(b)), [](GtkWidget *w) { g_object_unref(w); });
+    auto box = std::shared_ptr<GtkWidget>(GTK_WIDGET(g_object_ref(w)), [](GtkWidget *held) { g_object_unref(held); });
     device_job(s, [dev, which, now, r] { *r = rockcat_device_set_int(dev, which, now); }, [s, gen, r, which, before, box] {
         if (gen != s->dev_gen)
             return;
         if (*r == ROCKCAT_OK) {
-            set_status(s, "The mouse has it", "connected");
+            set_status(s, is_keyboard(s) ? "The keyboard has it" : "The mouse has it", "connected");
             return;
         }
         s->device_ints[which] = before;
-        gtk_combo_box_set_active_id(GTK_COMBO_BOX(box.get()), std::to_string(before).c_str());
-        report_error(s, "The mouse didnt take that", *r);
+        show_device_int(box.get(), before);
+        report_error(s, is_keyboard(s) ? "The keyboard didnt take that" : "The mouse didnt take that", *r);
     });
+}
+
+static void on_device_choice(GtkComboBox *b, gpointer data)
+{
+    if (const char *id = gtk_combo_box_get_active_id(b))
+        set_device_int(static_cast<app_state *>(data), GTK_WIDGET(b), std::atoi(id));
+}
+
+static void on_device_bit(GtkToggleButton *b, gpointer data)
+{
+    auto *s = static_cast<app_state *>(data);
+    const int which = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "rc-which")), bit = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "rc-bit"));
+    const int now = s->device_ints[which];
+    set_device_int(s, GTK_WIDGET(b), gtk_toggle_button_get_active(b) ? now | bit : now & ~bit);
 }
 
 GtkWidget *device_choice(app_state *s, rockcat_device_setting which, const char *const *names, const int *values, int count)
@@ -356,6 +388,122 @@ GtkWidget *device_choice(app_state *s, rockcat_device_setting which, const char 
     g_object_set_data(G_OBJECT(b), "rc-no-autoapply", GINT_TO_POINTER(1));
     g_signal_connect(b, "changed", G_CALLBACK(on_device_choice), s);
     return b;
+}
+
+// a slider goes through everything between here and there, and every write is a save in the flash of the keyboard that takes 2 seconds.
+// so it waits until nobody has moved it for a moment
+static gboolean on_slider_rests(gpointer data)
+{
+    auto *w = static_cast<GtkWidget *>(data);
+    g_object_steal_data(G_OBJECT(w), "rc-rest");
+    set_device_int(static_cast<app_state *>(g_object_get_data(G_OBJECT(w), "rc-app")), w, static_cast<int>(gtk_range_get_value(GTK_RANGE(w)) + 0.5));
+    return G_SOURCE_REMOVE;
+}
+
+static void on_slider_moved(GtkRange *b, gpointer)
+{
+    // (replacing the old one stops it, and so does the page going away)
+    g_object_set_data_full(G_OBJECT(b), "rc-rest", GUINT_TO_POINTER(g_timeout_add(600, on_slider_rests, b)),
+                           +[](gpointer id) { g_source_remove(GPOINTER_TO_UINT(id)); });
+}
+
+static GtkWidget *device_slider(app_state *s, rockcat_device_setting which, int max)
+{
+    GtkWidget *b = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, max, 1);
+    gtk_scale_set_value_pos(GTK_SCALE(b), GTK_POS_RIGHT);
+    gtk_scale_set_digits(GTK_SCALE(b), 0);
+    gtk_range_set_round_digits(GTK_RANGE(b), 0);
+    for (int i = 0; i <= max; ++i)
+        gtk_scale_add_mark(GTK_SCALE(b), i, GTK_POS_BOTTOM, nullptr);
+    gtk_widget_set_size_request(b, 260, -1);
+    show_device_int(b, s->device_ints[which]);
+    g_object_set_data(G_OBJECT(b), "rc-which", GINT_TO_POINTER(which));
+    g_object_set_data(G_OBJECT(b), "rc-app", s);
+    g_object_set_data(G_OBJECT(b), "rc-no-autoapply", GINT_TO_POINTER(1));
+    g_signal_connect(b, "format-value", G_CALLBACK(+[](GtkScale *, gdouble v, gpointer) { return v < 0.5 ? g_strdup("Off") : g_strdup_printf("%.0f", v); }), nullptr);
+    g_signal_connect(b, "value-changed", G_CALLBACK(on_slider_moved), nullptr);
+    return b;
+}
+
+// the bottom line of both boxes with what a keyboard keeps for itself and not in a profile (Valo)
+static GtkWidget *board_hint()
+{
+    GtkWidget *h = label("Counts for all profiles, and right away. Takes about 2 seconds, the media keys pause for that long.", "rc-hint");
+    gtk_label_set_line_wrap(GTK_LABEL(h), TRUE);
+    gtk_label_set_xalign(GTK_LABEL(h), 0);
+    return h;
+}
+
+static void board_row(GtkWidget *grid, int at, const char *what, GtkWidget *w)
+{
+    GtkWidget *l = label(what);
+    gtk_label_set_xalign(GTK_LABEL(l), 0);
+    gtk_grid_attach(GTK_GRID(grid), l, 0, at, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), w, 1, at, 1, 1);
+}
+
+static GtkWidget *board_grid()
+{
+    GtkWidget *grid = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
+    return grid;
+}
+
+// the illumination tab of a board whose lights are a few device settings and nothing in a profile (Valo)
+GtkWidget *build_board_light_page(app_state *s)
+{
+    GtkWidget *grid = board_grid();
+    board_row(grid, 0, "Key brightness", device_slider(s, ROCKCAT_DEVICE_KEY_LIGHT, 5));
+    board_row(grid, 1, "Logo brightness", device_slider(s, ROCKCAT_DEVICE_LOGO_LIGHT, 5));
+    // tenths of a minute. whatever is set now is in the list too, however odd
+    auto minutes = [&](rockcat_device_setting which) {
+        std::vector<int> v = {5, 10, 20, 30, 50, 100, 150, 200, 250};
+        if (std::find(v.begin(), v.end(), s->device_ints[which]) == v.end()) {
+            v.push_back(s->device_ints[which]);
+            std::sort(v.begin(), v.end());
+        }
+        std::vector<std::string> text;
+        for (int t : v) {
+            char b[32];
+            std::snprintf(b, sizeof b, t % 10 ? "%.1f minutes" : t == 10 ? "%.0f minute" : "%.0f minutes", t / 10.0);
+            text.push_back(b);
+        }
+        std::vector<const char *> names;
+        for (const std::string &t : text)
+            names.push_back(t.c_str());
+        return device_choice(s, which, names.data(), v.data(), static_cast<int>(v.size()));
+    };
+    board_row(grid, 2, "Dim the keys after", minutes(ROCKCAT_DEVICE_DIM_AFTER));
+    board_row(grid, 3, "Turn the keys off after", minutes(ROCKCAT_DEVICE_OFF_AFTER));
+    gtk_grid_attach(GTK_GRID(grid), board_hint(), 0, 4, 2, 1);
+    GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
+    gtk_container_set_border_width(GTK_CONTAINER(page), 16);
+    gtk_box_pack_start(GTK_BOX(page), box_panel("LIGHTS", grid), FALSE, FALSE, 0);
+    return page;
+}
+
+// the keys that do something else than whats printed on them (Valo)
+static GtkWidget *board_panel(app_state *s)
+{
+    GtkWidget *grid = board_grid();
+    auto check = [&](const char *what, rockcat_device_setting which, int bit) {
+        GtkWidget *b = gtk_check_button_new_with_label(what);
+        g_object_set_data(G_OBJECT(b), "rc-which", GINT_TO_POINTER(which));
+        g_object_set_data(G_OBJECT(b), "rc-bit", GINT_TO_POINTER(bit));
+        g_object_set_data(G_OBJECT(b), "rc-no-autoapply", GINT_TO_POINTER(1));
+        show_device_int(b, s->device_ints[which]);
+        g_signal_connect(b, "toggled", G_CALLBACK(on_device_bit), s);
+        return b;
+    };
+    GtkWidget *off = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    static const char *const keys[] = {"Left Win", "Right Win", "Menu", "Caps Lock", "Tab"};
+    for (int i = 0; i < 5; ++i)
+        gtk_box_pack_start(GTK_BOX(off), check(keys[i], ROCKCAT_DEVICE_LOCKED_KEYS, 1 << i), FALSE, FALSE, 0);
+    board_row(grid, 0, "Keys that do nothing", off);
+    gtk_grid_attach(GTK_GRID(grid), check("Esc and the record key swap places", ROCKCAT_DEVICE_ESC_SWAP, 1), 0, 1, 2, 1);
+    gtk_grid_attach(GTK_GRID(grid), board_hint(), 0, 2, 2, 1);
+    return box_panel("KEYBOARD", grid);
 }
 
 static void show_signal(app_state *s)
@@ -383,9 +531,9 @@ void update_signal(app_state *s)
         if (rockcat_get_signal(dev, percent.get()) != ROCKCAT_OK)
             *percent = -1;
     }, [s, gen, percent] {
-        s->signal_asking = false;
         if (gen != s->dev_gen)
             return;
+        s->signal_asking = false;
         s->signal = *percent;
         show_signal(s);
     }, false);
@@ -593,6 +741,8 @@ GtkWidget *build_settings_page(app_state *s)
             gtk_grid_attach(GTK_GRID(page), fp, 1, 0, 1, 1);
             if (caps->features & ROCKCAT_HAS_BLUETOOTH)
                 gtk_grid_attach(GTK_GRID(page), bluetooth_panel(s), 0, 1, 2, 1);
+            if (s->device_ints[ROCKCAT_DEVICE_KEY_LIGHT] >= 0)
+                gtk_grid_attach(GTK_GRID(page), board_panel(s), 0, 2, 2, 1);
             gtk_widget_destroy(left);
             gtk_widget_destroy(right);
         }
@@ -618,7 +768,8 @@ GtkWidget *build_settings_page(app_state *s)
         gtk_widget_destroy(left);
         gtk_widget_destroy(right);
     } else {
-        GtkWidget *none = label("No ROCCAT device found. Plug one in, it shows up here by itself.", "rc-hint");
+        GtkWidget *none = label(s->connecting ? "Waiting for the device to answer. It shows up here by itself, some take a few seconds."
+                                               : "No ROCCAT device found. Plug one in, it shows up here by itself.", "rc-hint");
         gtk_widget_set_margin_top(none, 40);
         gtk_grid_attach(GTK_GRID(page), none, 0, 0, 2, 1);
         gtk_widget_destroy(left);

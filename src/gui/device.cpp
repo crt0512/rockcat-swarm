@@ -102,17 +102,18 @@ void show_device_icon(app_state *s, int pid)
         g_object_unref(pix);
 }
 
-// everything connecting finds out on the device thread, for the gui thread to put on screen
+static void show_active_tab(app_state *s);
+
+// everything connecting finds out on the thread of the device, for the gui thread to put on screen
 struct connect_result {
     rockcat_device *dev = nullptr;
     int r = ROCKCAT_OK, read = ROCKCAT_OK;
-    bool want_gone = false; // the device that was asked for isnt there, the first one there is got opened instead
     rockcat_device_info info{};
     const rockcat_caps *caps = nullptr;
     std::string firmware;
     int weight = -1;
     int battery = -1, charging = 0, energy_saving = -1, signal = -1;
-    int device_ints[ROCKCAT_DEVICE_SETTING_COUNT] = {-1, -1, -1};
+    int device_ints[ROCKCAT_DEVICE_SETTING_COUNT] = {};
     unsigned lift_off_levels = 0;
     bool has_dongle = false;
     int active = 0, edit = 0;
@@ -120,32 +121,79 @@ struct connect_result {
     ~connect_result() { rockcat_profile_free(profile); }
 };
 
-// lets go of a device on the device thread, after whatever it still had to do there
+// lets go of a device on its own thread, after whatever it still had to do there
 static void close_later(app_state *s, rockcat_device *dev)
 {
-    if (dev)
-        device_job(s, [dev] { rockcat_close(dev); }, {}, false);
+    rockcat_device_info info{};
+    if (dev && rockcat_get_info(dev, &info) == ROCKCAT_OK)
+        device_job_at(s, info.path, [dev] { rockcat_close(dev); }, {}, false);
+}
+
+// a device that takes its time (a keyboard in the middle of saving needs seconds): the window says so, or it looks like it hangs.
+// everything else in it goes on working
+static gboolean on_slow_answer(gpointer data)
+{
+    auto *s = static_cast<app_state *>(data);
+    s->slow_source = 0;
+    if (!s->connecting || s->dev)
+        return G_SOURCE_REMOVE;
+    s->slow_shown = true;
+    s->caps = nullptr;
+    std::memset(&s->info, 0, sizeof s->info);
+    // who it is we know already, thats from looking for devices
+    gtk_label_set_text(GTK_LABEL(s->device_label), "ONE MOMENT");
+    show_device_icon(s, -1);
+    for (const rockcat_device_info &d : s->devices)
+        if (s->connecting_path == d.path) {
+            gtk_label_set_text(GTK_LABEL(s->device_label), d.name);
+            show_device_icon(s, d.product_id);
+        }
+    build_pages(s);
+    set_controls_sensitive(s, false);
+    set_status(s, "Waiting for the device to answer...", nullptr);
+    return G_SOURCE_REMOVE;
 }
 
 void connect_device(app_state *s)
 {
     if (s->dev || s->connecting)
         return;
+    // nobody looked yet. comes back here once thats done
+    if (!s->scanned) {
+        refresh_device_list(s);
+        return;
+    }
+    // the one that was picked in the list if its still there, else whatever comes first
+    const rockcat_device_info *pick = s->devices.empty() ? nullptr : &s->devices[0];
+    for (const rockcat_device_info &d : s->devices)
+        if (s->want_path == d.path)
+            pick = &d;
+    if (!pick) {
+        gtk_label_set_text(GTK_LABEL(s->device_label), "NO DEVICE");
+        set_status(s, "Plug in a ROCCAT device (rockcat-cli list says which ones work)", nullptr);
+        set_controls_sensitive(s, false);
+        return;
+    }
     s->connecting = true;
+    s->connecting_path = pick->path;
+    if (s->slow_source)
+        g_source_remove(s->slow_source);
+    s->slow_source = g_timeout_add(400, on_slow_answer, s);
     s->unsupported_pid = 0;
     s->unsupported_path.clear();
     const int seq = ++s->connect_seq;
-    const std::string want = s->want_path;
+    const std::string path = pick->path;
     const int want_profile = s->want_profile;
     auto res = std::make_shared<connect_result>();
-    device_job(s, [want, want_profile, res] {
-        // the one that was picked in the list if its still there, else whatever comes first
-        int r = want.empty() ? ROCKCAT_ERR_NO_DEVICE : rockcat_open(want.c_str(), &res->dev);
-        if (r != ROCKCAT_OK) {
-            res->want_gone = !want.empty();
-            res->dev = nullptr;
-            r = rockcat_open(nullptr, &res->dev);
+    show_active_tab(s);
+    device_job_at(s, path, [path, want_profile, res] {
+        // to see what a slow one looks like: how many ms, or valo=6000 for only that one
+        if (const char *slow = std::getenv("ROCKCAT_SIM_SLOW")) {
+            const char *ms = std::strchr(slow, '=');
+            if (!ms || path == "sim:" + std::string(slow, ms))
+                g_usleep(static_cast<gulong>(std::max(0, std::atoi(ms ? ms + 1 : slow))) * 1000);
         }
+        const int r = rockcat_open(path.c_str(), &res->dev);
         res->r = r;
         if (r != ROCKCAT_OK) {
             res->dev = nullptr;
@@ -191,9 +239,17 @@ void connect_device(app_state *s)
             return;
         }
         s->connecting = false;
-        if (res->want_gone)
-            s->want_path.clear();
+        if (s->slow_source)
+            g_source_remove(s->slow_source);
+        s->slow_source = 0;
+        const bool waited = s->slow_shown;
+        s->slow_shown = false;
         if (res->r != ROCKCAT_OK) {
+            // the next try goes to the first one there is
+            s->want_path.clear();
+            show_active_tab(s);
+            if (waited)
+                build_pages(s);
             gtk_label_set_text(GTK_LABEL(s->device_label), "NO DEVICE");
             set_status(s, res->r == ROCKCAT_ERR_NO_DEVICE ? "Plug in a ROCCAT device (rockcat-cli list says which ones work)"
                                                           : rockcat_strerror(res->r),
@@ -252,8 +308,11 @@ void connect_device(app_state *s)
                 build_pages(s);
                 update_profile_buttons(s);
                 wait_for_mouse(s);
-            } else
+            } else {
+                if (waited)
+                    build_pages(s);
                 report_error(s, "Reading profile failed", res->read);
+            }
             // the pages still there are from whatever was on screen before
             if (s->dev)
                 set_controls_sensitive(s, false);
@@ -273,7 +332,7 @@ void connect_device(app_state *s)
 // lets go of the device without calling it an error, for switching to another one
 void close_device(app_state *s)
 {
-    s->asleep = false;
+    s->asleep = s->asleep_asked = s->signal_asking = s->bt_asking = false; // (their answers find another dev_gen)
     close_later(s, s->dev);
     s->dev = nullptr;
     ++s->dev_gen;
@@ -292,7 +351,7 @@ void on_device_tab(GtkToggleButton *tab, gpointer data)
     if (s->updating)
         return;
     const char *path = static_cast<const char *>(g_object_get_data(G_OBJECT(tab), "path"));
-    bool current = s->dev && path && std::strcmp(path, s->info.path) == 0;
+    const bool current = path && (s->dev ? std::strcmp(path, s->info.path) == 0 : s->connecting && s->connecting_path == path);
     if (!gtk_toggle_button_get_active(tab)) {
         // clicking the one that is showing doesnt switch it off
         if (current) {
@@ -361,7 +420,7 @@ struct scan_result {
 static void show_device_list(app_state *s, const scan_result &found);
 static void after_scan(app_state *s);
 
-// looks for devices on the device thread and updates the tabs with it. the library only looks again when something in
+// looks for devices on a thread of its own and updates the tabs with it. the library only looks again when something in
 // /dev changed, so this is cheap enough to do every two seconds
 void refresh_device_list(app_state *s)
 {
@@ -371,12 +430,18 @@ void refresh_device_list(app_state *s)
     }
     s->scanning = true;
     auto res = std::make_shared<scan_result>();
-    device_job(s, [res] {
+    device_job_at(s, "", [res] {
         res->n = std::min(std::max(rockcat_enumerate(res->infos, 16), 0), 16);
         res->m = std::min(std::max(rockcat_enumerate_raw(res->raw, 48), 0), 48);
     }, [s, res] {
         s->scanning = false;
+        const bool first = !s->scanned;
+        s->scanned = true;
+        s->devices.assign(res->infos, res->infos + res->n);
         show_device_list(s, *res);
+        // (says so when theres nothing)
+        if (first && s->listed.empty())
+            connect_device(s);
         after_scan(s);
         if (s->rescan) {
             s->rescan = false;
@@ -417,7 +482,7 @@ static void show_device_list(app_state *s, const scan_result &found)
             }
         }
     }
-    // every keyboard the pc can draw on gets its engine as soon as it shows up and loses it when it goes. a start that
+    // every keyboard the pc can draw on, or has to play the macro keys of, gets its engine as soon as it shows up and loses it when it goes. a start that
     // fails (somebody else has it, the service or the cli) gets tried again on the next round
     for (int i = 0; i < n; ++i) {
         const rockcat_caps *caps = nullptr;
@@ -426,7 +491,7 @@ static void show_device_list(app_state *s, const scan_result &found)
             if (pid == infos[i].product_id)
                 break;
         // (a Kone AIMO has the engine that was there first, s->engine)
-        if (pid != infos[i].product_id || !caps || caps->carrier_effect == ROCKCAT_EFFECT_AIMO || !(caps->features & ROCKCAT_HAS_DIRECT_LIGHT))
+        if (pid != infos[i].product_id || !caps || caps->carrier_effect == ROCKCAT_EFFECT_AIMO || !(caps->features & (ROCKCAT_HAS_DIRECT_LIGHT | ROCKCAT_HAS_HOST_KEYS)))
             continue;
         if (s->kb_engines.count(infos[i].path))
             continue;
@@ -438,14 +503,14 @@ static void show_device_list(app_state *s, const scan_result &found)
         if (now.find(it->first + "\n") == std::string::npos) {
             // stopping waits for its thread, which may be giving the keyboard its lights back
             rockcat_engine *engine = it->second;
-            device_job(s, [engine] { rockcat_engine_stop(engine); }, {}, false);
+            device_job_at(s, it->first, [engine] { rockcat_engine_stop(engine); }, {}, false);
             it = s->kb_engines.erase(it);
         } else {
             ++it;
         }
     }
-    s->updating = true;
     if (now != s->listed) {
+        s->updating = true;
         s->listed = now;
         GList *old = gtk_container_get_children(GTK_CONTAINER(s->device_bar));
         for (GList *c = old; c; c = c->next)
@@ -496,22 +561,34 @@ static void show_device_list(app_state *s, const scan_result &found)
             gtk_widget_show_all(tab);
         }
         gtk_widget_set_visible(s->device_scroll, n + static_cast<int>(unknown.size()) > 1);
+        s->updating = false;
     }
+    show_active_tab(s);
+}
+
+// the tab of the device on screen, or of the one that is about to be, is down and the others arent
+static void show_active_tab(app_state *s)
+{
+    const std::string at = s->dev ? s->info.path : s->unsupported_pid ? s->unsupported_path : s->connecting ? s->connecting_path : "";
+    const bool was = s->updating;
+    s->updating = true;
     GList *tabs = gtk_container_get_children(GTK_CONTAINER(s->device_bar));
     for (GList *c = tabs; c; c = c->next) {
         const char *path = static_cast<const char *>(g_object_get_data(G_OBJECT(c->data), "path"));
-        bool on = path && ((s->dev && std::strcmp(path, s->info.path) == 0) || (!s->dev && s->unsupported_pid && s->unsupported_path == path));
+        const bool on = path && !at.empty() && at == path;
+        if (on == (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->data)) != FALSE))
+            continue;
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(c->data), on);
         if (on)
             g_idle_add(scroll_tab_into_view, g_object_ref(c->data));
     }
     g_list_free(tabs);
-    s->updating = false;
+    s->updating = was;
 }
 
 void disconnect(app_state *s, const char *why)
 {
-    s->asleep = false;
+    s->asleep = s->asleep_asked = s->signal_asking = s->bt_asking = false; // (their answers find another dev_gen)
     close_later(s, s->dev);
     s->dev = nullptr;
     ++s->dev_gen;
@@ -569,8 +646,10 @@ static void after_scan(app_state *s)
         const int gen = s->dev_gen;
         auto r = std::make_shared<int>(ROCKCAT_OK);
         device_job(s, [dev, r] { *r = rockcat_get_active_profile(dev, nullptr, nullptr); }, [s, gen, r] {
+            if (gen != s->dev_gen)
+                return;
             s->asleep_asked = false;
-            if (gen != s->dev_gen || !s->asleep || (*r != ROCKCAT_OK && *r != ROCKCAT_ERR_IO))
+            if (!s->asleep || (*r != ROCKCAT_OK && *r != ROCKCAT_ERR_IO))
                 return;
             // everything from the start, it couldnt say its firmware or battery either
             s->want_path = s->info.path;
@@ -647,7 +726,7 @@ void on_apply(GtkButton *b, gpointer data)
         s->auto_streak = 0;
     collect(s);
     set_status(s, "Writing to device...", nullptr);
-    // the device thread writes a copy: the screen can go on changing s->profile meanwhile
+    // its thread writes a copy: the screen can go on changing s->profile meanwhile
     auto res = std::make_shared<write_result>();
     res->copy = rockcat_profile_clone(s->profile);
     if (!res->copy)

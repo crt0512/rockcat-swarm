@@ -46,6 +46,10 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 - [x] **Skeltr** - `1E7D:2FC6`, module `SKELTR` v1.2128 (6.1 MB) - tested, firmware 1.25. keys, macros, lights and yes even the silly bluetooth and smart communications stuff. (Detection for calls might be possible not known yet)
 - [x] **Horde AIMO** - `1E7D:303E`, module `HORDE_AIMO` v1.0136 (4.6 MB) - tested, firmware 1.28. 5 profiles, keys on three layers, M keys, six light strips and pc effects. what the dial does cant be changed yet
 - [x] **Suora FX** - `1E7D:3246`, module `SUORA_FX` v1.0128 (5.9 MB) - tested, firmware 3.00. static per key controll possible, engine can only do one color for the whole board as per key would require writting to keyboards flash -> If someone figures out how to get around that please tell me!
+- [x] **Valo** - `1E7D:3201`, no Swarm module - tested, firmware 1.93. brightness of keys, logo and LCD, contrast, when the keys go dark, dead keys, the Esc switch, switching profiles, backups, all 41 macro keys on 4 layers in every profile
+    - The one with the LCD Screen, kinda rare and strange layout choices ahoi.
+    - The macros live on the pc and Rockcat types them, so it has to be running (tray is enough). Tested on a real one, works as it should
+    - The text on the LCD needs a small kernel driver, see [driver/valo-lcd](driver/valo-lcd/README.md). Too long ones scroll, short ones can sit in the middle
 
 ### Other
 
@@ -142,9 +146,6 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 ### Keyboard
 - [ ] **Arvo** - `1E7D:30D4`, no Swarm module
     - The cheap tiny one, Might buy but tbh who uses one of those as their main keyboard os of today.
-- [ ] **Valo** - `1E7D:3201`, no Swarm module
-    - The one with the LCD Screen, kinda rare and strange layout choices ahoi. Ordered one.
-    - Protocol is in [docs/protocol/valo.md](docs/protocol/valo.md), untested. Settings and events should work without a kernel driver, the LCD wont
 
 ### Headsets and Mics
 - [ ] **Khan AIMO** - `1E7D:39D0`, module `KHAN_AIMO` v1.0052 (13.5 MB)

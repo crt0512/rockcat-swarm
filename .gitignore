@@ -15,3 +15,10 @@ DEV/
 .mcp.json
 DRAW
 .DS_Store
+/driver/valo-lcd/*
+!/driver/valo-lcd/*.c
+/driver/valo-lcd/*.mod.c
+!/driver/valo-lcd/Makefile
+!/driver/valo-lcd/dkms.conf
+!/driver/valo-lcd/README.md
+!/driver/valo-lcd/deb/

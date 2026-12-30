@@ -176,7 +176,7 @@ int main(int argc, char **argv)
     static gchar *page = nullptr;
     const GOptionEntry entries[] = {
         {"page", 0, 0, G_OPTION_ARG_STRING, &page,
-         "Page to open: settings, buttons, illumination or advanced", "PAGE"},
+         "Page to open: settings, buttons, illumination, lcd or advanced", "PAGE"},
         {"device", 0, 0, G_OPTION_ARG_STRING, &g_start_device,
          "Device to show when several are plugged in: a product id like 2fda or a /dev/hidraw path", "WHICH"},
         {"profile", 0, 0, G_OPTION_ARG_INT, &g_start_profile,

@@ -1,6 +1,6 @@
 // what the files of the gui share: the state of the one window there is, and every function that gets called across files
 // shell.cpp builds the window out of the pages in pages/, device.cpp talks to the device, sync.cpp moves values between
-// the profile and the widgets. whatever waits on a device runs on the device thread of worker.cpp, never on the gui thread
+// the profile and the widgets. whatever waits on a device runs on the threads of worker.cpp, never on the gui thread
 #pragma once
 
 #include "window.h"
@@ -70,6 +70,8 @@ struct app_state {
     GtkWidget *apply_button = nullptr;
     GtkWidget *header = nullptr;
     GtkWidget *activate_button = nullptr;
+    guint slow_source = 0;    // waits to see if a device takes long to answer
+    bool slow_shown = false;  // and the page that says so is up
     GtkWidget *reload_button = nullptr;
 
     // settings page
@@ -163,7 +165,7 @@ struct app_state {
     GtkWidget *tray_show_item = nullptr;
 #endif
 
-    // only the device thread (worker.cpp) talks to it. the gui thread hands jobs over and never calls anything on it that
+    // only its own thread (worker.cpp) talks to it. the gui thread hands jobs over and never calls anything on it that
     // sends something
     rockcat_device *dev = nullptr;
     // goes up whenever dev goes or another one comes: a job that finds a different number when it is done was about a
@@ -171,16 +173,18 @@ struct app_state {
     int dev_gen = 0;
     // a connect is on its way (connecting), and which one: closing or picking another device makes the old one stale
     bool connecting = false;
+    std::string connecting_path;
     // the mouse didnt answer its dongle: every look for devices also looks whether its back
     bool asleep = false, asleep_asked = false;
     int connect_seq = 0;
     // a look for devices is on its way, and somebody asked for another one meanwhile
-    bool scanning = false, rescan = false;
+    bool scanning = false, rescan = false, scanned = false;
+    std::vector<rockcat_device_info> devices; // what the last look found
     rockcat_device_info info{};
     std::string firmware;
     int weight_grams = -1; // what sits in the bottom of the first Kone, -1 = this device cant tell
     int energy_saving = -1; // 0 / 1, -1 = has no such switch
-    int device_ints[ROCKCAT_DEVICE_SETTING_COUNT] = {-1, -1, -1}; // rockcat_device_get_int, -1 = not on this one
+    int device_ints[ROCKCAT_DEVICE_SETTING_COUNT] = {}; // rockcat_device_get_int, -1 = not on this one (only good while something is connected)
     unsigned lift_off_levels = 0;
     int signal = -1;        // how well the dongle hears its mouse in percent, -1 = no mouse there or no dongle
     bool has_dongle = false, signal_asking = false;
@@ -336,13 +340,16 @@ void update_raw_view(app_state *s);
 void fill(app_state *s);
 void set_controls_sensitive(app_state *s, bool on);
 void update_profile_buttons(app_state *s);
-// reads the profile being edited, on the device thread, and shows it once its there. keep_edits: changes made on screen
+// reads the profile being edited, on the thread of the device, and shows it once its there. keep_edits: changes made on screen
 // meanwhile win over what was read (reading back after a save)
 void load_profile(app_state *s, bool keep_edits = false);
-// work runs on the device thread, after every job handed over before it. done runs on the gui thread afterwards, unless
-// the window is gone by then. busy: the pointer says so while it runs (not for the look for devices every two seconds)
+// work runs on the thread of the device on screen, after every job handed over for it before. done runs on the gui thread
+// afterwards, unless the window is gone by then. busy: the pointer says so while it runs (not for the look for devices every
+// two seconds). other devices have threads of their own, so another one can be on screen by the time done runs: look at dev_gen
 void device_job(app_state *s, std::function<void()> work, std::function<void()> done = {}, bool busy = true);
-// lets the jobs that are still queued run, then stops the thread. for when the window goes
+// the same for any device, by its path
+void device_job_at(app_state *s, const std::string &path, std::function<void()> work, std::function<void()> done = {}, bool busy = true);
+// lets the jobs that are still queued run, then stops the threads. for when the window goes
 void device_jobs_finish();
 void show_device_icon(app_state *s, int pid);
 void connect_device(app_state *s);
@@ -442,6 +449,8 @@ GtkWidget *panel_title(GtkWidget *panel);
 // a box title (bold, spaced out, underlined)
 GtkWidget *title_label(const char *text);
 GtkWidget *build_keys_page(app_state *s);
+GtkWidget *build_lcd_page(app_state *s);
+GtkWidget *build_board_light_page(app_state *s);
 void keys_refresh(app_state *s);
 void keys_forget(app_state *s);
 void keys_pick(app_state *s, int input);

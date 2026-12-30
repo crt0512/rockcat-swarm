@@ -71,9 +71,11 @@ void on_lift_off_changed(GtkComboBox *box, gpointer data)
     if (s->updating || !s->dev || !id)
         return;
     rockcat_device *dev = s->dev;
-    const int level = std::atoi(id);
+    const int level = std::atoi(id), gen = s->dev_gen;
     auto r = std::make_shared<int>(ROCKCAT_OK);
-    device_job(s, [dev, level, r] { *r = rockcat_set_lift_off(dev, level); }, [s, r] {
+    device_job(s, [dev, level, r] { *r = rockcat_set_lift_off(dev, level); }, [s, gen, r] {
+        if (gen != s->dev_gen)
+            return;
         if (*r != ROCKCAT_OK)
             report_error(s, "Lift-off distance", *r);
         else
@@ -88,8 +90,11 @@ void on_calib_off(GtkButton *, gpointer data)
     if (!s->dev)
         return;
     rockcat_device *dev = s->dev;
+    const int gen = s->dev_gen;
     auto r = std::make_shared<int>(ROCKCAT_OK);
-    device_job(s, [dev, r] { *r = rockcat_calibration_off(dev); }, [s, r] {
+    device_job(s, [dev, r] { *r = rockcat_calibration_off(dev); }, [s, gen, r] {
+        if (gen != s->dev_gen)
+            return;
         if (*r != ROCKCAT_OK)
             report_error(s, "Sensor calibration", *r);
         else

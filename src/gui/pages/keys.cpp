@@ -3,6 +3,7 @@
 // a macro, or nothing. what a key can hold depends on the key and the layer, the library says (rockcat_profile_input_room)
 // changes go into the profile being edited, SAVE TO DEVICE sends them like any other change
 
+#include "../../hid_keys.h"
 #include "../app.h"
 
 #include <memory>
@@ -14,7 +15,7 @@ namespace gui {
 
 struct key_page {
     GtkWidget *view = nullptr, *hint = nullptr, *picked = nullptr;
-    GtkWidget *layer_buttons[3] = {};
+    GtkWidget *layer_buttons[4] = {};
     GtkWidget *panel = nullptr, *title = nullptr, *where = nullptr, *kind = nullptr, *stack = nullptr, *room_hint = nullptr;
     GtkWidget *key_combo = nullptr, *key_capture = nullptr;
     GtkWidget *combo_entry = nullptr, *combo_capture = nullptr;
@@ -31,26 +32,10 @@ struct key_page {
     std::vector<int> held; // keys down while recording, a held key repeats and that is not part of a macro
     gint64 last_event = 0;
     bool filling = false;
+    std::string lcd; // whats on the LCD of the picture, both rows in one. empty = no idea
 };
 
 namespace {
-
-// HID usage of a key -> linux input code (what the kernel makes of it, hid-input.c). the other way round is what a
-// key press in the window tells us: GDK gives the linux code plus 8
-constexpr uint8_t HID_TO_EVDEV[0x74] = {
-    0,   0,   0,   0,   30,  48,  46,  32,  18,  33,  34,  35,  23,  36,  37,  38,  // 0x00
-    50,  49,  24,  25,  16,  19,  31,  20,  22,  47,  17,  45,  21,  44,  2,   3,   // 0x10
-    4,   5,   6,   7,   8,   9,   10,  11,  28,  1,   14,  15,  57,  12,  13,  26,  // 0x20
-    27,  43,  43,  39,  40,  41,  51,  52,  53,  58,  59,  60,  61,  62,  63,  64,  // 0x30
-    65,  66,  67,  68,  87,  88,  99,  70,  119, 110, 102, 104, 111, 107, 109, 106, // 0x40
-    105, 108, 103, 69,  98,  55,  74,  78,  96,  79,  80,  81,  75,  76,  77,  71,  // 0x50
-    72,  73,  82,  83,  86,  127, 116, 117, 183, 184, 185, 186, 187, 188, 189, 190, // 0x60
-    191, 192, 193, 194,                                                             // 0x70
-};
-constexpr struct { uint8_t usage, evdev; } MORE_KEYS[] = {
-    {0x87, 89}, {0x88, 93}, {0x89, 124}, {0x8a, 92}, {0x8b, 94},
-    {0xe0, 29}, {0xe1, 42}, {0xe2, 56}, {0xe3, 125}, {0xe4, 97}, {0xe5, 54}, {0xe6, 100}, {0xe7, 126},
-};
 
 int usage_of(const GdkEventKey *e)
 {
@@ -142,6 +127,9 @@ bool listed_function(const rockcat_caps *caps, int t)
 }
 
 key_page *page_of(app_state *s) { return s->keys; }
+
+// macro keys that rockcat has to play (Valo), their layers get switched with a key on the keyboard
+bool pc_plays(const app_state *s) { return s->caps && (s->caps->features & ROCKCAT_HAS_HOST_KEYS); }
 
 int room(app_state *s, int layer, int input)
 {
@@ -516,7 +504,7 @@ void show_key(app_state *s)
     std::snprintf(title, sizeof title, "%s", rockcat_input_label(s->caps, input));
     gtk_label_set_text(GTK_LABEL(k->title), title);
     char where[160];
-    std::snprintf(where, sizeof where, "%s layer. Out of the box: %s", rockcat_layer_label(s->caps, k->layer),
+    std::snprintf(where, sizeof where, "%s%s. Out of the box: %s", rockcat_layer_label(s->caps, k->layer), pc_plays(s) ? "" : " layer",
                   known ? does(s->caps, f).c_str() : "not known");
     gtk_label_set_text(GTK_LABEL(k->where), where);
     gtk_widget_set_sensitive(k->reset, known);
@@ -550,6 +538,58 @@ void show_key(app_state *s)
 
 /* ---- the board ------------------------------------------------------------ */
 
+// where the picture of the Valo has its LCD, in key table coordinates
+constexpr double LCD_X = 1136, LCD_Y = 100, LCD_W = 209, LCD_H = 74;
+
+std::string lcd_now(app_state *s)
+{
+    char rows[ROCKCAT_LCD_ROWS][ROCKCAT_LCD_WIDTH + 1];
+    if (!s->dev || rockcat_lcd_shown(s->dev, rows) != ROCKCAT_OK)
+        return "";
+    return std::string(rows[0]) + rows[1];
+}
+
+// the text the keyboard has on it right now, as bright as its LCD is set
+void draw_lcd(app_state *s, cairo_t *cr, const std::string &text)
+{
+    const int set = s->device_ints[ROCKCAT_DEVICE_LCD_LIGHT];
+    const double light = set < 0 ? 1 : set / 5.0, ink = 0.35 + 0.65 * light;
+    cairo_save(cr);
+    cairo_rectangle(cr, LCD_X, LCD_Y, LCD_W, LCD_H);
+    cairo_clip(cr);
+    cairo_set_source_rgb(cr, 0.05 + 0.02 * light, 0.05 + 0.13 * light, 0.06 + 0.34 * light);
+    cairo_paint(cr);
+    cairo_select_font_face(cr, "monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    const double cell = (LCD_W - 12) / ROCKCAT_LCD_WIDTH, line = (LCD_H - 10) / ROCKCAT_LCD_ROWS;
+    cairo_set_font_size(cr, cell * 1.6);
+    cairo_set_source_rgb(cr, 0.75 * ink, 0.89 * ink, ink);
+    for (size_t i = 0; i < text.size(); ++i) {
+        // every letter in the middle of its own field like on the real one, so nothing moves about when the text does
+        const char letter[2] = {text[i], 0};
+        cairo_text_extents_t e;
+        cairo_text_extents(cr, letter, &e);
+        const double col = static_cast<double>(i % ROCKCAT_LCD_WIDTH), row = static_cast<double>(i / ROCKCAT_LCD_WIDTH);
+        cairo_move_to(cr, LCD_X + 6 + col * cell + (cell - e.x_advance) / 2, LCD_Y + 5 + (row + 0.72) * line);
+        cairo_show_text(cr, letter);
+    }
+    cairo_restore(cr);
+}
+
+// it scrolls and has the time on it, so somebody has to look. only draws when there is something new, and not for a page nobody sees
+gboolean lcd_look(gpointer data)
+{
+    auto *s = static_cast<app_state *>(data);
+    key_page *k = page_of(s);
+    if (!k || !k->view || !gtk_widget_get_mapped(k->view))
+        return G_SOURCE_CONTINUE;
+    std::string now = lcd_now(s);
+    if (now != k->lcd) {
+        k->lcd = std::move(now);
+        gtk_widget_queue_draw(k->view);
+    }
+    return G_SOURCE_CONTINUE;
+}
+
 gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer data)
 {
     auto *s = static_cast<app_state *>(data);
@@ -558,16 +598,19 @@ gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer data)
         return FALSE;
     keyboard_draw_board(s, w, cr, [&](const rockcat_key &key, double *rgb) {
         // keys with nothing on this layer stay dark
-        double v = room(s, k->layer, key.led) ? 0.82 : 0.22;
+        double v = room(s, k->layer, key.led) ? 0.82 : pc_plays(s) ? 0.38 : 0.22;
         rgb[0] = rgb[1] = rgb[2] = v;
     });
+    if (!k->lcd.empty())
+        draw_lcd(s, cr, k->lcd);
     const rockcat_key *keys = nullptr;
     int n = keyboard_key_count(s, &keys);
     for (int i = 0; i < n; ++i) {
         const rockcat_key &key = keys[i];
         const key_box cap = keyboard_cap(s, i);
         const bool mine = changed(s, k->layer, key.led);
-        const bool picked = key.led == k->selected, hover = key.led == k->hover;
+        // (-1 = a key nobody can change, a Valo has a hundred of those)
+        const bool picked = key.led >= 0 && key.led == k->selected, hover = key.led >= 0 && key.led == k->hover;
         if (mine) {
             // a key that does something else than it did out of the box: tinted, with what it does now written on it
             cairo_set_source_rgba(cr, 0.20, 0.55, 0.95, 0.55);
@@ -620,7 +663,7 @@ gboolean on_motion(GtkWidget *w, GdkEventMotion *e, gpointer data)
     if (hover != k->hover) {
         k->hover = hover;
         std::string tip;
-        if (key) {
+        if (key && key->led >= 0) {
             rockcat_assignment a{};
             tip = key->name;
             if (get(s, k->layer, key->led, &a))
@@ -660,7 +703,7 @@ void on_layer(GtkToggleButton *b, gpointer data)
     }
     k->layer = layer;
     k->filling = true;
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
         if (k->layer_buttons[i] && i != layer)
             gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(k->layer_buttons[i]), FALSE);
     k->filling = false;
@@ -778,8 +821,10 @@ GtkWidget *build_keys_page(app_state *s)
     add_class(bar, "linked");
     // a Suora FX has one layer and that one only counts in its game mode
     const bool game_mode = n_layers(s) == 1 && std::strcmp(rockcat_layer_label(s->caps, 0), "Normal") != 0;
-    const char *names[3] = {"NORMAL", "WITH EASY-SHIFT HELD", "WITH FN HELD"};
-    for (int i = 0; i < std::min(3, n_layers(s)); ++i) {
+    const char *held[4] = {"NORMAL", "WITH EASY-SHIFT HELD", "WITH FN HELD", "?"};
+    const char *switched[4] = {"LAYER 1", "LAYER 2", "LAYER 3", "LAYER 4"};
+    const char *const *names = pc_plays(s) ? switched : held;
+    for (int i = 0; i < std::min(4, n_layers(s)); ++i) {
         GtkWidget *b = gtk_toggle_button_new_with_label(game_mode ? "GAME MODE" : names[i]);
         g_object_set_data(G_OBJECT(b), "layer", GINT_TO_POINTER(i));
         g_object_set_data(G_OBJECT(b), "rc-no-autoapply", GINT_TO_POINTER(1));
@@ -806,8 +851,17 @@ GtkWidget *build_keys_page(app_state *s)
     g_signal_connect(k->view, "motion-notify-event", G_CALLBACK(on_motion), s);
     g_signal_connect(k->view, "leave-notify-event", G_CALLBACK(on_leave), s);
     keyboard_keep_shape(s, k->view);
+    if (s->caps->features & ROCKCAT_HAS_LCD) {
+        k->lcd = lcd_now(s);
+        // (with the picture, so it goes once that does)
+        g_object_set_data_full(G_OBJECT(k->view), "rc-lcd", GUINT_TO_POINTER(g_timeout_add(100, lcd_look, s)),
+                               +[](gpointer id) { g_source_remove(GPOINTER_TO_UINT(id)); });
+    }
     gtk_box_pack_start(GTK_BOX(left), k->view, FALSE, FALSE, 0);
-    k->hint = label(game_mode ? "Click a key to change what it does. The changes only count while the keyboard is in game mode (the Mode "
+    k->hint = label(pc_plays(s) ? "Click a macro key (the light ones) to change what it does on the layer above. Every profile has its own four "
+                                  "layers. Rockcat types the macros, so it has to be running, in the tray is enough. Blue keys do something "
+                                  "else than out of the box."
+                    : game_mode ? "Click a key to change what it does. The changes only count while the keyboard is in game mode (the Mode "
                                 "key switches it), outside of it every key is just itself. Blue keys do something else than out of the box."
                               : "Click a key to change what it does on the layer above. Blue keys do something else than out of the box, "
                                 "dark keys have nothing of their own on that layer.", "rc-hint");

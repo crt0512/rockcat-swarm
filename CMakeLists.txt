@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(rockcat-swarm VERSION 2.6.7 LANGUAGES C CXX)
+project(rockcat-swarm VERSION 2.7.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -61,6 +61,8 @@ add_library(rockcat-objs OBJECT
   src/lib/rockcat.cpp
   src/lib/names.cpp
   src/lib/engine.cpp
+  src/lib/host_keys.cpp
+  src/lib/lcd.cpp
   src/lib/config.cpp
   src/lib/transport_hid.cpp
   src/lib/transport_bluetooth.cpp
@@ -148,6 +150,12 @@ if(ROCKCAT_BUILD_GUI)
   file(GLOB ASSET_FILES RELATIVE ${ASSET_DIR} CONFIGURE_DEPENDS ${ASSET_DIR}/views/*/*.ini
        ${ASSET_DIR}/devices/*.svg ${ASSET_DIR}/views/*/*.svg ${ASSET_DIR}/keyboards/*/*.svg
        ${ASSET_DIR}/devices/*.webp ${ASSET_DIR}/views/*/*.webp ${ASSET_DIR}/keyboards/*/*.webp)
+  # there never were ROCCAT pictures of the Valo in Swarms style, it gets its free ones either way
+  set(FREE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/assets/free)
+  if(ROCKCAT_ROCCAT_ASSETS)
+    file(GLOB OWN_FILES RELATIVE ${FREE_DIR} CONFIGURE_DEPENDS ${FREE_DIR}/devices/3201.svg ${FREE_DIR}/keyboards/3201/*.svg)
+    list(APPEND ASSET_FILES ${OWN_FILES})
+  endif()
   set(ASSET_XML ${CMAKE_CURRENT_BINARY_DIR}/rockcat-assets.gresource.xml)
   set(ASSET_C ${CMAKE_CURRENT_BINARY_DIR}/rockcat-assets.c)
   set(ASSET_ENTRIES "")
@@ -159,13 +167,17 @@ if(ROCKCAT_BUILD_GUI)
     else()
       string(APPEND ASSET_ENTRIES "    <file>${f}</file>\n")
     endif()
-    list(APPEND ASSET_DEPENDS ${ASSET_DIR}/${f})
+    if(EXISTS ${ASSET_DIR}/${f})
+      list(APPEND ASSET_DEPENDS ${ASSET_DIR}/${f})
+    else()
+      list(APPEND ASSET_DEPENDS ${FREE_DIR}/${f})
+    endif()
   endforeach()
   file(WRITE ${ASSET_XML} "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gresources>\n  <gresource prefix=\"/org/rockcat/swarm/assets\">\n${ASSET_ENTRIES}  </gresource>\n</gresources>\n")
   add_custom_command(
     OUTPUT ${ASSET_C}
     COMMAND ${GLIB_COMPILE_RESOURCES} --target=${ASSET_C} --generate-source --c-name rockcat_assets
-            --sourcedir=${ASSET_DIR} ${ASSET_XML}
+            --sourcedir=${ASSET_DIR} --sourcedir=${FREE_DIR} ${ASSET_XML}
     DEPENDS ${ASSET_XML} ${ASSET_DEPENDS}
     VERBATIM)
   add_executable(rockcat-swarm
@@ -186,6 +198,7 @@ if(ROCKCAT_BUILD_GUI)
     src/gui/pages/settings.cpp
     src/gui/pages/buttons.cpp
     src/gui/pages/keys.cpp
+    src/gui/pages/lcd.cpp
     src/gui/pages/illumination.cpp
     src/gui/pages/advanced.cpp
     ${GRESOURCE_C}

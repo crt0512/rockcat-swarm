@@ -2,8 +2,10 @@
 
 `1e7d:3201`, the 2009 one with the LCD and 41 macro keys. Older than everything else in here and it shows.
 
-- NOT in rockcat yet, there is no code for it, this is only what the thing speaks
-- Read out of the vendor driver and firmware 193, nothing of it was ever tried on a real one
+- In rockcat: settings, contrast, the Esc switch, switching profiles, backups, the macro keys (the pc plays them, see below) and the LCD text (with a little kernel driver). NOT in there: macros stored on the keyboard
+- Read out of the vendor driver and firmware 193, then tried on a real one with 1.93
+  - tried: loading and reading settings, profiles, stamp and where the macros live, writing settings, contrast, Esc switch, profiles, where the macros live, LCD text and the macro keys with the pc playing them
+  - never tried: macros stored on the keyboard
 - No Swarm module and not in roccat-tools either, so nobody to copy from :(
 
 ## How it talks
@@ -18,8 +20,11 @@ No feature reports. Its all HID control requests with made up report types, the 
   - `1` done
   - `2` wrong checksum
   - `3` busy
+  - after anything that gets saved wait 1.6 seconds BEFORE asking, see below
 - Checksums are the usual 16 bit byte sum, little endian, in the last two bytes
-- Stored stuff has to be loaded first: write the load command with a single `00`, wait for the status, then read
+- Stored stuff has to be loaded first: write the load command with a single `00`, wait 100 ms, wait for the status, then read
+  - the 100 ms matter. right after the command the status still says `1` from before, and what can be read then is whatever was in that memory. The LCD text uses the same memory, so with a clock on the LCD the settings came back as spaces
+  - tried with a text every second: after 10 ms 5 of 27 reads were right, after 100 ms or more all 67
 
 | load   | then read | bytes  | what                                 |
 |--------|-----------|--------|--------------------------------------|
@@ -54,6 +59,21 @@ NEVER SEND THESE:
 - `065b` with 1 to 7 are factory tests
   - 6 wipes the whole flash, the driver uses that one for "restore defaults" and then waits 70 seconds
 
+## Saving, or how to break it by asking if its done
+
+Settings, contrast, Esc switch and profiles are all in one page of the flash. No matter which one gets written, the keyboard wipes the whole page and writes it again from memory.
+
+- Wiping takes 1 second, the writing comes right after that
+- Any request in that moment cuts the writing off, everything behind it is `ff`. Asking for the status counts
+  - asked every 1 or 10 ms: 13 of 14 saves broken
+  - left alone for 1.6 seconds: 0 of 14
+- Its status still says `1` after that, it has no idea
+- When it gets power it adds up the page (settings, contrast, Esc, profiles), and if thats wrong it goes back to factory settings
+- The memory is still fine, so any other save repairs it. rockcat checks the page every time it reads it and sends the Esc switch it already has if something is missing
+- One `aa5b` loads the whole page, `0a5b` and `0b5b` can be read after it too. Both have a checksum and sit at the end, so if they are good nothing got cut off
+- It saves by itself too, 1.5 seconds after its own brightness and profile keys
+- Done after: 1.0 seconds, 1.3 for the profiles
+
 ## Settings, `005b`
 
 | offset | bytes | what                                      |
@@ -61,7 +81,7 @@ NEVER SEND THESE:
 | 0      | 2     | `10 00`, the length                       |
 | 2      | 1     | logo brightness, 0-5                      |
 | 3      | 1     | LCD brightness, 0-5                       |
-| 4      | 1     | key brightness, probably 0-5 too          |
+| 4      | 1     | key brightness, 0-5                       |
 | 5      | 1     | dim the keys to 50% after, in 0.1 minutes |
 | 6      | 1     | turn the keys off after, in 0.1 minutes   |
 | 7      | 2     | LCD row 1 cycle time, in 0.1 seconds      |
@@ -73,6 +93,7 @@ NEVER SEND THESE:
 
 - Enabled keys: bit 0 left win, 1 right win, 2 context, 3 caps lock, 4 tab
 - Factory is `10 00 03 03 00 32 32 c8 00 c8 00 1f 00 00` + checksum
+- The checksum in there can be wrong when its read, the keyboard adds up the wrong bytes if it saves by itself. When writing it has to be right
 - The units come from how the driver prints the numbers
 - Note : the driver only ever fills the low byte of the cycle times, the firmware takes all 16 bit
 
@@ -83,6 +104,8 @@ NEVER SEND THESE:
 - `[0d 00 active 00 L1 01 L2 02 L3 03 L4 04 L5]`
   - L1 to L5 = active layer of that profile
   - no checksum on this one
+  - reads as `00 0d` at the start, wants `0d 00` when written
+  - unused profiles can have garbage as layer (`70` on the real one)
 - Where the macros live: `18 00`, then one byte per profile x 4 + layer (20 of them), checksum
   - 1 = on the keyboard, 0 = on the pc
   - on the pc means the keyboard only says which key got pressed, something else has to do the work
@@ -141,12 +164,15 @@ A key gets written as a macro no matter what type it is, the types without data 
 - Per row (52 bytes): row number (0 / 1), then 3 x 17 bytes
   - first byte 0, 1, 2 = which text, `ff` = unused
   - then 16 characters, padded with spaces
-- If only one row is in use the driver puts `aa` as first byte of the empty one, havent looked into why
+- If only one row is in use the driver puts `aa` as first byte of the empty one. The firmware never looks at that byte, block 1 is row 1 and block 2 is row 2
+- Its only kept in memory, so no wear and no waiting 1.6 seconds, but its gone without power
+- Which block it was gets read out of the last request AFTER the keyboard is done with whatever it was doing. So the next request has to wait a bit, even asking for the status. 100 ms is what rockcat does, the caps lock light is a request too and can still get in between
+- The cycling starts over with every text. For something like a clock its easier to only ever send one text per row and cycle on the pc
 - Dont send text between event `05 01` and `05 02`, the keyboard is using the LCD itself then
 
 ## Events
 
-The key report on interface 0 is 12 bytes, 8 normal ones and 4 "constant" ones. Those 4 arent constant at all (what a shocker i know), so this works with plain hidraw.
+The key report on interface 1 is 12 bytes, 8 normal ones and 4 "constant" ones. Those 4 arent constant at all (what a shocker i know), so this works with plain hidraw.
 
 Byte 9 is the type, 10 and 11 the data:
 
@@ -163,7 +189,7 @@ Byte 9 is the type, 10 and 11 the data:
 | `0a` | value         | 1 logo, 2 LCD, 3 keys | brightness changed             |
 
 - `04` is one of the factory tests, `0b` gets sent around recording and the driver ignores it
-- `0c` and `0d` pause and stop a running macro if you ask the driver, didnt find the firmware sending them
+- `0c` is the play key and `0d` the stop key for macros, byte 10: 1 = down, 0 = up
 
 ## Linux
 
@@ -174,11 +200,17 @@ The keyboard wants exactly `21` and `a1` as request type, and thats a problem fo
   - reading contrast, status and `035b`, yes
   - writing, no, it can only do types 1 to 3 and puts the id in front of the data
 - libusb
-  - settings, contrast, profiles, Esc switch, all good with wIndex 1. Only needs interface 1 (media keys), so typing keeps working
-  - the LCD doesnt work. usbfs looks at the low byte of wIndex and theres no interface 3
+  - settings, contrast, profiles, Esc switch, all good with wIndex 0. Only needs interface 0 (mouse and media keys), so typing on interface 1 keeps working
+  - the kernel has to let go of interface 0 for that and get it back after, so no media keys for a moment (0.1 seconds for reading, 2 for writing)
+  - the LCD doesnt work. usbfs looks at the low byte of wIndex and theres no interface 3. The firmware wants exactly that 3 and exactly `21`, so no way around it
   - same for macros, it only lets profile 1 layer 1 and 2 through, which are the ones nobody stores on the keyboard
-- A small kernel driver could send all of it, the kernel doesnt check itself
-- Macros of profile 1 to 4 dont need any of that, event `03` and something that types is enough
+- A small kernel driver can send all of it, the kernel doesnt check itself
+  - `driver/valo-lcd` does that for the LCD and only for the LCD: `/dev/valo_lcdN` takes the 104 bytes
+- Macros dont need any of that, event `03` and something that types is enough. Thats how rockcat does it, for all 5 profiles:
+  - what the keys do is kept in the config of the pc, the keyboard only gets a 0 in "where the macros live" for every layer that has something of its own
+  - the gui (or `rockcat-cli --device 3201 engine`) listens and types through `/dev/uinput`, without it those layers do nothing
+  - profile, layer and stop key come as events too. a switch from the pc doesnt, so whoever does that leaves a note in the config
+  - theres no event for letting go of a macro key, so "while its held" is not possible
 
 ## Where to look
 

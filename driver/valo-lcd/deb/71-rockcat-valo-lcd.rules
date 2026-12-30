@@ -1,0 +1,2 @@
+# whoever is logged in may use the LCD of the Valo. rockcats own rules say the same, this is for older ones
+KERNEL=="valo_lcd*", SUBSYSTEM=="misc", MODE="0660", TAG+="uaccess"

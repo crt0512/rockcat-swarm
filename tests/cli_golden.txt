@@ -188,6 +188,8 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3a3d", MODE="0660
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3a3f", MODE="0660", TAG+="uaccess"
 # ROCCAT Syn Max Air
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3a41", MODE="0660", TAG+="uaccess"
+# ROCCAT Valo
+KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="3201", MODE="0660", TAG+="uaccess"
 # ROCCAT Vulcan 100 AIMO
 KERNEL=="hidraw*", ATTRS{idVendor}=="1e7d", ATTRS{idProduct}=="307a", MODE="0660", TAG+="uaccess"
 # ROCCAT Vulcan 120 AIMO
@@ -226,6 +228,12 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="10f5", ATTRS{idProduct}=="501b", MODE="0660
 KERNEL=="hidraw*", ATTRS{idVendor}=="10f5", ATTRS{idProduct}=="5001", MODE="0660", TAG+="uaccess"
 # ROCCAT Kone XP Air over bluetooth
 KERNEL=="hidraw*", KERNELS=="0005:1E7D:2CB2.*", MODE="0660", TAG+="uaccess"
+# ROCCAT Valo, the usb device next to its hidraw nodes
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1e7d", ATTR{idProduct}=="3201", MODE="0660", TAG+="uaccess"
+# to play the macro keys of the Valo
+KERNEL=="uinput", SUBSYSTEM=="misc", MODE="0660", TAG+="uaccess", OPTIONS+="static_node=uinput"
+# the LCD of the Valo, from driver/valo-lcd
+KERNEL=="valo_lcd*", SUBSYSTEM=="misc", MODE="0660", TAG+="uaccess"
 # ROCCAT Kone, the files of hid-roccat-kone. whoever is in the input group gets to use them
 ACTION=="add", SUBSYSTEM=="kone", KERNEL=="roccatkone*", RUN+="/bin/sh -c 'cd /sys%p && chgrp input profile1 profile2 profile3 profile4 profile5 settings startup_profile tcu actual_profile actual_dpi firmware_version weight'"
 [exit 0]
@@ -3191,6 +3199,230 @@ $ rockcat-cli direct off
 G 05 4 : 05 04 00 04
 S 05 04 00 04
 G 04 3 : 04 01 00
+
+$ rockcat-cli bind layer2+m3 ctrl+c
+[exit 0]
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+S 15 18 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 01 01 1b 00
+
+$ rockcat-cli macro -b layer3+m-1 --text hi --mode toggle
+[exit 0]
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+S 15 18 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 00 01 1a 00
+
+$ rockcat-cli macro -b layer3+m-1
+Macro 'rockcat' / 'rockcat' (profile 5, button layer3+M-1), mode 2, loop 1, 4 events
+  key 0x0b press   then wait 20 ms
+  key 0x0b release then wait 20 ms
+  key 0x0c press   then wait 20 ms
+  key 0x0c release then wait 20 ms
+[exit 0]
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+
+$ rockcat-cli macro -b m1 --text hi --mode hold
+rockcat-cli: this keyboard never says when a macro key is let go, so only once and toggle work
+[exit 2]
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+
+$ rockcat-cli bind shift+m3 a
+rockcat-cli: the layers of this keyboard have numbers: layer2+m3
+[exit 2]
+
+$ rockcat-cli bind layer5+m3 a
+rockcat-cli: this keyboard has 4 layers
+[exit 2]
+
+$ rockcat-cli buttons
+Profile 5 macro keys, on layer 1 to 4
+  M0         shortcut shift+grave shortcut shift+grave shortcut shift+grave shortcut shift+grave
+  M1         shortcut shift+1     shortcut shift+1     shortcut shift+1     shortcut shift+1
+  M2         shortcut shift+2     shortcut shift+2     shortcut shift+2     shortcut shift+2
+  M3         shortcut shift+3     shortcut ctrl+c      shortcut shift+3     shortcut shift+3
+  M4         shortcut shift+4     shortcut shift+4     shortcut shift+4     shortcut shift+4
+  M5         shortcut shift+5     shortcut shift+5     shortcut shift+5     shortcut shift+5
+  M6         shortcut shift+6     shortcut shift+6     shortcut shift+6     shortcut shift+6
+  M7         shortcut shift+7     shortcut shift+7     shortcut shift+7     shortcut shift+7
+  M8         shortcut shift+8     shortcut shift+8     shortcut shift+8     shortcut shift+8
+  M9         shortcut shift+9     shortcut shift+9     shortcut shift+9     shortcut shift+9
+  M10        shortcut shift+0     shortcut shift+0     shortcut shift+0     shortcut shift+0
+  M11        shortcut shift+minus shortcut shift+minus shortcut shift+minus shortcut shift+minus
+  M12        shortcut shift+equal shortcut shift+equal shortcut shift+equal shortcut shift+equal
+  M13        calculator           calculator           calculator           calculator
+  M14        my-computer          my-computer          my-computer          my-computer
+  Aim_square play-pause           play-pause           play-pause           play-pause
+  Aim_circle stop                 stop                 stop                 stop
+  Aim_hex    mute                 mute                 mute                 mute
+  M0_low     shortcut ctrl+grave  shortcut ctrl+grave  shortcut ctrl+grave  shortcut ctrl+grave
+  M1_low     shortcut ctrl+1      shortcut ctrl+1      shortcut ctrl+1      shortcut ctrl+1
+  M2_low     shortcut ctrl+2      shortcut ctrl+2      shortcut ctrl+2      shortcut ctrl+2
+  M3_low     shortcut ctrl+3      shortcut ctrl+3      shortcut ctrl+3      shortcut ctrl+3
+  M4_low     shortcut ctrl+4      shortcut ctrl+4      shortcut ctrl+4      shortcut ctrl+4
+  M5_low     shortcut ctrl+5      shortcut ctrl+5      shortcut ctrl+5      shortcut ctrl+5
+  M6_low     shortcut ctrl+6      shortcut ctrl+6      shortcut ctrl+6      shortcut ctrl+6
+  M7_low     shortcut ctrl+7      shortcut ctrl+7      shortcut ctrl+7      shortcut ctrl+7
+  M8_low     shortcut ctrl+8      shortcut ctrl+8      shortcut ctrl+8      shortcut ctrl+8
+  M9_low     shortcut ctrl+9      shortcut ctrl+9      shortcut ctrl+9      shortcut ctrl+9
+  M10_low    shortcut ctrl+0      shortcut ctrl+0      shortcut ctrl+0      shortcut ctrl+0
+  M11_low    shortcut ctrl+minus  shortcut ctrl+minus  shortcut ctrl+minus  shortcut ctrl+minus
+  M12_low    shortcut ctrl+equal  shortcut ctrl+equal  shortcut ctrl+equal  shortcut ctrl+equal
+  M13_low    email                email                email                email
+  M14_low    www-home             www-home             www-home             www-home
+  Square     open-player          open-player          open-player          open-player
+  Circle     next-track           next-track           next-track           next-track
+  Hex        prev-track           prev-track           prev-track           prev-track
+  M-5        disabled             disabled             disabled             disabled
+  M-4        disabled             disabled             disabled             disabled
+  M-3        disabled             disabled             disabled             disabled
+  M-2        disabled             disabled             disabled             disabled
+  M-1        disabled             disabled             macro                disabled
+[exit 0]
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+
+$ rockcat-cli lcd
+Row 1, every 5 s, scroll left
+Row 2, every 5 s, scroll left
+Scrolls 3 characters per second
+[exit 0]
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+
+$ rockcat-cli lcd 1 HELLO KEYBOARD, TOO LONG
+Row 1, every 5 s, scroll left
+  1.1  [HELLO KEYBOARD, ]  HELLO KEYBOARD, TOO LONG
+Row 2, every 5 s, scroll left
+Scrolls 3 characters per second
+[exit 0]
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+
+$ rockcat-cli lcd 2.3 PROFILE {profile} {what}
+Row 1, every 5 s, scroll left
+  1.1  [HELLO KEYBOARD, ]  HELLO KEYBOARD, TOO LONG
+Row 2, every 5 s, scroll left
+  2.3  [PROFILE 5 {what}]  PROFILE {profile} {what}
+Scrolls 3 characters per second
+[exit 0]
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+
+$ rockcat-cli lcd 2 every 9
+Row 1, every 5 s, scroll left
+  1.1  [HELLO KEYBOARD, ]  HELLO KEYBOARD, TOO LONG
+Row 2, every 9 s, scroll left
+  2.3  [PROFILE 5 {what}]  PROFILE {profile} {what}
+Scrolls 3 characters per second
+[exit 0]
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+
+$ rockcat-cli lcd 1 
+Row 1, every 5 s, scroll left
+Row 2, every 9 s, scroll left
+  2.3  [PROFILE 5 {what}]  PROFILE {profile} {what}
+Scrolls 3 characters per second
+[exit 0]
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+
+$ rockcat-cli lcd 3 a
+rockcat-cli: its lcd ROW[.LINE] TEXT, lcd ROW every SECONDS, lcd ROW scroll HOW, lcd ROW center on|off or lcd speed N. row 1 or 2, line 1 to 3. text with spaces in it goes in quotes
+[exit 2]
+
+$ rockcat-cli lcd 1 every 0
+rockcat-cli: seconds go from 1 to 255
+[exit 2]
+
+$ rockcat-cli lcd 2 scroll bounce
+Row 1, every 5 s, scroll left
+Row 2, every 9 s, scroll bounce
+  2.3  [PROFILE 5 {what}]  PROFILE {profile} {what}
+Scrolls 3 characters per second
+[exit 0]
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+
+$ rockcat-cli lcd 2 scroll up
+rockcat-cli: scroll takes left, right, bounce or off
+[exit 2]
+
+$ rockcat-cli lcd 2 center on
+Row 1, every 5 s, scroll left
+Row 2, every 9 s, scroll bounce, centered
+  2.3  [PROFILE 5 {what}]  PROFILE {profile} {what}
+Scrolls 3 characters per second
+[exit 0]
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+
+$ rockcat-cli lcd 2.1 MIDDLE
+Row 1, every 5 s, scroll left
+Row 2, every 9 s, scroll bounce, centered
+  2.1  [     MIDDLE     ]  MIDDLE
+  2.3  [PROFILE 5 {what}]  PROFILE {profile} {what}
+Scrolls 3 characters per second
+[exit 0]
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+
+$ rockcat-cli lcd 2 center maybe
+rockcat-cli: center takes on or off
+[exit 2]
+
+$ rockcat-cli lcd speed 4
+Row 1, every 5 s, scroll left
+Row 2, every 9 s, scroll bounce, centered
+  2.1  [     MIDDLE     ]  MIDDLE
+  2.3  [PROFILE 5 {what}]  PROFILE {profile} {what}
+Scrolls 4 characters per second
+[exit 0]
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+
+$ rockcat-cli lcd speed 5
+rockcat-cli: the speed goes from 1 to 4 characters per second, the keyboard cant do more
+[exit 2]
+
+$ rockcat-cli lcd
+Row 1, every 5 s, scroll left
+Row 2, every 9 s, scroll bounce, centered
+  2.1  [     MIDDLE     ]  MIDDLE
+  2.3  [PROFILE 5 {what}]  PROFILE {profile} {what}
+Scrolls 4 characters per second
+
+the text cant get to the keyboard yet: it needs a small kernel driver and thats not installed, see driver/valo-lcd
+[exit 0]
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+
+$ rockcat-cli lcd
+Row 1, every 5 s, scroll left
+Row 2, every 9 s, scroll bounce, centered
+  2.1  [     MIDDLE     ]  MIDDLE
+  2.3  [PROFILE 5 {what}]  PROFILE {profile} {what}
+Scrolls 4 characters per second
+
+the text cant get to the keyboard yet: its kernel driver is installed but not built for the kernel that runs. are its headers installed? then: sudo dkms autoinstall
+[exit 0]
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+
+$ rockcat-cli lcd
+Row 1, every 5 s, scroll left
+Row 2, every 9 s, scroll bounce, centered
+  2.1  [     MIDDLE     ]  MIDDLE
+  2.3  [PROFILE 5 {what}]  PROFILE {profile} {what}
+Scrolls 4 characters per second
+
+the text cant get to the keyboard yet: its kernel driver is installed but doesnt run: sudo modprobe rockcat_valo, or plug the keyboard in again
+[exit 0]
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
+
+$ rockcat-cli lcd
+Row 1, every 5 s, scroll left
+Row 2, every 9 s, scroll bounce, centered
+  2.1  [     MIDDLE     ]  MIDDLE
+  2.3  [PROFILE 5 {what}]  PROFILE {profile} {what}
+Scrolls 4 characters per second
+
+the text cant get to the keyboard yet: im not allowed to use its kernel driver. udev rules up to date?
+[exit 0]
+G 10 54 : 10 c1 00 10 00 05 05 05 32 32 c8 00 c8 00 1f 00 00 8e 00 00 0d 04 00 00 01 00 02 00 03 70 04 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 01 01
 
 $ rockcat-cli info
 Device:         ROCCAT Vulcan II Mini Air (simulated)

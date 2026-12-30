@@ -19,7 +19,7 @@ You don't need this most likely, this is for Linux, the original drivers still w
 
 ## What works
 
-TLDR: 75 devices, 39 of them supported (Same Hardware/Firmware as tested ones), 24 of them tried on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into how well their supported.
+TLDR: 75 devices, 40 of them supported (Same Hardware/Firmware as tested ones), 25 of them tested on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into how well their supported.
 
 **Tested on a real hardware :**
 
@@ -45,13 +45,13 @@ TLDR: 75 devices, 39 of them supported (Same Hardware/Firmware as tested ones), 
 - Kone XP Air, on its dongle (`1e7d:2cb6`), on the cable and on bluetooth (both `1e7d:2cb2`), and its dock (`1e7d:2cb8`) -> macros on profile 5 need a newer firmware than 0.030, thats a bug in the mouse
 - Sense AIMO (`1e7d:343a`) -> the XXL (`1e7d:343b`) should work too, Swarm runs both with the same code
 - Torch, the microphone (`1e7d:3a56`) -> effects from the pc are a bit chuggy like on the Kone XP Air, blame the hardware
+- Valo, their first keyboard from 2009 (`1e7d:3201`) -> For Makros Rockcat has to be running. Text on the LCD works too (time, date, CPU, RAM or whatever you type) but you need a [small kernel driver](driver/valo-lcd/README.md)
 
 **Soon to be tested/supported** (I made VERY bad financial decissions) **:**
 - Mice
     - Leadr
     - Kone AIMO (not the remaster, want to make sure it talks 1:1 the same as the remaster)
 - Keyboards
-    - Valo (their first Keyboard from 2009)
     - Magma
 - Other
     - Khan AIMO (USB Headset with lights)
@@ -198,6 +198,8 @@ If you dont want the GUI running theres a user service too, that one only does t
 ```bash
 systemctl --user enable --now rockcat-engine.service
 ```
+
+The macro keys of the Valo are played by the PC as well, so the same goes for them. Without the GUI: `rockcat-cli --device 3201 engine`. It types through `/dev/uinput`, the udev rules allow that (install them again if yours are older).
 
 Note : I don't recommend running more than 4 devices with data heavy effects per USB Controller. In my testing I ran out of USB Ports with different controllers trying to run 12 devices at once before the App even showed the slightest signs of crapping out.
 

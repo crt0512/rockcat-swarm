@@ -6,6 +6,7 @@
 // host, then report 0x0d = [0d 2e] + 11 x [R G B 0] sets them;
 // [0e 06 01 00 00 ff] gives control back to the firmware effect.
 
+#include "host_keys.h"
 #include "internal.h"
 #include "kb_effects.h"
 #include "keyboards.h"
@@ -1179,7 +1180,7 @@ extern "C" int rockcat_engine_start(const char *path, rockcat_engine_mode mode, 
         return r;
     // the Kone AIMO has a worker of its own (the first one there was, with everything that mouse needs). every other
     // device gets the plain one and a lock of its own, so they can all run next to each other
-    bool keyboard = false;
+    bool keyboard = false, host_keys = false;
     std::string lock;
     if (path && *path) {
         rockcat_device_info infos[16];
@@ -1190,6 +1191,7 @@ extern "C" int rockcat_engine_start(const char *path, rockcat_engine_mode mode, 
                 char pid[8];
                 std::snprintf(pid, sizeof pid, "%04x", infos[i].product_id);
                 keyboard = true;
+                host_keys = d->family->host_keys;
                 lock = pid;
             }
         }
@@ -1204,7 +1206,11 @@ extern "C" int rockcat_engine_start(const char *path, rockcat_engine_mode mode, 
     e->keyboard = keyboard;
     e->status.running = 1;
     e->status.profile = 0xff;
-    e->worker = std::thread(keyboard ? run_keyboard : run, e);
+    // a board whose macro keys the pc has to play (Valo). it has no light the pc could draw on, so thats all it needs
+    if (host_keys)
+        e->worker = std::thread([e] { run_host_keys(e->path, e->stop, [e](const rockcat_engine_status &st) { set_status(e, st); }); });
+    else
+        e->worker = std::thread(keyboard ? run_keyboard : run, e);
     *out = e;
     return ROCKCAT_OK;
 }

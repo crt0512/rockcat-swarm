@@ -71,12 +71,15 @@ void usage(FILE *f)
         "  bind [-p N] KEY WHAT         keyboards: bind m1 profile-up / bind esc a / bind shift+a ctrl+c\n"
         "                               KEY by name (esc, f1, m1, num_7), shift+KEY is its Easy-Shift side,\n"
         "                               fn+KEY what F1 to Pause do with Fn held (bind fn+f1 mute)\n"
+        "                               Valo: the macro keys, layer2+m3 is M3 on layer 2 (1 when its left out). they need\n"
+        "                               the gui open or 'rockcat-cli --device 3201 engine', the pc does the typing\n"
         "  reset-buttons [-p N]         restore the factory button layout\n"
         "  types                        list button function names (with --device on a keyboard: its key functions)\n"
         "  macro [-p N] -b BUTTON                 show the macro stored for a button\n"
         "  macro [-p N] -b BUTTON --text TEXT [--delay MS] [--name NAME] [--mode once|hold|toggle] [--loop N]\n"
         "                               store TEXT as a macro and bind it to BUTTON\n"
         "                               once: plays N times, hold: while the button is down, toggle: until you press again\n"
+        "                               (a Valo never says when a key is let go, so no hold there)\n"
         "  direct off|#RRGGBB|C1,..,C11 host-controlled LED colours (\"off\" restores effect)\n"
         "  direct demo [SECONDS]        a rainbow across all leds, says how many frames a second got through\n"
         "  direct only LED:#RRGGBB...   light just these leds (numbers, or key names on a keyboard), the rest goes dark\n"
@@ -90,6 +93,16 @@ void usage(FILE *f)
         "  charge-light [on|off]        the lights show how full it is while it charges (Kone XP Air)\n"
         "  signal                       how well the dongle hears the mouse (Kone XP Air)\n"
         "  pair                         pair the dongle with a mouse (Kone XP Air)\n"
+        "  board [NAME VALUE]           what the whole keyboard goes by, not a profile (Valo): key-light, logo-light, lcd-light and\n"
+        "                               lcd-contrast 0-5, dim-after and off-after in minutes, esc-swap on|off,\n"
+        "                               locked-keys none|left-win,right-win,menu,caps-lock,tab\n"
+        "  lcd                          what is on the LCD (Valo). needs the kernel driver in driver/valo-lcd, and the gui or 'engine' running\n"
+        "  lcd ROW[.LINE] TEXT          row 1 or 2, up to 3 lines each that take turns: lcd 1 {time}, lcd 1.2 \"CPU {cpu}\". \"\" takes it off\n"
+        "                               {time} {date} {cpu} {ram} {profile} {layer} get filled in, {%%H:%%M:%%S} is anything 'date' knows\n"
+        "  lcd ROW every SECONDS        how long every line of a row stays\n"
+        "  lcd ROW scroll HOW           what a line does that is too long: left, right, bounce or off (cut off)\n"
+        "  lcd ROW center on|off        puts what fits in the middle of the row\n"
+        "  lcd speed N                  how fast, 1 to 4 characters per second for both rows\n"
         "  tuning [NAME N]              how often the pc talks to the device: fps, profile-check, signal-check, frame-gap\n"
         "  bluetooth [pair|stop]        is a phone connected to the keyboard, start or stop pairing (Skeltr)\n"
         "  calibrate                    TDCU sensor calibration for your mousepad\n"
@@ -103,7 +116,7 @@ void usage(FILE *f)
         "  fx [-p N] EFFECT reset       all settings of that effect back to how they come\n"
         "  engine [--mode auto|aimo|heartbeat]\n"
         "                               run the lighting engine (AIMO, Heartbeat, Breathing/Heartbeat 2.0)\n"
-        "                               in the foreground until Ctrl+C\n"
+        "                               in the foreground until Ctrl+C. on a Valo it plays the macro keys instead\n"
         "  backup FILE                  save settings + buttons of all 5 profiles\n"
         "  restore [-p N] FILE          write a backup back to the device, with -p only that profile\n"
         "\n"
@@ -419,6 +432,7 @@ void print_profile(rockcat_device *dev, const rockcat_profile *p)
 struct slot {
     int layer = 0, input = 0;
     std::string name;
+    bool by_number = false; // written as layerN+
 };
 
 std::string slot_key(slot sl)
@@ -426,8 +440,14 @@ std::string slot_key(slot sl)
     return (sl.layer ? "shift+" : "") + std::to_string(sl.input + 1);
 }
 
+// layers that get switched and not held, and their keys only do something while rockcat runs (Valo)
+bool switched_layers(const rockcat_caps *caps) { return caps->features & ROCKCAT_HAS_HOST_KEYS; }
+
 std::string slot_name(rockcat_device *dev, slot sl)
 {
+    const rockcat_caps *caps = rockcat_get_caps(dev);
+    if (switched_layers(caps))
+        return "layer" + std::to_string(sl.layer + 1) + "+" + rockcat_input_label(caps, sl.input);
     return (sl.layer ? "Easy-Shift + " : "") + std::string(rockcat_input_label(rockcat_get_caps(dev), sl.input));
 }
 
@@ -457,6 +477,19 @@ std::string key_assignment(const rockcat_caps *caps, const rockcat_assignment &a
 
 void print_keys(const rockcat_caps *caps, const rockcat_profile *p)
 {
+    if (switched_layers(caps)) {
+        std::printf("Profile %d macro keys, on layer 1 to %d\n", rockcat_profile_index(p) + 1, caps->layer_count);
+        for (int input = 0; input < caps->input_count; ++input) {
+            std::printf("  %-10s", rockcat_input_label(caps, input));
+            for (int layer = 0; layer < caps->layer_count; ++layer) {
+                rockcat_assignment a{};
+                rockcat_profile_get_input(p, layer, input, &a);
+                std::printf(" %-*s", layer + 1 < caps->layer_count ? 20 : 0, key_assignment(caps, a).c_str());
+            }
+            std::printf("\n");
+        }
+        return;
+    }
     if (caps->layer_count > 1)
         std::printf("Profile %d keys (second column: with Easy-Shift[+] held, or with Fn where it says so)\n", rockcat_profile_index(p) + 1);
     else
@@ -542,6 +575,10 @@ slot parse_button(const std::string &s)
     } else if (t.rfind("fn+", 0) == 0) {
         sl.layer = 2;
         t = t.substr(3);
+    } else if (t.size() > 7 && t.rfind("layer", 0) == 0 && t[5] >= '1' && t[5] <= '9' && t[6] == '+') {
+        sl.layer = t[5] - '1';
+        sl.by_number = true;
+        t = t.substr(7);
     }
     sl.name = t;
     return sl;
@@ -550,6 +587,12 @@ slot parse_button(const std::string &s)
 void check_slot(rockcat_device *dev, slot &sl)
 {
     const rockcat_caps *caps = rockcat_get_caps(dev);
+    if (sl.by_number && !switched_layers(caps))
+        fail("layerN+ is for the macro keys of a Valo, here its shift+ or fn+");
+    if (switched_layers(caps) && !sl.by_number && sl.layer)
+        fail("the layers of this keyboard have numbers: layer2+%s", sl.name.c_str());
+    if (switched_layers(caps) && sl.layer >= caps->layer_count)
+        fail("this keyboard has %s layers", std::to_string(caps->layer_count).c_str());
     if (is_keyboard(caps)) {
         sl.input = key_by_name(caps, sl.name, caps->input_count);
         if (sl.layer >= caps->layer_count)
@@ -815,6 +858,82 @@ int cmd_list()
     return n > 0 ? 0 : 1;
 }
 
+int cmd_lcd(const options &o)
+{
+    int row = 0, line = 0;
+    const std::string where = o.args.empty() ? "" : o.args[0];
+    static const char *const scrolls[] = {"left", "right", "bounce", "off"};
+    const bool speed = where == "speed" && o.args.size() == 2;
+    if (!where.empty() && !speed) {
+        const bool ok = (where.size() == 1 || (where.size() == 3 && where[1] == '.' && where[2] >= '1' && where[2] <= '3')) && (where[0] == '1' || where[0] == '2');
+        if (!ok || o.args.size() < 2 || o.args.size() > 3 || (o.args.size() == 3 && o.args[1] != "every" && o.args[1] != "scroll" && o.args[1] != "center"))
+            fail("its lcd ROW[.LINE] TEXT, lcd ROW every SECONDS, lcd ROW scroll HOW, lcd ROW center on|off or lcd speed N. row 1 or 2, line 1 to 3. text with spaces in it goes in quotes");
+        row = where[0] - '1';
+        line = where.size() == 3 ? where[2] - '1' : 0;
+    }
+    rockcat_device *dev = open_device(o);
+    if (!(rockcat_get_caps(dev)->features & ROCKCAT_HAS_LCD))
+        fail("this one has no LCD");
+    if (speed) {
+        const long n = parse_long(o.args[1], "speed");
+        if (n < 1 || n > ROCKCAT_LCD_SPEED_MAX)
+            fail("the speed goes from 1 to 4 characters per second, the keyboard cant do more");
+        check(rockcat_lcd_set_speed(dev, static_cast<int>(n)), "store speed");
+    } else if (o.args.size() == 3 && o.args[1] == "scroll") {
+        int how = -1;
+        for (int i = 0; i < 4; ++i)
+            if (o.args[2] == scrolls[i])
+                how = i;
+        if (how < 0)
+            fail("scroll takes left, right, bounce or off");
+        check(rockcat_lcd_set_scroll(dev, row, how), "store scroll");
+    } else if (o.args.size() == 3 && o.args[1] == "center") {
+        if (o.args[2] != "on" && o.args[2] != "off")
+            fail("center takes on or off");
+        check(rockcat_lcd_set_centered(dev, row, o.args[2] == "on"), "store center");
+    } else if (o.args.size() == 3) {
+        const long s = parse_long(o.args[2], "seconds");
+        if (s < 1 || s > 255)
+            fail("seconds go from 1 to 255");
+        check(rockcat_lcd_set_seconds(dev, row, static_cast<int>(s)), "store seconds");
+    } else if (o.args.size() == 2) {
+        if (o.args[1].size() >= ROCKCAT_LCD_TEXT)
+            fail("thats too long, %s bytes is the most", std::to_string(ROCKCAT_LCD_TEXT - 1).c_str());
+        check(rockcat_lcd_set_line(dev, row, line, o.args[1].c_str()), "store text");
+    }
+    uint8_t active = 0;
+    rockcat_get_active_profile(dev, &active, nullptr);
+    for (int r = 0; r < ROCKCAT_LCD_ROWS; ++r) {
+        int s = 0;
+        check(rockcat_lcd_get_seconds(dev, r, &s), "read seconds");
+        int how = 0, centered = 0;
+        check(rockcat_lcd_get_scroll(dev, r, &how), "read scroll");
+        check(rockcat_lcd_get_centered(dev, r, &centered), "read center");
+        std::printf("Row %d, every %d s, scroll %s%s\n", r + 1, s, scrolls[how], centered ? ", centered" : "");
+        for (int l = 0; l < ROCKCAT_LCD_LINES; ++l) {
+            char text[ROCKCAT_LCD_TEXT], now[ROCKCAT_LCD_WIDTH + 1];
+            check(rockcat_lcd_get_line(dev, r, l, text, sizeof text), "read text");
+            if (!text[0])
+                continue;
+            rockcat_lcd_preview(text, centered, active, 0, now);
+            std::printf("  %d.%d  [%s]  %s\n", r + 1, l + 1, now, text);
+        }
+    }
+    int fast = 0;
+    check(rockcat_lcd_get_speed(dev, &fast), "read speed");
+    std::printf("Scrolls %d characters per second\n", fast);
+    const int state = rockcat_lcd_state(dev);
+    if (state != ROCKCAT_LCD_READY)
+        std::printf("\nthe text cant get to the keyboard yet: %s\n",
+                    state == ROCKCAT_LCD_NO_DRIVER    ? "it needs a small kernel driver and thats not installed, see driver/valo-lcd"
+                    : state == ROCKCAT_LCD_NOT_BUILT  ? "its kernel driver is installed but not built for the kernel that runs. are its headers installed? then: sudo dkms autoinstall"
+                    : state == ROCKCAT_LCD_NOT_LOADED ? "its kernel driver is installed but doesnt run: sudo modprobe rockcat_valo, or plug the keyboard in again"
+                    : state == ROCKCAT_LCD_NO_ACCESS  ? "im not allowed to use its kernel driver. udev rules up to date?"
+                                                      : rockcat_strerror(state));
+    rockcat_close(dev);
+    return 0;
+}
+
 // the rule file, straight from the device table so the two cant drift apart
 int cmd_udev_rules()
 {
@@ -828,6 +947,14 @@ int cmd_udev_rules()
     // over bluetooth there is no usb device above the node to match. bus 0005, and it comes with the id of the cable
     std::printf("# ROCCAT Kone XP Air over bluetooth\n"
                 "KERNEL==\"hidraw*\", KERNELS==\"0005:1E7D:2CB2.*\", MODE=\"0660\", TAG+=\"uaccess\"\n");
+    // hidraw cant say what the Valo wants to hear, that goes through the usb device itself
+    std::printf("# ROCCAT Valo, the usb device next to its hidraw nodes\n"
+                "SUBSYSTEM==\"usb\", ENV{DEVTYPE}==\"usb_device\", ATTR{idVendor}==\"1e7d\", ATTR{idProduct}==\"3201\", MODE=\"0660\", TAG+=\"uaccess\"\n");
+    // its macro keys only say which one they are, the pc types what they mean. a pretend keyboard comes out of uinput
+    std::printf("# to play the macro keys of the Valo\n"
+                "KERNEL==\"uinput\", SUBSYSTEM==\"misc\", MODE=\"0660\", TAG+=\"uaccess\", OPTIONS+=\"static_node=uinput\"\n"
+                "# the LCD of the Valo, from driver/valo-lcd\n"
+                "KERNEL==\"valo_lcd*\", SUBSYSTEM==\"misc\", MODE=\"0660\", TAG+=\"uaccess\"\n");
     // the first Kone gets talked to through the sysfs files of the kernels hid-roccat-kone, and uaccess only does device nodes.
     // they come as root:root with the group allowed in already, so handing them to the input group is all it takes
     std::printf("# ROCCAT Kone, the files of hid-roccat-kone. whoever is in the input group gets to use them\n"
@@ -1213,6 +1340,8 @@ int cmd_bind(const options &o)
             fail(sl.layer == 2 ? "%s has nothing on the Fn layer, only F1 to F12, Print, Scroll and Pause do"
                                : place_is_fn(caps, p, sl.input) ? "the second function of %s sits on Fn, not on Easy-Shift: use fn+KEY" : "%s has no second function",
                  rockcat_input_label(caps, sl.input));
+        if (r == ROCKCAT_ERR_ARGUMENT && switched_layers(caps))
+            fail("%s cant be that (see 'types')", rockcat_input_label(caps, sl.input));
         if (r == ROCKCAT_ERR_ARGUMENT)
             fail("%s can only be another key or a function without parameters, combinations go on its Easy-Shift side (shift+KEY)",
                  rockcat_input_label(caps, sl.input));
@@ -1270,8 +1399,12 @@ int cmd_types(const options &o)
                 if (rockcat_assignment_is_function(caps, static_cast<uint8_t>(c)) && std::strcmp(name, "?") != 0)
                     std::printf("  0x%02x  %s\n", c, name);
             }
-            std::printf("\na key can also be set to another key (bind esc a) or, on its Easy-Shift side, to a combination\n"
-                        "(bind shift+a ctrl+c). key names are the ones 'buttons' prints.\n");
+            if (switched_layers(caps))
+                std::printf("\na macro key can also be another key (bind m1 a) or a combination (bind layer2+m1 ctrl+c).\n"
+                            "key names are the ones 'buttons' prints.\n");
+            else
+                std::printf("\na key can also be set to another key (bind esc a) or, on its Easy-Shift side, to a combination\n"
+                            "(bind shift+a ctrl+c). key names are the ones 'buttons' prints.\n");
             rockcat_close(dev);
             return 0;
         }
@@ -1351,6 +1484,8 @@ int cmd_macro(const options &o)
         return 0;
     }
 
+    if (mode == ROCKCAT_MACRO_WHILE_PRESSED && switched_layers(rockcat_get_caps(dev)))
+        fail("this keyboard never says when a macro key is let go, so only once and toggle work");
     std::memset(&m, 0, sizeof m);
     m.loop = static_cast<uint8_t>(loop);
     m.mode = static_cast<uint8_t>(mode);
@@ -1724,6 +1859,85 @@ int cmd_energy_saving(const options &o)
     return 0;
 }
 
+// what a keyboard keeps for itself and not in a profile (Valo). without a name: all of it
+int cmd_board(const options &o)
+{
+    enum how { LEVEL, MINUTES, KEYS, SWITCH };
+    static const struct {
+        const char *name;
+        rockcat_device_setting which;
+        how kind;
+    } things[] = {
+        {"key-light", ROCKCAT_DEVICE_KEY_LIGHT, LEVEL},     {"logo-light", ROCKCAT_DEVICE_LOGO_LIGHT, LEVEL},
+        {"lcd-light", ROCKCAT_DEVICE_LCD_LIGHT, LEVEL},     {"lcd-contrast", ROCKCAT_DEVICE_LCD_CONTRAST, LEVEL},
+        {"dim-after", ROCKCAT_DEVICE_DIM_AFTER, MINUTES},   {"off-after", ROCKCAT_DEVICE_OFF_AFTER, MINUTES},
+        {"locked-keys", ROCKCAT_DEVICE_LOCKED_KEYS, KEYS}, {"esc-swap", ROCKCAT_DEVICE_ESC_SWAP, SWITCH},
+    };
+    static const char *const keys[] = {"left-win", "right-win", "menu", "caps-lock", "tab"};
+    if (o.args.size() > 2)
+        fail("board takes a name and a value, or nothing to show it all");
+    rockcat_device *dev = open_device(o);
+    bool found = false;
+    for (const auto &t : things) {
+        if (!o.args.empty() && o.args[0] != t.name)
+            continue;
+        found = true;
+        if (o.args.size() == 2) {
+            const std::string &v = o.args[1];
+            int now = 0;
+            if (t.kind == SWITCH) {
+                if (v != "on" && v != "off")
+                    fail("esc-swap takes on or off");
+                now = v == "on";
+            } else if (t.kind == MINUTES) {
+                char *end = nullptr;
+                const double m = std::strtod(v.c_str(), &end);
+                if (end == v.c_str() || *end || !(m >= 0.1 && m <= 25.5))
+                    fail("that takes minutes, 0.1 to 25.5");
+                now = static_cast<int>(m * 10 + 0.5);
+            } else if (t.kind == KEYS) {
+                for (size_t at = 0; v != "none" && at <= v.size();) {
+                    const size_t comma = std::min(v.find(',', at), v.size());
+                    int bit = -1;
+                    for (int i = 0; i < 5; ++i)
+                        if (v.compare(at, comma - at, keys[i]) == 0)
+                            bit = i;
+                    if (bit < 0)
+                        fail("locked-keys takes none, or some of left-win,right-win,menu,caps-lock,tab");
+                    now |= 1 << bit;
+                    at = comma + 1;
+                }
+            } else {
+                const long n = parse_long(v, t.name);
+                if (n < 0 || n > 5)
+                    fail("%s goes from 0 to 5", t.name);
+                now = static_cast<int>(n);
+            }
+            check(rockcat_device_set_int(dev, t.which, now), t.name);
+        }
+        int v = 0;
+        check(rockcat_device_get_int(dev, t.which, &v), t.name);
+        std::string text = t.kind == SWITCH ? (v ? "on" : "off") : std::to_string(v);
+        if (t.kind == MINUTES) {
+            char b[32];
+            std::snprintf(b, sizeof b, "%.1f minutes", v / 10.0);
+            text = b;
+        } else if (t.kind == KEYS) {
+            text = "";
+            for (int i = 0; i < 5; ++i)
+                if (v >> i & 1)
+                    text += (text.empty() ? "" : ",") + std::string(keys[i]);
+            if (text.empty())
+                text = "none";
+        }
+        std::printf("%-13s %s\n", t.name, text.c_str());
+    }
+    if (!found)
+        fail("board knows key-light, logo-light, lcd-light, lcd-contrast, dim-after, off-after, locked-keys and esc-swap");
+    rockcat_close(dev);
+    return 0;
+}
+
 // what a mouse keeps for itself and not in a profile
 int cmd_device_int(const options &o, rockcat_device_setting which)
 {
@@ -1888,13 +2102,28 @@ int cmd_engine(const options &o)
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
     rockcat_engine *e = nullptr;
+    bool plays = false;
     // --device can be a product id or a number here like everywhere else, the engine wants the path
     std::string path = o.device ? resolve_device(o.device) : std::string();
+    if (o.device) {
+        rockcat_device_info infos[32];
+        const int n = std::min(std::max(rockcat_enumerate(infos, 32), 0), 32);
+        for (int i = 0; i < n; ++i) {
+            uint16_t pid = 0;
+            const rockcat_caps *caps = nullptr;
+            for (int k = 0; path == infos[i].path && rockcat_model_at(k, &pid, nullptr, &caps) == ROCKCAT_OK; ++k)
+                plays = plays || (pid == infos[i].product_id && switched_layers(caps));
+        }
+    }
     int r = rockcat_engine_start(o.device ? path.c_str() : nullptr, mode, &e);
     if (r == ROCKCAT_ERR_BUSY)
         fail("another lighting engine is already running for this device (GUI or service)");
     check(r, "start engine");
-    std::printf("Lighting engine running (%s mode), Ctrl+C to stop.\n",
+    if (plays) {
+        std::printf("Playing the macro keys, Ctrl+C to stop.\n");
+        std::fflush(stdout);
+    } else
+        std::printf("Lighting engine running (%s mode), Ctrl+C to stop.\n",
                 mode == ROCKCAT_ENGINE_AUTO ? "auto" : mode == ROCKCAT_ENGINE_AIMO ? "aimo" : "heartbeat");
     int last_effect = -1, last_rendering = -1, last_error = 0;
     while (!g_interrupted) {
@@ -1904,7 +2133,7 @@ int cmd_engine(const options &o)
         if (st.last_error != last_error && st.last_error != ROCKCAT_OK)
             std::fprintf(stderr, "engine: %s (retrying)\n", rockcat_strerror(st.last_error));
         last_error = st.last_error;
-        if (st.profile != 0xff && (st.effect != last_effect || st.rendering != last_rendering)) {
+        if (!plays && st.profile != 0xff && (st.effect != last_effect || st.rendering != last_rendering)) {
             const char *n = rockcat_effect_name(st.effect);
             std::printf("profile %d: %s - %s\n", st.profile + 1, n ? n : "unknown",
                         st.rendering ? "rendered by rockcat" : "rendered by the device");
@@ -1914,7 +2143,8 @@ int cmd_engine(const options &o)
         }
     }
     rockcat_engine_stop(e);
-    std::printf("Lighting handed back to the device.\n");
+    if (!plays)
+        std::printf("Lighting handed back to the device.\n");
     return 0;
 }
 
@@ -2027,6 +2257,8 @@ int main(int argc, char **argv)
     else if (cmd == "click-debounce") rc = cmd_device_int(o, ROCKCAT_DEVICE_CLICK_DEBOUNCE);
     else if (cmd == "battery-warning") rc = cmd_device_int(o, ROCKCAT_DEVICE_BATTERY_WARNING);
     else if (cmd == "charge-light") rc = cmd_device_int(o, ROCKCAT_DEVICE_CHARGE_LIGHT);
+    else if (cmd == "board") rc = cmd_board(o);
+    else if (cmd == "lcd") rc = cmd_lcd(o);
     else if (cmd == "tuning") rc = cmd_tuning(o);
     else if (cmd == "signal") rc = cmd_signal(o);
     else if (cmd == "pair") rc = cmd_pair(o);

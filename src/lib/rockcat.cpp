@@ -17,12 +17,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <sstream>
 #include <string>
 #include <vector>
 
 namespace {
 
 bool g_initialised = false;
+std::mutex g_init_lock;
 
 const char *env(const char *name)
 {
@@ -54,10 +56,14 @@ std::vector<rockcat_device_info> scan_raw_now()
             found.push_back(info);
         return found;
     }
-    if (const char *name = env("ROCKCAT_SIM")) {
-        rockcat_device_info info;
-        if (transport_sim(name, &info))
-            found.push_back(info);
+    if (const char *names = env("ROCKCAT_SIM")) {
+        // (one, or several with commas)
+        std::stringstream all(names);
+        for (std::string name; std::getline(all, name, ',');) {
+            rockcat_device_info info;
+            if (transport_sim(name, &info))
+                found.push_back(info);
+        }
         return found;
     }
     for (const hid_node &n : hid_nodes(ROCKCAT_VID))
@@ -222,11 +228,8 @@ std::unique_ptr<transport> open_transport(rockcat_device_info &info)
 {
     if (const char *file = env("ROCKCAT_REPLAY"))
         return transport_replay(file, nullptr);
-    const char *sim = env("ROCKCAT_SIM");
-    const bool pretend = sim || std::strncmp(info.path, "sim:", 4) == 0;
-    std::unique_ptr<transport> io = sim ? transport_sim(sim, nullptr)
-                                    : pretend ? transport_sim(info.path + 4, nullptr)
-                                              : transport_open_hid(info.path);
+    const bool pretend = std::strncmp(info.path, "sim:", 4) == 0;
+    std::unique_ptr<transport> io = pretend ? transport_sim(info.path + 4, nullptr) : transport_open_hid(info.path);
     // under the recorder on purpose, so a recording of such a device plays back without whatever the door needs
     const device_desc *desc = device_find(info.vendor_id, info.product_id);
     if (io && !pretend && desc && desc->door)
@@ -239,7 +242,7 @@ std::unique_ptr<transport> open_transport(rockcat_device_info &info)
 
 int ensure_init()
 {
-    return g_initialised ? ROCKCAT_OK : rockcat_init();
+    return rockcat_init();
 }
 
 } // namespace
@@ -297,6 +300,7 @@ const char *rockcat_strerror(int error)
 
 int rockcat_init(void)
 {
+    std::lock_guard<std::mutex> g(g_init_lock);
     if (g_initialised)
         return ROCKCAT_OK;
     if (hid_backend_init() != ROCKCAT_OK)
@@ -307,6 +311,7 @@ int rockcat_init(void)
 
 void rockcat_exit(void)
 {
+    std::lock_guard<std::mutex> g(g_init_lock);
     if (g_initialised)
         hid_backend_exit();
     g_initialised = false;

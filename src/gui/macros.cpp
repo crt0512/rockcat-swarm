@@ -519,57 +519,50 @@ void on_clear(GtkButton *, gpointer data)
     }
 }
 
-// IMPORT FROM DEVICES: every macro that sits on a button or key of anything plugged in, in a group per device. runs
-// on the device thread (reading five profiles of a keyboard takes a few seconds), each device through a handle of its own
+// IMPORT FROM DEVICES: every macro that sits on a button or key of anything plugged in, in a group per device. every
+// device gets read on its own thread (five profiles of a keyboard take a few seconds), through a handle of its own
 struct imported {
     std::vector<lib_macro> found;
     int devices = 0, failed = 0;
 };
 
-void import_all(imported *out)
+void import_from(const rockcat_device_info &info, imported *out)
 {
-    rockcat_device_info infos[32];
-    const int n = std::min(std::max(rockcat_enumerate(infos, 32), 0), 32);
-    std::set<std::string> seen;
-    for (int d = 0; d < n; ++d) {
-        rockcat_device *dev = nullptr;
-        if (rockcat_open(infos[d].path, &dev) != ROCKCAT_OK || !dev)
-            continue;
-        const rockcat_caps *caps = rockcat_get_caps(dev);
-        // (a device shows up once per interface it has, one of them is enough)
-        const std::string id = std::string(infos[d].name) + "/" + infos[d].serial;
-        if (!caps || !(caps->features & ROCKCAT_HAS_MACROS) || !seen.insert(id).second) {
-            rockcat_close(dev);
-            continue;
-        }
-        ++out->devices;
-        const uint8_t macro_type = caps->kind == ROCKCAT_KIND_KEYBOARD ? static_cast<uint8_t>(ROCKCAT_KF_MACRO) : static_cast<uint8_t>(ROCKCAT_BT_MACRO);
-        for (int p = 0; p < caps->profile_count; ++p) {
-            rockcat_profile *prof = nullptr;
-            if (rockcat_profile_read(dev, p, &prof) != ROCKCAT_OK || !prof) {
-                ++out->failed;
-                continue;
-            }
-            for (int layer = 0; layer < caps->layer_count; ++layer)
-                for (int input = 0; input < caps->input_count; ++input) {
-                    rockcat_assignment a{};
-                    if (rockcat_profile_get_input(prof, layer, input, &a) != ROCKCAT_OK || a.type != macro_type)
-                        continue;
-                    lib_macro one;
-                    if (rockcat_profile_get_macro(dev, prof, layer, input, &one.m) != ROCKCAT_OK || one.m.count == 0)
-                        continue;
-                    one.group = infos[d].name;
-                    char name[96];
-                    // the name it has on the device if it has one, and where it was found either way
-                    std::snprintf(name, sizeof name, "%s%s(profile %d, %s%s)", one.m.name, one.m.name[0] ? " " : "", p + 1,
-                                  layer ? (std::string(rockcat_layer_label(caps, layer)) + " + ").c_str() : "", rockcat_input_label(caps, input));
-                    one.name = name;
-                    out->found.push_back(one);
-                }
-            rockcat_profile_free(prof);
-        }
+    rockcat_device *dev = nullptr;
+    if (rockcat_open(info.path, &dev) != ROCKCAT_OK || !dev)
+        return;
+    const rockcat_caps *caps = rockcat_get_caps(dev);
+    if (!caps || !(caps->features & ROCKCAT_HAS_MACROS)) {
         rockcat_close(dev);
+        return;
     }
+    ++out->devices;
+    const uint8_t macro_type = caps->kind == ROCKCAT_KIND_KEYBOARD ? static_cast<uint8_t>(ROCKCAT_KF_MACRO) : static_cast<uint8_t>(ROCKCAT_BT_MACRO);
+    for (int p = 0; p < caps->profile_count; ++p) {
+        rockcat_profile *prof = nullptr;
+        if (rockcat_profile_read(dev, p, &prof) != ROCKCAT_OK || !prof) {
+            ++out->failed;
+            continue;
+        }
+        for (int layer = 0; layer < caps->layer_count; ++layer)
+            for (int input = 0; input < caps->input_count; ++input) {
+                rockcat_assignment a{};
+                if (rockcat_profile_get_input(prof, layer, input, &a) != ROCKCAT_OK || a.type != macro_type)
+                    continue;
+                lib_macro one;
+                if (rockcat_profile_get_macro(dev, prof, layer, input, &one.m) != ROCKCAT_OK || one.m.count == 0)
+                    continue;
+                one.group = info.name;
+                char name[96];
+                // the name it has on the device if it has one, and where it was found either way
+                std::snprintf(name, sizeof name, "%s%s(profile %d, %s%s)", one.m.name, one.m.name[0] ? " " : "", p + 1,
+                              layer ? (std::string(rockcat_layer_label(caps, layer)) + " + ").c_str() : "", rockcat_input_label(caps, input));
+                one.name = name;
+                out->found.push_back(one);
+            }
+        rockcat_profile_free(prof);
+    }
+    rockcat_close(dev);
 }
 
 void on_import(GtkButton *b, gpointer data)
@@ -577,8 +570,24 @@ void on_import(GtkButton *b, gpointer data)
     auto *m = static_cast<manager *>(data);
     gtk_widget_set_sensitive(GTK_WIDGET(b), FALSE);
     say(m, "Reading the macros of everything that is plugged in…");
-    auto got = std::make_shared<imported>();
-    device_job(m->app, [got] { import_all(got.get()); }, [got] {
+    // (a device can show up once per interface it has, one of them is enough)
+    std::vector<rockcat_device_info> from;
+    std::set<std::string> seen;
+    for (const rockcat_device_info &d : m->app->devices)
+        if (seen.insert(std::string(d.name) + "/" + d.serial).second)
+            from.push_back(d);
+    // they all read at the same time, the last one to be done puts it together, in the order of the tabs
+    auto parts = std::make_shared<std::vector<imported>>(std::max<size_t>(from.size(), 1));
+    auto left = std::make_shared<size_t>(parts->size());
+    const auto done = [parts, left] {
+        if (--*left > 0)
+            return;
+        auto got = std::make_shared<imported>();
+        for (const imported &p : *parts) {
+            got->found.insert(got->found.end(), p.found.begin(), p.found.end());
+            got->devices += p.devices;
+            got->failed += p.failed;
+        }
         manager *m = g_manager;
         // (the window may be gone by the time the devices are through)
         if (!m)
@@ -610,7 +619,13 @@ void on_import(GtkButton *b, gpointer data)
             std::snprintf(text, sizeof text, "%d new macro%s from %d device%s%s.", added, added == 1 ? "" : "s", got->devices,
                           got->devices == 1 ? "" : "s", got->failed ? " (some profiles could not be read)" : "");
         say(m, text);
-    }, false);
+    };
+    if (from.empty())
+        done();
+    for (size_t i = 0; i < from.size(); ++i) {
+        const rockcat_device_info info = from[i];
+        device_job_at(m->app, info.path, [parts, i, info] { import_from(info, &(*parts)[i]); }, done, false);
+    }
 }
 
 void on_manager_destroy(GtkWidget *, gpointer data)

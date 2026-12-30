@@ -1,0 +1,14 @@
+Package: rockcat-valo-dkms
+Version: @VERSION@
+Section: kernel
+Priority: optional
+Architecture: all
+Depends: dkms
+Suggests: rockcat-swarm
+Maintainer: crt <crt@512mb.net>
+Homepage: https://github.com/crt0512/rockcat-swarm
+Description: LCD driver for the ROCCAT Valo keyboard (DKMS)
+ Lets Rockcat Swarm put text on the LCD of the Valo. The rest of the keyboard
+ works without it.
+ .
+ Gets built for every kernel by itself, that takes the headers of the kernel.

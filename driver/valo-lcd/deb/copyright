@@ -1,0 +1,8 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: rockcat-swarm
+Source: https://github.com/crt0512/rockcat-swarm
+
+Files: *
+Copyright: 2026 crt <crt@512mb.net>
+License: GPL-2.0-or-later
+ On Debian systems the whole license is in /usr/share/common-licenses/GPL-2.

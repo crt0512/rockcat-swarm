@@ -175,6 +175,10 @@ void build_pages(app_state *s)
     // also for boards with one light for everything (MK Glow, Sova membrane): no keys to paint, but effect and brightness
     if (caps && (caps->led_count > 0 || has_setting(s, ROCKCAT_SET_EFFECT) || has_setting(s, ROCKCAT_SET_BRIGHTNESS)))
         add("illumination", "ILLUMINATION", build_illumination_page(s));
+    else if (caps && s->device_ints[ROCKCAT_DEVICE_KEY_LIGHT] >= 0)
+        add("illumination", "ILLUMINATION", build_board_light_page(s));
+    if (caps && (caps->features & ROCKCAT_HAS_LCD))
+        add("lcd", "LCD", build_lcd_page(s));
     if (caps && caps->profile_count > 0)
         add("advanced", "ADVANCED SETTINGS", build_advanced_page(s));
 
@@ -198,6 +202,8 @@ void build_pages(app_state *s)
 void on_destroy(GtkWidget *, gpointer data)
 {
     auto *s = static_cast<app_state *>(data);
+    if (s->slow_source)
+        g_source_remove(s->slow_source);
     if (s->hotplug_source)
         g_source_remove(s->hotplug_source);
     if (s->preview_source)
@@ -562,10 +568,10 @@ void rockcat_window_show_device(GtkWidget *window, const char *which)
     auto *s = static_cast<app_state *>(g_object_get_data(G_OBJECT(window), "rockcat-state"));
     if (!s || !which)
         return;
-    // which devices there are is something the device thread finds out
+    // which devices there are is something another thread finds out
     auto infos = std::make_shared<std::vector<rockcat_device_info>>(16);
     std::string want = which;
-    device_job(s, [infos] {
+    device_job_at(s, "", [infos] {
         int n = std::min(std::max(rockcat_enumerate(infos->data(), 16), 0), 16);
         infos->resize(static_cast<size_t>(n));
     }, [s, infos, want] {

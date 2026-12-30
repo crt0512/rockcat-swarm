@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <sstream>
 #include <string>
 
@@ -18,6 +19,9 @@ namespace {
 
 // just a sanity limit so garbage doesnt end up as a section name, no device has anywhere near this many
 constexpr int MAX_PROFILES = 32;
+
+// changing one thing means reading the file, and writing all of it back. two threads doing that at once lose one of the changes
+std::mutex change_lock;
 
 using ini = std::map<std::string, std::map<std::string, std::string>>;
 
@@ -140,6 +144,7 @@ extern "C" int rockcat_shift_lighting_save(uint16_t pid, uint8_t profile, const 
 {
     if (!in || profile >= MAX_PROFILES)
         return ROCKCAT_ERR_ARGUMENT;
+    std::lock_guard<std::mutex> g(change_lock);
     std::string path = config_path(pid);
     ini data = read_ini(path);
     auto &sec = data[section_name(profile)];
@@ -165,6 +170,7 @@ std::string config_get(uint16_t pid, uint8_t profile, const std::string &key)
 
 bool config_set(uint16_t pid, uint8_t profile, const std::string &key, const std::string &value)
 {
+    std::lock_guard<std::mutex> g(change_lock);
     std::string path = config_path(pid);
     ini data = read_ini(path);
     data[section_name(profile)][key] = value;
@@ -241,6 +247,7 @@ extern "C" int rockcat_engine_effect_save(uint16_t pid, uint8_t profile, uint8_t
 {
     if (profile >= MAX_PROFILES)
         return ROCKCAT_ERR_ARGUMENT;
+    std::lock_guard<std::mutex> g(change_lock);
     std::string path = config_path(pid);
     ini data = read_ini(path);
     data[section_name(profile)]["engine_effect"] = std::to_string(effect);

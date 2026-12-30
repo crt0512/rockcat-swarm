@@ -137,6 +137,34 @@ all() {
         run direct '#00ff00'
         run direct off
     done
+    # macro keys the pc plays, on layers with numbers
+    export ROCKCAT_SIM=valo
+    run bind layer2+m3 ctrl+c
+    run macro -b layer3+m-1 --text hi --mode toggle
+    run macro -b layer3+m-1
+    run macro -b m1 --text hi --mode hold
+    run bind shift+m3 a
+    run bind layer5+m3 a
+    run buttons
+    run lcd
+    run lcd 1 'HELLO KEYBOARD, TOO LONG'
+    run lcd 2.3 'PROFILE {profile} {what}'
+    run lcd 2 every 9
+    run lcd 1 ''
+    run lcd 3 a
+    run lcd 1 every 0
+    run lcd 2 scroll bounce
+    run lcd 2 scroll up
+    run lcd 2 center on
+    run lcd 2.1 'MIDDLE'
+    run lcd 2 center maybe
+    run lcd speed 4
+    run lcd speed 5
+    for state in 1 2 3 4; do
+        export ROCKCAT_SIM_LCD=$state
+        run lcd
+    done
+    unset ROCKCAT_SIM_LCD
     # a device known by name only says so and doesnt get anything sent
     export ROCKCAT_SIM=vulcan-ii-mini-air
     run info

@@ -1,0 +1,17 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+    # builds it for the kernels that have their headers around
+    /usr/lib/dkms/common.postinst rockcat-valo @VERSION@ /usr/share/rockcat-valo-dkms "" "$2"
+    if [ -d /run/udev ]; then
+        udevadm control --reload || true
+    fi
+    # it loads by itself with the next plug in. for one that is plugged in already, now
+    for d in /sys/bus/hid/devices/*:1E7D:3201.*; do
+        if [ -e "$d" ]; then
+            modprobe -q rockcat_valo || echo "rockcat-valo: couldnt load the driver, 'dkms status' says if it got built"
+            break
+        fi
+    done
+fi

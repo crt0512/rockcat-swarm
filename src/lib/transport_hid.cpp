@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <dirent.h>
+#include <mutex>
 #include <thread>
 
 void transport::sleep_ms(int ms)
@@ -17,6 +18,16 @@ void transport::sleep_ms(int ms)
 }
 
 namespace {
+
+// hidapi keeps the error of the last open in one place for the whole program and frees the one before, so two threads
+// opening something at the same time trip over each other. talking to a device that is open is fine
+std::mutex hid_lock;
+
+hid_device *open_path(const std::string &path)
+{
+    std::lock_guard<std::mutex> g(hid_lock);
+    return hid_open_path(path.c_str());
+}
 
 std::string narrow(const wchar_t *src)
 {
@@ -66,6 +77,7 @@ void hid_backend_exit()
 std::vector<hid_node> hid_nodes(uint16_t vid)
 {
     std::vector<hid_node> out;
+    std::lock_guard<std::mutex> g(hid_lock);
     hid_device_info *all = hid_enumerate(vid, 0);
     for (hid_device_info *d = all; d; d = d->next) {
         // hidraw lists one entry per top level collection of the same node, we want the node once
@@ -106,7 +118,7 @@ static void report_ids(const std::string &path, std::vector<uint8_t> *all, std::
 {
     std::vector<unsigned char> desc = sysfs_descriptor(path);
     if (desc.empty()) {
-        hid_device *h = hid_open_path(path.c_str());
+        hid_device *h = open_path(path);
         if (!h)
             return;
         desc.resize(HID_API_MAX_REPORT_DESCRIPTOR_SIZE);
@@ -177,7 +189,7 @@ std::string hid_usb_device(const std::string &path)
 
 std::unique_ptr<transport> transport_open_hid(const std::string &path)
 {
-    hid_device *h = hid_open_path(path.c_str());
+    hid_device *h = open_path(path);
     if (!h)
         return nullptr;
     return std::unique_ptr<transport>(new hid_transport(h));

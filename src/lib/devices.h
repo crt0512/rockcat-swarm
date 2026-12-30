@@ -75,6 +75,9 @@ struct calibration_ops {
     unsigned lift_off_levels = 0xf;
 };
 
+struct host_key_ops;
+struct lcd_ops;
+
 struct family_ops {
     // firmware version as text, the way the vendor writes it ("1.05")
     int (*firmware)(rockcat_device *dev, char *buf, size_t len);
@@ -129,6 +132,10 @@ struct family_ops {
     // and if its heartbeat is one beat and a rest instead of two
     double (*tempo)(int effect) = nullptr;
     bool one_beat = false;
+    // ROCKCAT_HAS_HOST_KEYS (host_keys.h)
+    const host_key_ops *host_keys = nullptr;
+    // ROCKCAT_HAS_LCD (lcd.h)
+    const lcd_ops *lcd = nullptr;
 };
 
 struct device_desc {
