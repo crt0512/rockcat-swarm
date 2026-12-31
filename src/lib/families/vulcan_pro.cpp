@@ -3,7 +3,7 @@
 // bytes [04 profile request 00], and key actions as 4 byte entries [00 00 code kind] instead of one Ryos byte.
 // light from the pc goes out as raw packets on a second interface. the Turtle Beach Vulcan II is the ROCCAT one with another vendor id,
 // the Turtle Beach Vulcan II TKL Pro is a relative of which only the light is known.
-// docs/protocol/vulcan-pro.md. NOBODY HERE HAS ONE: everything is out of ROCCAT_Swarm_Monitor.exe (vulcan_pro_device_c,
+// docs/protocol/vulcan-pro.md. only a Magma was here so far, everything else is out of ROCCAT_Swarm_Monitor.exe (vulcan_pro_device_c,
 // vulcan_tkl_pro_device_c, vulcan2_mk_device_c, vulcan2_max_device_c, vulcan2_mini_device_c) and the Swarm modules, the firmware in
 // the modules is encrypted
 
@@ -42,7 +42,7 @@ enum { P_MATRIX, P_CAPS, P_FN, P_M, P_ES, P_LIGHT, PARTS };
 struct part {
     uint8_t id, request;
 };
-constexpr part PART[PARTS] = {{0x06, 0xa1}, {0x07, 0xa2}, {0x0a, 0xa3}, {0x0b, 0xa4}, {0x0c, 0xa5}, {0x11, 0xb0}};
+constexpr part PART[PARTS] = {{0x06, 0xa0}, {0x07, 0xa2}, {0x0a, 0xa3}, {0x0b, 0xa4}, {0x0c, 0xa5}, {0x11, 0xb0}};
 constexpr size_t ROOM[PARTS] = {150, 14, 294, 53, 518, 542};
 constexpr size_t offset_of(int p)
 {
@@ -69,6 +69,7 @@ struct model {
     int es_count;
     uint16_t stream; // a light frame from the pc in bytes, its 4 byte header (3 on the Magmas) included
     uint8_t stream_interface = 3;
+    uint8_t profiles = PROFILES; // how many the board has. only the Magma could be asked so far
 };
 
 // the Turtle Beach Vulcan II TKL Pro has a light number per key, row after row, and all reds before all greens before all blues. from
@@ -107,9 +108,9 @@ const model MODELS[] = {
     {0x2f09, {134, 11, 262, 0, 518, 332}, {II_MINI_06, II_MINI_07, II_MINI_0A, nullptr, II_MINI_0C, II_MINI_11}, II_MINI_SLOT,
      II_MINI_RGB, II_MINI_FN, 32, II_MINI_ES, 128, 345},
     {0x3124, {150, 11, 157, 0, 85, 26}, {MAGMA_06, MAGMA_07, MAGMA_0A, nullptr, MAGMA_0C, MAGMA_11}, MAGMA_SLOT, MAGMA_RGB, MAGMA_FN,
-     19, MAGMA_ES, 20, 64},
+     19, MAGMA_ES, 20, 64, 3, 1},
     {0x69a0, {150, 11, 294, 0, 61, 26}, {MAGMA_MINI_06, MAGMA_MINI_07, MAGMA_MINI_0A, nullptr, MAGMA_MINI_0C, MAGMA_MINI_11},
-     MAGMA_MINI_SLOT, MAGMA_MINI_RGB, MAGMA_MINI_FN, 36, MAGMA_MINI_ES, 14, 64},
+     MAGMA_MINI_SLOT, MAGMA_MINI_RGB, MAGMA_MINI_FN, 36, MAGMA_MINI_ES, 14, 64, 3, 1}, // one profile like the Magma is a GUESS
     {0x314c, {134, 11, 157, 0, 85, 365}, {PYRO_06, PYRO_07, PYRO_0A, nullptr, PYRO_0C, PYRO_11}, PYRO_SLOT, PYRO_RGB, PYRO_FN, 19,
      PYRO_ES, 20, 378},
     // the light and nothing else, nobody knows what its other reports look like
@@ -194,6 +195,19 @@ int index_in(const int16_t *list, int n, int key)
 }
 
 // where a key sits on a layer: a 4 byte entry in a part, or (normal layer, everything else) one byte in 06
+// the normal keys (06 on select a0). the factory tables are the ones for game mode (a1, 01 in byte 3), a real Magma has the same
+// on a0 except for the left windows key, thats off in game mode
+constexpr int L_WIN = 107;
+void normal_keys(const model &m, uint8_t *b)
+{
+    const size_t n = m.size[P_MATRIX];
+    std::memcpy(b, m.factory[P_MATRIX], n);
+    b[3] = 0;
+    if (m.slot[L_WIN] >= 0 && b[4 + m.slot[L_WIN]] == 0)
+        b[4 + m.slot[L_WIN]] = 0xe3;
+    put_checksum(b, n);
+}
+
 struct spot {
     int part = -1;
     size_t at = 0;
@@ -227,6 +241,21 @@ int select_part(rockcat_device *dev, uint8_t profile, uint8_t request)
     return r == ROCKCAT_OK ? wait_ready_after(dev, dev->wait.select_delay_ms) : r;
 }
 
+// [05 04 active count]. the monitor reads it like that for these (FUN_004b1e10, the 4 byte branch) and writes it back to switch
+int board_profiles(rockcat_device *dev, uint8_t *profile, uint8_t *count)
+{
+    const uint8_t most = model_of(dev->desc->pid).profiles;
+    uint8_t rep[4] = {0x05};
+    int r = get_raw(dev, rep, sizeof rep);
+    if (r != ROCKCAT_OK)
+        return r;
+    if (profile)
+        *profile = rep[2] < most ? rep[2] : 0;
+    if (count)
+        *count = rep[3] >= 1 && rep[3] <= most ? rep[3] : most;
+    return ROCKCAT_OK;
+}
+
 struct pro_profile final : rockcat_profile {
     uint8_t data[TOTAL] = {};
     bool dirty[PARTS] = {};
@@ -258,8 +287,11 @@ struct pro_profile final : rockcat_profile {
                 return r;
             if (b[0] != PART[p].id || b[1] != (n & 0xff))
                 return ROCKCAT_ERR_PROTOCOL;
-            if (!checksum_ok(b, n))
-                return ROCKCAT_ERR_CHECKSUM;
+            if (!checksum_ok(b, n)) {
+                if (p != P_MATRIX)
+                    return ROCKCAT_ERR_CHECKSUM;
+                normal_keys(board(), b); // only there to look at, see write()
+            }
         }
         return ROCKCAT_OK;
     }
@@ -269,8 +301,22 @@ struct pro_profile final : rockcat_profile {
 
     int write(rockcat_device *dev) override
     {
+        // a board with fewer profiles than expected hands out its only one for every number (the Magma does), dont write over that
+        if (index > 0) {
+            uint8_t count = 0;
+            const int r = board_profiles(dev, nullptr, &count);
+            if (r != ROCKCAT_OK)
+                return r;
+            if (index >= count)
+                return ROCKCAT_ERR_UNSUPPORTED;
+        }
         for (int p = 0; p < PARTS; ++p) {
             size_t n = size_of(p);
+            // NEVER 06: a real Magma (firmware 1.06) erased the game mode keys (a1) when it got one and wrote the new ones over the
+            // table on a0 without erasing that. a0 was whole again after replugging, a1 stayed empty. Swarm doesnt send it
+            // to the Vulcan Pro either
+            if (p == P_MATRIX)
+                dirty[p] = false;
             if (!dirty[p] || !n)
                 continue;
             uint8_t *b = at(p);
@@ -286,7 +332,7 @@ struct pro_profile final : rockcat_profile {
 
     int set_index(int i) override
     {
-        if (i < 0 || i >= PROFILES)
+        if (i < 0 || i >= board().profiles)
             return ROCKCAT_ERR_ARGUMENT;
         index = i;
         for (int p = 0; p < PARTS; ++p) {
@@ -432,22 +478,17 @@ struct pro_profile final : rockcat_profile {
         spot s = find(board(), layer, input);
         if (s.part < 0)
             return ROCKCAT_ERR_UNSUPPORTED;
+        if (!s.entry)
+            return ROCKCAT_ERR_UNSUPPORTED; // a key in 06, that one never gets written
         uint8_t *p = at(s.part) + s.at;
-        if (s.entry) {
-            uint8_t e[4];
-            if (!encode(*a, e))
-                return ROCKCAT_ERR_ARGUMENT;
-            // a KEPT that is what is there already leaves the entry alone (its first two bytes too)
-            rockcat_assignment now = decode(p);
-            if (a->type == KEPT && now.type == KEPT && now.param1 == a->param1 && now.param2 == a->param2)
-                return ROCKCAT_OK;
-            std::memcpy(p, e, 4);
-        } else {
-            // 06 holds plain keys only
-            if (a->param1 || a->param2 || a->type == KEPT || is_function(a->type))
-                return ROCKCAT_ERR_ARGUMENT;
-            p[0] = a->type;
-        }
+        uint8_t e[4];
+        if (!encode(*a, e))
+            return ROCKCAT_ERR_ARGUMENT;
+        // a KEPT that is what is there already leaves the entry alone (its first two bytes too)
+        rockcat_assignment now = decode(p);
+        if (a->type == KEPT && now.type == KEPT && now.param1 == a->param1 && now.param2 == a->param2)
+            return ROCKCAT_OK;
+        std::memcpy(p, e, 4);
         dirty[s.part] = true;
         return ROCKCAT_OK;
     }
@@ -456,7 +497,7 @@ struct pro_profile final : rockcat_profile {
     {
         if (!known(layer, input))
             return ROCKCAT_ERR_ARGUMENT;
-        return find(board(), layer, input).part < 0 ? 0 : ROCKCAT_ROOM_KEY;
+        return find(board(), layer, input).entry ? ROCKCAT_ROOM_KEY : 0;
     }
 
     int factory_input(int layer, int input, rockcat_assignment *a) const override
@@ -466,7 +507,10 @@ struct pro_profile final : rockcat_profile {
         spot s = find(board(), layer, input);
         if (s.part < 0)
             return ROCKCAT_ERR_UNSUPPORTED;
-        const uint8_t *p = board().factory[s.part] + s.at;
+        uint8_t keys[ROOM[P_MATRIX]];
+        if (!s.entry)
+            normal_keys(board(), keys);
+        const uint8_t *p = (s.entry ? board().factory[s.part] : keys) + s.at;
         *a = s.entry ? decode(p) : rockcat_assignment{p[0], 0, 0};
         return ROCKCAT_OK;
     }
@@ -476,7 +520,7 @@ struct pro_profile final : rockcat_profile {
     {
         if (!size_of(P_MATRIX))
             return ROCKCAT_ERR_UNSUPPORTED;
-        for (int p : {P_MATRIX, P_FN, P_ES}) {
+        for (int p : {P_FN, P_ES}) {
             size_t head = head_of(p, size_of(p));
             std::memcpy(at(p) + head, board().factory[p] + head, size_of(p) - head - 2);
             dirty[p] = true;
@@ -493,25 +537,14 @@ rockcat_profile *new_profile(const device_desc *desc, int index)
 // [09 09 version ...] like the mice of that time have it (that these do too is from OpenRGB), bcdDevice if it doesnt answer
 int firmware(rockcat_device *dev, char *buf, size_t len) { return info_firmware(dev, 0x09, 9, buf, len); }
 
-// [05 04 active count]. the monitor reads it like that for these (FUN_004b1e10, the 4 byte branch) and writes it back to switch
-int get_active(rockcat_device *dev, uint8_t *profile, uint8_t *count)
-{
-    uint8_t rep[4] = {0x05};
-    int r = get_raw(dev, rep, sizeof rep);
-    if (r != ROCKCAT_OK)
-        return r;
-    if (profile)
-        *profile = rep[2] < PROFILES ? rep[2] : 0;
-    if (count)
-        *count = rep[3] >= 1 && rep[3] <= PROFILES ? rep[3] : PROFILES;
-    return ROCKCAT_OK;
-}
+int get_active(rockcat_device *dev, uint8_t *profile, uint8_t *count) { return board_profiles(dev, profile, count); }
 
 int set_active(rockcat_device *dev, uint8_t profile)
 {
-    if (profile >= PROFILES)
+    const uint8_t count = model_of(dev->desc->pid).profiles;
+    if (profile >= count)
         return ROCKCAT_ERR_ARGUMENT;
-    const uint8_t rep[4] = {0x05, 0x04, profile, PROFILES};
+    const uint8_t rep[4] = {0x05, 0x04, profile, count};
     return set_raw(dev, rep, sizeof rep, true);
 }
 
@@ -638,20 +671,54 @@ const char *layer_label(int layer) { return layer == 0 ? "Normal" : layer == 1 ?
 const char *type_label(uint8_t t) { return t == KEPT ? "kept" : RYOS_FAMILY.type_label(t); }
 bool type_is_function(uint8_t t) { return t == KEPT || is_function(t); }
 
-const family_ops VULCAN_PRO_FAMILY = {firmware,     get_active,   set_active,    new_profile, direct_begin, direct_frame, direct_end,
-                                      direct_switch, direct_active, decode_event, input_label, led_label,    layer_label,  type_label,
-                                      type_is_function};
+// the same average direct_frame sends
+void share_lights(const device_desc *desc, rockcat_color *colors, int count)
+{
+    const model &m = model_of(desc->pid);
+    for (int key = 1; key < count; ++key) {
+        const int at = m.rgb[3 * key];
+        bool first = at >= 0;
+        for (int k = 1; k < key && first; ++k)
+            first = m.rgb[3 * k] != at;
+        if (!first)
+            continue;
+        int sum[3] = {}, keys = 0;
+        for (int k = key; k < count; ++k)
+            if (m.rgb[3 * k] == at) {
+                const rockcat_color &c = colors[k];
+                sum[0] += (c.r * c.a + 127) / 255;
+                sum[1] += (c.g * c.a + 127) / 255;
+                sum[2] += (c.b * c.a + 127) / 255;
+                ++keys;
+            }
+        if (keys < 2)
+            continue;
+        const rockcat_color all{255, static_cast<uint8_t>(sum[0] / keys), static_cast<uint8_t>(sum[1] / keys), static_cast<uint8_t>(sum[2] / keys)};
+        for (int k = key; k < count; ++k)
+            if (m.rgb[3 * k] == at)
+                colors[k] = all;
+    }
+}
+
+const family_ops VULCAN_PRO_FAMILY = [] {
+    family_ops f = {firmware,      get_active,    set_active,   new_profile, direct_begin, direct_frame, direct_end,
+                    direct_switch, direct_active, decode_event, input_label, led_label,    layer_label,  type_label,
+                    type_is_function};
+    f.share_lights = share_lights;
+    return f;
+}();
 
 constexpr uint32_t bit(int n) { return 1u << n; }
 
 // the engine draws what does not start at a key, nobody knows how these say that one went down. 11 is stored meanwhile
 constexpr uint32_t ENGINE_EFFECTS = bit(ROCKCAT_EFFECT_WAVE) | bit(ROCKCAT_EFFECT_EQUALIZER) | bit(ROCKCAT_EFFECT_FIRE) | KB_MORE_EFFECTS;
-#define VULCAN_PRO_CAPS(easyshift, layers)                                                                                           \
-    {ROCKCAT_KIND_KEYBOARD, "vulcan-pro", ROCKCAT_TESTED_NO, "", (easyshift) | ROCKCAT_HAS_RGB | ROCKCAT_HAS_DIRECT_LIGHT, PROFILES,  \
+#define VULCAN_PRO_CAPS_N(tested, firmware, profiles, easyshift, layers)                                                                                           \
+    {ROCKCAT_KIND_KEYBOARD, "vulcan-pro", tested, firmware, (easyshift) | ROCKCAT_HAS_RGB | ROCKCAT_HAS_DIRECT_LIGHT, profiles,  \
      INPUTS, layers, INPUTS, 0, 0, 0, 0, {0},                                                                                        \
      bit(ROCKCAT_EFFECT_FULLY_LIT) | bit(ROCKCAT_EFFECT_BLINKING) | bit(ROCKCAT_EFFECT_BREATHING) | bit(ROCKCAT_EFFECT_HEARTBEAT) |   \
          bit(ROCKCAT_EFFECT_COLORWAVE) | ENGINE_EFFECTS,                                                                             \
      ENGINE_EFFECTS, 1, 11, ROCKCAT_EFFECT_FADE}
+#define VULCAN_PRO_CAPS(easyshift, layers) VULCAN_PRO_CAPS_N(ROCKCAT_TESTED_NO, "", PROFILES, easyshift, layers)
 // that they dim frames by their own brightness is taken from the AIMO boards
 #define BOARD(pid, name, layout, caps, vid) {pid, name, &VULCAN_PRO_FAMILY, nullptr, 0x11, caps, &layout, 150, -1, true, false, true, nullptr, -1, vid}
 #define ROCCAT_BOARD(pid, name, layout) BOARD(pid, name, layout, VULCAN_PRO_CAPS(ROCKCAT_HAS_EASYSHIFT, 3), ROCKCAT_VID)
@@ -682,8 +749,8 @@ const device_desc DEVICES[] = {
     ROCCAT_BOARD(0x2ee2, "ROCCAT Vulcan II Max", II_MAX_KEYBOARD),
     ROCCAT_BOARD(0x2f09, "ROCCAT Vulcan II Mini", II_MINI_KEYBOARD),
     ROCCAT_BOARD(0x314c, "ROCCAT Pyro", PYRO_KEYBOARD),
-    ROCCAT_BOARD(0x3124, "ROCCAT Magma", MAGMA_KEYBOARD),
-    ROCCAT_BOARD(0x69a0, "ROCCAT Magma Mini", MAGMA_MINI_KEYBOARD),
+    BOARD(0x3124, "ROCCAT Magma", MAGMA_KEYBOARD, VULCAN_PRO_CAPS_N(ROCKCAT_TESTED_HARDWARE, "1.06", 1, ROCKCAT_HAS_EASYSHIFT, 3), ROCKCAT_VID),
+    BOARD(0x69a0, "ROCCAT Magma Mini", MAGMA_MINI_KEYBOARD, VULCAN_PRO_CAPS_N(ROCKCAT_TESTED_NO, "", 1, ROCKCAT_HAS_EASYSHIFT, 3), ROCKCAT_VID),
     BOARD(0x501b, "Turtle Beach Vulcan II", II_KEYBOARD, VULCAN_PRO_CAPS(ROCKCAT_HAS_EASYSHIFT, 3), ROCKCAT_VID_TURTLE_BEACH),
     // its keys sit like on the TKL Pro
     BOARD(0x5001, "Turtle Beach Vulcan II TKL Pro", TKL_PRO_KEYBOARD, VULCAN_PRO_CAPS(0, 0), ROCKCAT_VID_TURTLE_BEACH),
@@ -708,10 +775,12 @@ struct pro_sim final : transport {
         for (int p = 0; p < PARTS; ++p) {
             if (!m.size[p])
                 continue;
-            for (uint8_t i = 0; i < PROFILES; ++i) {
+            for (uint8_t i = 0; i < m.profiles; ++i) {
                 std::vector<uint8_t> b(m.size[p], 0);
                 if (m.factory[p]) {
                     b.assign(m.factory[p], m.factory[p] + m.size[p]);
+                    if (p == P_MATRIX)
+                        normal_keys(m, b.data());
                 } else { // the Turtle Beach one, a light report like the others start with
                     const uint8_t start[9] = {PART[p].id, static_cast<uint8_t>(m.size[p] & 0xff), static_cast<uint8_t>(m.size[p] >> 8), 0, 1, 6, 69, 0, 0};
                     std::memcpy(b.data(), start, sizeof start);
@@ -742,14 +811,14 @@ struct pro_sim final : transport {
             }
             out = {0x04, static_cast<uint8_t>(st), 0};
         } else if (buf[0] == 0x05) {
-            out = {0x05, 0x04, active, PROFILES};
+            out = {0x05, 0x04, active, m.profiles};
         } else if (buf[0] == 0x09) {
             out = {0x09, 0x09, 121, 0, 0, 0, 0, 0, 0};
         } else {
             int p = part_of(buf[0]);
             if (p < 0 || PART[p].request != sel_request || sel_profile >= PROFILES)
                 return ROCKCAT_ERR_IO;
-            out = store[sel_profile * 256 + buf[0]];
+            out = store[(sel_profile < m.profiles ? sel_profile : 0) * 256 + buf[0]]; // a real Magma ignores the number
         }
         size_t n = std::min(len, out.size());
         std::memcpy(buf, out.data(), n);
@@ -766,7 +835,7 @@ struct pro_sim final : transport {
             return ROCKCAT_OK;
         }
         if (buf[0] == 0x05) {
-            if (len != 4 || buf[2] >= PROFILES)
+            if (len != 4 || buf[2] >= m.profiles)
                 return ROCKCAT_ERR_IO;
             active = buf[2];
             return ROCKCAT_OK;
@@ -778,10 +847,10 @@ struct pro_sim final : transport {
             return ROCKCAT_OK;
         }
         int p = part_of(buf[0]);
-        if (p < 0 || len != m.size[p])
+        if (p < 0 || p == P_MATRIX || len != m.size[p]) // 06 breaks a real one
             return ROCKCAT_ERR_IO;
         uint8_t profile = buf[profile_at(p, len)];
-        if (profile >= PROFILES || !checksum_ok(buf, len) || (p == P_LIGHT && (buf[head_of(p, len) + L_SPEED] == 0 || buf[head_of(p, len) + L_SPEED] > 11))) {
+        if (profile >= m.profiles || !checksum_ok(buf, len) || (p == P_LIGHT && (buf[head_of(p, len) + L_SPEED] == 0 || buf[head_of(p, len) + L_SPEED] > 11))) {
             status_queue = {2};
             return ROCKCAT_OK;
         }

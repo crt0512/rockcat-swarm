@@ -1,6 +1,8 @@
 # Vulcan Pro, Vulcan TKL Pro, Vulcan II, II Max, II Mini, Pyro, Magma, Magma Mini
 
-NOBODY HERE HAS ONE.
+Only the Magma was here so far (firmware 1.06), the rest is from Swarm and OpenRGB.
+
+**NEVER WRITE `06`**, it breaks the keyboard. See [what happened](#dont-write-06).
 
 | keyboard       | pid            | sim              | monitor class             | vtable     | module                   |
 |----------------|----------------|------------------|---------------------------|------------|--------------------------|
@@ -34,16 +36,18 @@ The Ryos way: select on `04`, status on `04`, byte sum at the end. Different fro
 
 - the select is four bytes, `[04 profile request 00]`
 - **five profiles** again, `05` is `[05 04 active count]`
+  - NOT the Magma: its count is 1, and it hands out profile 1 for every number you select. Swarm had its five on the pc
+  - so rockcat asks for the count before it writes to profile 2 to 5, nobody could ask the other ones yet
   - `FUN_004b1e10` reads it, `FUN_004b8e80` writes it
 
 How it goes:
 
 - reading (`FUN_005da6c0`): select, then read, for each part
-- writing (`FUN_005d9bf0`): no select, just the changed reports with their checksum
+- writing (`FUN_005d9bf0`): no select, just the changed reports with their checksum, 150 ms apart. `06` isnt one of them on the Pro, the Magma gets it too (`FUN_0060ef60`)
 
 | id   | select | Pro | TKL Pro | II  | II Max | II Mini | what                       |
 |------|--------|-----|---------|-----|--------|---------|----------------------------|
-| `06` | `a1`   | 134 | 134     | 134 | 134    | 134     | keys                       |
+| `06` | `a0`   | 134 | 134     | 134 | 134    | 134     | keys                       |
 | `07` | `a2`   | 11  | 11      | 11  | 14     | 11      | "caps"                     |
 | `0a` | `a3`   | 125 | 189     | 189 | 181    | 262     | Fn zone                    |
 | `0b` | `a4`   | 45  | none    | 53  | 53     | none    | M zone                     |
@@ -52,7 +56,9 @@ How it goes:
 
 - `06`: `[06 86 profile 01]`, one byte per matrix slot (128, HID usages), checksum
   - Swarm calls it `game_mode_default_data`
-  - that its used all the time and not only in game mode is a GUESS
+  - there are two: select `a0` has 00 in byte 3 and `a1` 01. `a0` are the normal keys, `a1` the ones for game mode: same thing, but the left windows key is off (seen on the Magma, the defaults of nearly all the others have it off too)
+  - the defaults in the Swarm modules are the game mode ones
+  - rockcat shows `a0` and writes neither
 - `07`: `[07 0b profile 00 00 0b 0a 00 00]` + checksum out of the box, not understood, kept
 - `0a`: `[0a size profile]`, 4 bytes per key of `[FN_ZONE]`, then the same with Fn held
 - `0b`: game mode keys (M1 to M6 on Ins to PgDn) and the two knobs of the Pro, kept, not shown
@@ -102,7 +108,7 @@ Where the normal layer is:
 
 - whatever `[FN_ZONE]` lists: first half of `0a`
   - F1 to Pause, on the TKLs also nav keys, arrows and right Ctrl
-- the other keys of `[REMAP_KEYS]`: one byte in `06`, only plain keys
+- the other keys of `[REMAP_KEYS]`: one byte in `06`, so they stay what they are
 - Ins to PgDn on the Pro: in `0b`, not shown yet
 
 Keys are numbered 1 to 123 and use the slot table of the [Vulcan TKL AIMO](vulcan.md#vulcan-tkl-aimo).
@@ -179,13 +185,35 @@ The colour tables of all of them match the ones in OpenRGB, key for key.
 
 The membrane ones. Defaults are named like on the Pyro.
 
+Tried on a Magma with firmware 1.06 (the Swarm module has 1.08):
+
+- all sizes, selects and checksums are right, and out of the box it has exactly the defaults of the Swarm module
+- `09` is `[09 09 6a 65 64 01 01 00 00]`
+- one profile, see above. That the Mini has one too is a GUESS
+- `0a`, `0c` and `11` can be written and come back the same
+- `0b` is there too: 17 bytes, Ins, Home and PgUp. Swarm doesnt use it
+- light from the pc works, one packet per frame, at full brightness. with just one zone lit it looks weaker, the whole board is one big diffusor
+- the zones light up about where the table has them, the keys right at the borders werent checked one by one
+- changed keys do what they should on all three layers (on the normal one thats F1 to Pause and the arrows, see `0a`)
+- effect `0a` (colour wave) goes from right to left, one round takes 12 s at speed 1 (4 in 48 s) and 1.6 s at speed 11 (30 in 48 s). the speeds in between werent measured
+- not tried: the other stored effects by eye
+
+### Dont write 06
+
+- a write of `06` (the factory one, right size and checksum, on its own) erased `a1`, reading it gives nothing but `ff` since then
+- the new bytes went over the table on `a0`, without erasing that: Scroll Lock was `47`, got `68`, is `40` now (`47 & 68`, thats what flash does)
+- status says `01` as if all was well
+- writing it again doesnt help
+- after replugging `a0` is whole again, right checksum and all, so the keyboard types normally. `a1` stays empty
+- typing in game mode still works with `a1` empty, and the left windows key is off like it should be, so the firmware doesnt seem to need it. Not known: if firmware 1.08 does the write right
+
 - `06` is 150 bytes, `[06 96 profile 01]` + 144 slots
   - slot = number in `key_pos_mapping.txt` - 16
 - Light is 26 bytes, `[11 1a profile effect speed brightness theme ? ?]`
   - one byte size, so everything is one byte earlier than on the Pro
-  - then 5 zones: 5 red, 5 green, 5 blue
-  - zones are five columns of the same width, left to right (GUESS)
-  - painting one key paints its zone
+  - then 5 zones: 5 red, 5 green, 5 blue. For Swarm its a grid of 5 x 1, so they are in one row
+  - zones are five columns of the same width, left to right
+  - painting one key paints its zone, and the picture in the gui shows the average of a zone like the board does (`share_lights`)
 - Zones
   - Magma: Fn 19 keys (157 bytes), Easy-Shift 20
   - Mini: Fn 36 keys (294 bytes, two byte size), Easy-Shift 14 (61 bytes), no F row

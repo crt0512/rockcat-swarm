@@ -136,6 +136,8 @@ struct family_ops {
     const host_key_ops *host_keys = nullptr;
     // ROCKCAT_HAS_LCD (lcd.h)
     const lcd_ops *lcd = nullptr;
+    // several keys on one light (the zones of a Magma): gives each of them what that light shows. nullptr = every key has its own
+    void (*share_lights)(const device_desc *desc, rockcat_color *colors, int count) = nullptr;
 };
 
 struct device_desc {

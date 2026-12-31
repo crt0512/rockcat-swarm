@@ -732,6 +732,10 @@ ROCKCAT_API int rockcat_keyboard_light_outline(const rockcat_caps *caps, int led
 ROCKCAT_API int rockcat_keyboard_key_light(const rockcat_caps *caps, const rockcat_key *key);
 /* 1 when those big lights are strips side by side, light 0 on the left and every one of them under keys (Horde AIMO) */
 ROCKCAT_API int rockcat_keyboard_light_strips(const rockcat_caps *caps);
+/* a keyboard with a colour per key where several keys sit on the same light (Magma: five zones): turns the colours of the keys
+ * into what the keyboard really shows, every key gets the average of the keys on its light. alpha goes into the colour.
+ * leaves everything alone on a keyboard where each key has its own light */
+ROCKCAT_API int rockcat_keyboard_share_lights(const rockcat_caps *caps, rockcat_color *colors, int count);
 /* 0 for a keyboard that does not tell the pc about key presses (Horde AIMO): the engine cant react to keys there, light the
  * Easy-Shift layer or go idle, so there is no point in offering any of it */
 ROCKCAT_API int rockcat_keyboard_tells_keys(const rockcat_caps *caps);

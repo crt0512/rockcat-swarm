@@ -538,8 +538,8 @@ void show_key(app_state *s)
 
 /* ---- the board ------------------------------------------------------------ */
 
-// where the picture of the Valo has its LCD, in key table coordinates
-constexpr double LCD_X = 1136, LCD_Y = 100, LCD_W = 209, LCD_H = 74;
+// the part of the LCD that lights up on the picture of the Valo, in key table coordinates. the glass is bigger, about 7 mm of it stay black all around
+constexpr double LCD_X = 1150.3, LCD_Y = 114.3, LCD_W = 179, LCD_H = 44.1, LCD_PAD_X = 5, LCD_PAD_Y = 2;
 
 std::string lcd_now(app_state *s)
 {
@@ -560,7 +560,7 @@ void draw_lcd(app_state *s, cairo_t *cr, const std::string &text)
     cairo_set_source_rgb(cr, 0.05 + 0.02 * light, 0.05 + 0.13 * light, 0.06 + 0.34 * light);
     cairo_paint(cr);
     cairo_select_font_face(cr, "monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-    const double cell = (LCD_W - 12) / ROCKCAT_LCD_WIDTH, line = (LCD_H - 10) / ROCKCAT_LCD_ROWS;
+    const double cell = (LCD_W - 2 * LCD_PAD_X) / ROCKCAT_LCD_WIDTH, line = (LCD_H - 2 * LCD_PAD_Y) / ROCKCAT_LCD_ROWS;
     cairo_set_font_size(cr, cell * 1.6);
     cairo_set_source_rgb(cr, 0.75 * ink, 0.89 * ink, ink);
     for (size_t i = 0; i < text.size(); ++i) {
@@ -569,7 +569,7 @@ void draw_lcd(app_state *s, cairo_t *cr, const std::string &text)
         cairo_text_extents_t e;
         cairo_text_extents(cr, letter, &e);
         const double col = static_cast<double>(i % ROCKCAT_LCD_WIDTH), row = static_cast<double>(i / ROCKCAT_LCD_WIDTH);
-        cairo_move_to(cr, LCD_X + 6 + col * cell + (cell - e.x_advance) / 2, LCD_Y + 5 + (row + 0.72) * line);
+        cairo_move_to(cr, LCD_X + LCD_PAD_X + col * cell + (cell - e.x_advance) / 2, LCD_Y + LCD_PAD_Y + (row + 0.72) * line);
         cairo_show_text(cr, letter);
     }
     cairo_restore(cr);

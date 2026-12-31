@@ -19,7 +19,7 @@ You don't need this most likely, this is for Linux, the original drivers still w
 
 ## What works
 
-TLDR: 75 devices, 40 of them supported (Same Hardware/Firmware as tested ones), 25 of them tested on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into how well their supported.
+TLDR: 75 devices, 41 of them supported (Same Hardware/Firmware as tested ones), 26 of them tested on real hardware here so far. The full list is in [MODULES.md](MODULES.md), sorted into how well their supported.
 
 **Tested on a real hardware :**
 
@@ -46,13 +46,14 @@ TLDR: 75 devices, 40 of them supported (Same Hardware/Firmware as tested ones), 
 - Sense AIMO (`1e7d:343a`) -> the XXL (`1e7d:343b`) should work too, Swarm runs both with the same code
 - Torch, the microphone (`1e7d:3a56`) -> effects from the pc are a bit chuggy like on the Kone XP Air, blame the hardware
 - Valo, their first keyboard from 2009 (`1e7d:3201`) -> For Makros Rockcat has to be running. Text on the LCD works too (time, date, CPU, RAM or whatever you type) but you need a [small kernel driver](driver/valo-lcd/README.md)
+- Magma (`1e7d:3124`) -> letters and digits can only be changed on the Easy-Shift layer, F1 to Pause and the arrows on all of them. No macros yet
 
 **Soon to be tested/supported** (I made VERY bad financial decissions) **:**
 - Mice
     - Leadr
     - Kone AIMO (not the remaster, want to make sure it talks 1:1 the same as the remaster)
 - Keyboards
-    - Magma
+    - Arvo (The cheapo small one)
 - Other
     - Khan AIMO (USB Headset with lights)
     - ELO 7.1 Air (Wireless Headset with lights)

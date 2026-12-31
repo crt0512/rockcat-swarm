@@ -21,7 +21,7 @@ One file per protocol family. A family is a bunch of devices that talk the same 
 | [sova](sova.md)                             | Sova membrane, Sova MK                                      | roccat-tools                  | both (MK: no writes)            |
 | [suora](suora.md)                           | Suora, Suora FX                                             | roccat-tools, Swarm, firmware | Suora FX                        |
 | [vulcan](vulcan.md)                         | Vulcan 100, 120, TKL AIMO, Vulcan 80, Horde, Horde AIMO     | Swarm, firmware               | 120, Horde AIMO                 |
-| [vulcan-pro](vulcan-pro.md)                 | Vulcan Pro, TKL Pro, II, II Max, II Mini, Pyro, Magmas      | Swarm, OpenRGB                | nothing                         |
+| [vulcan-pro](vulcan-pro.md)                 | Vulcan Pro, TKL Pro, II, II Max, II Mini, Pyro, Magmas      | Swarm, OpenRGB                | Magma                           |
 | [kone-pro](kone-pro.md)                     | Burst Core, Burst Pro, Kone Pro, Kone XP: lights only       | OpenRGB, Swarm                | nothing                         |
 | [sense](sense.md)                           | Sense AIMO, Sense AIMO XXL                                  | OpenRGB, Swarm                | Sense AIMO                      |
 | [valo](valo.md)                             | Valo                                                        | vendor driver, firmware       | Valo                            |

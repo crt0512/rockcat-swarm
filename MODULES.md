@@ -47,6 +47,7 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 - [x] **Horde AIMO** - `1E7D:303E`, module `HORDE_AIMO` v1.0136 (4.6 MB) - tested, firmware 1.28. 5 profiles, keys on three layers, M keys, six light strips and pc effects. what the dial does cant be changed yet
 - [x] **Suora FX** - `1E7D:3246`, module `SUORA_FX` v1.0128 (5.9 MB) - tested, firmware 3.00. static per key controll possible, engine can only do one color for the whole board as per key would require writting to keyboards flash -> If someone figures out how to get around that please tell me!
 - [x] **Valo** - `1E7D:3201`, no Swarm module - tested, firmware 1.93. brightness of keys, logo and LCD, contrast, when the keys go dark, dead keys, the Esc switch, switching profiles, backups, all 41 macro keys on 4 layers in every profile
+- [x] **Magma** - `1E7D:3124`, module `MAGMA` v1.0009 (5.1 MB) - tested, firmware 1.06. one profile, the 5 colour zones, effects from the pc, keys on three layers. letters, digits and the like only on Easy-Shift, writing the normal ones erases the table for game mode. no macros
     - The one with the LCD Screen, kinda rare and strange layout choices ahoi.
     - The macros live on the pc and Rockcat types them, so it has to be running (tray is enough). Tested on a real one, works as it should
     - The text on the LCD needs a small kernel driver, see [driver/valo-lcd](driver/valo-lcd/README.md). Too long ones scroll, short ones can sit in the middle
@@ -96,20 +97,19 @@ Semi-Disorganized Protocol notes per family: [docs/protocol/](docs/protocol/)
 
 ### Keyboard
 
-- [x] **Magma** - `1E7D:3124`, module `MAGMA` v1.0009 (5.1 MB) - untested, from the Swarm monitor and module (the Vulcan Pro family): 5 profiles, keys on three layers, the 5 colour zones (which key is in which zone is a guess), effects
-- [x] **Magma Mini** - `1E7D:69A0`, module `MAGMA_MINI` v1.0000 (2.3 MB) - untested, from the Swarm monitor and module (the Vulcan Pro family): 5 profiles, keys on three layers, the 5 colour zones (which key is in which zone is a guess), effects
-- [x] **Pyro** - `1E7D:314C`, module `PYRO` v1.0009 (5.1 MB) - untested, from the Swarm monitor and module (the Vulcan Pro family): 5 profiles, keys on three layers, per key colour, effects. no macros
+- [x] **Magma Mini** - `1E7D:69A0`, module `MAGMA_MINI` v1.0000 (2.3 MB) - untested, from the Swarm monitor and module (the Vulcan Pro family): one profile (a guess from the Magma), keys on the Fn and Easy-Shift layer, the 5 colour zones (which key is in which zone is a guess), effects
+- [x] **Pyro** - `1E7D:314C`, module `PYRO` v1.0009 (5.1 MB) - untested, from the Swarm monitor and module (the Vulcan Pro family): 5 profiles, keys on three layers (letters and the like cant be changed), per key colour, effects. no macros
 - [x] **Suora** - `1E7D:2FA8`, module `SUORA` v1.3124 (6.2 MB) - untested, from roccat-tools: keys (one layer), the backlight and its effects. no macros
 - [x] **Vulcan TKL AIMO** - `1E7D:2FEE`, module `VULCAN` v1.0012 (5.6 MB) - untested, keys and lights like the 100 / 120, effects from the pc through OpenRGBs notes
 - [x] **Turtle Beach Vulcan II TKL** - `10F5:5023`, no Swarm module - untested, a Vulcan TKL AIMO with another usb id according to OpenRGB
 - [x] **Turtle Beach Vulcan II** - `10F5:501B`, no Swarm module - untested, a Vulcan II with another usb id according to OpenRGB
 - [x] **Vulcan 80** - `1E7D:305C`, module `VULCAN_80` v1.0027 (4.7 MB) - untested, from the Swarm module and firmware: keys, the blue light per key, its five effects. no effects from the pc
-- [x] **Vulcan Pro** - `1E7D:30F7`, module `VULCAN_PRO` v1.0013 (6.2 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys
-- [x] **Vulcan TKL Pro** - `1E7D:311A`, module `VULCAN_PRO` v1.0016 (6.5 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys
-- [x] **Vulcan TKL Pro** - `1E7D:3167`, module `VULCAN_PRO` v1.0016 (6.5 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys
-- [x] **Vulcan II** - `1E7D:2F4E`, module `VULCAN_II` v1.0002 (7.2 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys
-- [x] **Vulcan II Max** - `1E7D:2EE2`, module `VULCAN_II_MAX` v1.0012 (7.6 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys, palm rest lights not yet
-- [x] **Vulcan II Mini** - `1E7D:2F09`, module `VULCAN_II_MINI` v1.0014 (3.2 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers, per key colour, effects. no macros, no game mode keys
+- [x] **Vulcan Pro** - `1E7D:30F7`, module `VULCAN_PRO` v1.0013 (6.2 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers (letters and the like cant be changed), per key colour, effects. no macros, no game mode keys
+- [x] **Vulcan TKL Pro** - `1E7D:311A`, module `VULCAN_PRO` v1.0016 (6.5 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers (letters and the like cant be changed), per key colour, effects. no macros, no game mode keys
+- [x] **Vulcan TKL Pro** - `1E7D:3167`, module `VULCAN_PRO` v1.0016 (6.5 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers (letters and the like cant be changed), per key colour, effects. no macros, no game mode keys
+- [x] **Vulcan II** - `1E7D:2F4E`, module `VULCAN_II` v1.0002 (7.2 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers (letters and the like cant be changed), per key colour, effects. no macros, no game mode keys
+- [x] **Vulcan II Max** - `1E7D:2EE2`, module `VULCAN_II_MAX` v1.0012 (7.6 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers (letters and the like cant be changed), per key colour, effects. no macros, no game mode keys, palm rest lights not yet
+- [x] **Vulcan II Mini** - `1E7D:2F09`, module `VULCAN_II_MINI` v1.0014 (3.2 MB) - untested, from the Swarm monitor and module: 5 profiles, keys on three layers (letters and the like cant be changed), per key colour, effects. no macros, no game mode keys
 - [x] **Isku+** - `1E7D:31E2`, module `ISKU+` v1.0126 (2.9 MB) - untested, keys and macros, the light out of its firmware (one backlight, its six effects)
 
 ## Basics might Work

@@ -3196,6 +3196,7 @@ static int vulcan_pro_checks()
     for (const char *name : {"vulcan-pro", "vulcan-tkl-pro", "vulcan-ii", "vulcan-ii-max", "vulcan-ii-mini", "pyro", "magma", "magma-mini"}) {
         const bool mmini = std::strcmp(name, "magma-mini") == 0;
         const bool mini = std::strcmp(name, "vulcan-ii-mini") == 0 || mmini, max = std::strcmp(name, "vulcan-ii-max") == 0;
+        const int profiles = std::strncmp(name, "magma", 5) == 0 ? 1 : 5, last = profiles == 1 ? 0 : 2; // a real Magma has just the one
         const int es_key = mmini ? 46 : 23; // the Magma Minis Easy-Shift side starts at Q
         const int f1 = mini ? 23 : 2, f2 = mini ? 24 : 3; // the Mini has its F keys on the number row with Fn
         const uint8_t es1 = mmini ? 0x14 : mini ? 0x00 : 0x1e; // and the II Mini nothing on Easy-Shift out of the box
@@ -3206,12 +3207,12 @@ static int vulcan_pro_checks()
         if (!dev)
             return 1;
         const rockcat_caps *caps = rockcat_get_caps(dev);
-        CHECK(caps && caps->profile_count == 5 && caps->layer_count == 3);
-        CHECK(rockcat_set_active_profile(dev, 2) == ROCKCAT_OK);
+        CHECK(caps && caps->profile_count == profiles && caps->layer_count == 3);
+        CHECK(rockcat_set_active_profile(dev, static_cast<uint8_t>(last)) == ROCKCAT_OK);
         uint8_t active = 9, count = 0;
-        CHECK(rockcat_get_active_profile(dev, &active, &count) == ROCKCAT_OK && active == 2 && count == 5);
+        CHECK(rockcat_get_active_profile(dev, &active, &count) == ROCKCAT_OK && active == last && count == profiles);
         rockcat_profile *p = nullptr;
-        CHECK(rockcat_profile_read(dev, 2, &p) == ROCKCAT_OK && p);
+        CHECK(rockcat_profile_read(dev, last, &p) == ROCKCAT_OK && p);
         if (!p)
             return 1;
         rockcat_assignment a{};
@@ -3229,9 +3230,11 @@ static int vulcan_pro_checks()
         else
             CHECK(rockcat_profile_get_input(p, 2, 2, &a) == ROCKCAT_OK && a.type == (tkl ? 0x3a : ROCKCAT_KF_PROFILE_1));
         CHECK(rockcat_profile_get_input(p, 2, mini ? 31 : 10, &a) == ROCKCAT_OK); // Fn + F9, whatever it is
+        // the normal keys and not the ones of game mode, which have the left windows key off
+        CHECK(rockcat_profile_get_input(p, 0, 107, &a) == ROCKCAT_OK && a.type != 0);
         rockcat_assignment b{0x05, 0, 0}, mute{ROCKCAT_KF_MUTE, 0, 0}, sc{0xb8, 0x06, 0x01}, cut{0x1b, 0, 0};
-        CHECK(rockcat_profile_set_input(p, 0, 46, &b) == ROCKCAT_OK);
-        CHECK(rockcat_profile_set_input(p, 0, 46, &mute) == ROCKCAT_ERR_ARGUMENT); // 06 only takes keys
+        // 06 never gets written, a real Magma broke from that
+        CHECK(rockcat_profile_set_input(p, 0, 46, &b) == ROCKCAT_ERR_UNSUPPORTED && rockcat_profile_input_room(p, 0, 46) == 0);
         CHECK(rockcat_profile_set_input(p, 2, f2, &mute) == ROCKCAT_OK);
         CHECK(rockcat_profile_set_input(p, 1, es_key, &sc) == ROCKCAT_ERR_ARGUMENT); // no shortcuts (yet)
         CHECK(rockcat_profile_set_input(p, 1, es_key, &cut) == ROCKCAT_OK);
@@ -3241,10 +3244,10 @@ static int vulcan_pro_checks()
         CHECK(rockcat_profile_write(dev, p) == ROCKCAT_OK);
         rockcat_profile_free(p);
         p = nullptr;
-        CHECK(rockcat_profile_read(dev, 2, &p) == ROCKCAT_OK && p);
+        CHECK(rockcat_profile_read(dev, last, &p) == ROCKCAT_OK && p);
         if (!p)
             return 1;
-        CHECK(rockcat_profile_get_input(p, 0, 46, &a) == ROCKCAT_OK && a.type == 0x05);
+        CHECK(rockcat_profile_get_input(p, 0, 46, &a) == ROCKCAT_OK && a.type == 0x14);
         CHECK(rockcat_profile_get_input(p, 2, f2, &a) == ROCKCAT_OK && a.type == ROCKCAT_KF_MUTE);
         CHECK(rockcat_profile_get_input(p, 1, es_key, &a) == ROCKCAT_OK && a.type == 0x1b);
         rockcat_color c{};
@@ -3254,7 +3257,10 @@ static int vulcan_pro_checks()
         CHECK(rockcat_profile_get_int(p, ROCKCAT_SET_BRIGHTNESS, &v) == ROCKCAT_OK && v == 120);
         // profile 1 is untouched
         rockcat_profile *q = nullptr;
-        CHECK(rockcat_profile_read(dev, 0, &q) == ROCKCAT_OK && q);
+        if (last)
+            CHECK(rockcat_profile_read(dev, 0, &q) == ROCKCAT_OK && q);
+        else
+            CHECK(rockcat_profile_read(dev, 1, &q) == ROCKCAT_ERR_ARGUMENT && rockcat_set_active_profile(dev, 1) == ROCKCAT_ERR_ARGUMENT);
         if (q) {
             CHECK(rockcat_profile_get_input(q, 0, 46, &a) == ROCKCAT_OK && a.type == 0x14);
             rockcat_profile_free(q);
@@ -3312,6 +3318,29 @@ static int vulcan_pro_checks()
         }
         CHECK(rockcat_direct_end(dev) == ROCKCAT_OK && stored_effect_of(dev, active) == ROCKCAT_EFFECT_HEARTBEAT);
         CHECK(sent_as(wire, 0x0e).back() == (std::vector<uint8_t>{0x0e, 0x05, 0x00, 0x00, 0x00}));
+        rockcat_close(dev);
+    }
+    // the picture of a Magma: a zone shows the average of its keys, the same number that goes over the wire. a Vulcan Pro has a
+    // light per key and keeps what it gets
+    for (const char *name : {"magma", "vulcan-pro"}) {
+        std::vector<std::vector<uint8_t>> wire;
+        rockcat_device *dev = open_tapped(name, wire);
+        const rockcat_caps *caps = rockcat_get_caps(dev);
+        std::vector<rockcat_color> keys(static_cast<size_t>(caps->led_count), rockcat_color{255, 0, 0, 0});
+        for (int i = 1; i <= 12; ++i)
+            keys[static_cast<size_t>(i)] = rockcat_color{255, 240, 0, 0};
+        keys[1].a = 128;
+        const std::vector<rockcat_color> before = keys;
+        CHECK(rockcat_direct_begin(dev) == ROCKCAT_OK && rockcat_direct_frame(dev, keys.data(), caps->led_count) == ROCKCAT_OK);
+        CHECK(rockcat_keyboard_share_lights(caps, keys.data(), caps->led_count) == ROCKCAT_OK);
+        if (std::strcmp(name, "magma") == 0) {
+            const auto w = sent_as(wire, 0).back();
+            CHECK(keys[1].r == w[4] && keys[1].r > 0 && keys[22].r == w[4] && keys[5].r == w[5] && keys[9].r == w[6] && keys[13].r == 0 && w[7] == 0);
+        } else {
+            CHECK(std::memcmp(keys.data(), before.data(), keys.size() * sizeof keys[0]) == 0);
+        }
+        CHECK(rockcat_keyboard_share_lights(caps, keys.data(), 3) == ROCKCAT_ERR_ARGUMENT);
+        rockcat_direct_end(dev);
         rockcat_close(dev);
     }
     // the II Max has F4 and 5 the other way round in its frames than in its light report

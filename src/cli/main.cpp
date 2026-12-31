@@ -1337,7 +1337,8 @@ int cmd_bind(const options &o)
         }
         int r = rockcat_profile_set_input(p, sl.layer, sl.input, &a);
         if (r == ROCKCAT_ERR_UNSUPPORTED)
-            fail(sl.layer == 2 ? "%s has nothing on the Fn layer, only F1 to F12, Print, Scroll and Pause do"
+            fail(sl.layer == 0 ? "%s stays what it is on this keyboard, only its other layers can be changed"
+                 : sl.layer == 2 ? "%s has nothing on the Fn layer, only F1 to F12, Print, Scroll and Pause do"
                                : place_is_fn(caps, p, sl.input) ? "the second function of %s sits on Fn, not on Easy-Shift: use fn+KEY" : "%s has no second function",
                  rockcat_input_label(caps, sl.input));
         if (r == ROCKCAT_ERR_ARGUMENT && switched_layers(caps))

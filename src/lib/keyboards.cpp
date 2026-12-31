@@ -90,6 +90,16 @@ int rockcat_keyboard_light_strips(const rockcat_caps *caps)
     return d && d->keyboard && d->keyboard->borders ? 1 : 0;
 }
 
+int rockcat_keyboard_share_lights(const rockcat_caps *caps, rockcat_color *colors, int count)
+{
+    const device_desc *d = device_of(caps);
+    if (!d || !colors || count != caps->led_count)
+        return ROCKCAT_ERR_ARGUMENT;
+    if (d->family->share_lights)
+        d->family->share_lights(d, colors, count);
+    return ROCKCAT_OK;
+}
+
 int rockcat_keyboard_tells_keys(const rockcat_caps *caps)
 {
     const device_desc *d = device_of(caps);

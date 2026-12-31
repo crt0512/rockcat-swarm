@@ -14,6 +14,10 @@ struct keyboard_art {
     // body, then per picture set (0 = iso boards, 1 = the US one) the keycaps and what is printed on them
     // (some boards have a US body of their own, without it the one body is used for both)
     cairo_surface_t *body = nullptr, *body_us = nullptr, *caps[2] = {}, *legends[2] = {};
+    // a board that is lit all over and not just around the keys (Magma): the shape of that plate, and what is printed on it
+    // (only the free pictures have that one by itself)
+    cairo_surface_t *plate = nullptr, *plate_over = nullptr;
+    bool plate_dark = false; // on the picture of the board, with the light off
     int picture_w = 0, picture_h = 0; // size of the pictures
     int space_w = 0, space_h = 0;     // the coordinates the key table uses, the pictures get stretched onto that
     int region = 0;                   // which regional layout is shown
@@ -66,6 +70,27 @@ cairo_surface_t *load(int pid, const char *name, int *box = nullptr)
         }
     }
     return surface;
+}
+
+// is the plate a dark one? by the brightest tenth of it, between the keys its all shadows
+bool dark_plate(cairo_surface_t *body, cairo_surface_t *plate)
+{
+    if (!body || !plate || cairo_image_surface_get_format(body) != CAIRO_FORMAT_ARGB32 || cairo_image_surface_get_format(plate) != CAIRO_FORMAT_ARGB32)
+        return false;
+    cairo_surface_flush(body);
+    cairo_surface_flush(plate);
+    const int w = std::min(cairo_image_surface_get_width(body), cairo_image_surface_get_width(plate));
+    const int h = std::min(cairo_image_surface_get_height(body), cairo_image_surface_get_height(plate));
+    std::vector<int> green;
+    for (int y = 0; y < h; y += 4)
+        for (int x = 0; x < w; x += 4)
+            if (cairo_image_surface_get_data(plate)[y * cairo_image_surface_get_stride(plate) + 4 * x + 3] > 200)
+                green.push_back(cairo_image_surface_get_data(body)[y * cairo_image_surface_get_stride(body) + 4 * x + 1]);
+    if (green.empty())
+        return false;
+    const size_t bright = green.size() * 9 / 10;
+    std::nth_element(green.begin(), green.begin() + static_cast<long>(bright), green.end());
+    return green[bright] < 128;
 }
 
 // where the caps really are. the key table is a few pixels off the pictures, every key another way (with ROCCATs own ones too),
@@ -266,6 +291,57 @@ void fast_print(const keyboard_art *k, GtkWidget *w, cairo_t *cr, const cairo_ma
     cairo_restore(cr);
 }
 
+// the light in the plate of a board that is lit all over. light = what a key shows as r g b a, false = dark. from left to right,
+// at every step the average of the keys there, so the zones run into each other like behind the real plate
+template <typename F> void plate_light(const keyboard_art *k, GtkWidget *w, cairo_t *cr, const cairo_matrix_t &base, double level, F light)
+{
+    double x0 = 1e9, x1 = 0;
+    for (int i = 0; i < k->key_count; ++i) {
+        x0 = std::min<double>(x0, k->keys[i].x);
+        x1 = std::max<double>(x1, k->keys[i].x + k->keys[i].w);
+    }
+    if (x1 <= x0)
+        return;
+    cairo_pattern_t *across = cairo_pattern_create_linear(x0, 0, x1, 0);
+    constexpr int STEPS = 48;
+    for (int n = 0; n <= STEPS; ++n) {
+        const double x = x0 + (x1 - x0) * n / STEPS;
+        double sum[3] = {}, keys = 0;
+        for (int i = 0; i < k->key_count; ++i) {
+            const rockcat_key &key = k->keys[i];
+            rockcat_color c{};
+            if (x < key.x - 3 || x > key.x + key.w + 3)
+                continue;
+            ++keys;
+            if (!light(key, &c))
+                continue;
+            sum[0] += c.r * c.a / 65025.0;
+            sum[1] += c.g * c.a / 65025.0;
+            sum[2] += c.b * c.a / 65025.0;
+        }
+        if (keys < 1)
+            continue; // a gap between two blocks of keys, the steps next to it meet in there
+        // the hue at full and how bright it is as how much of it, like the light under the keys
+        const double top = std::max({sum[0], sum[1], sum[2]}) / keys;
+        if (top > 0)
+            cairo_pattern_add_color_stop_rgba(across, n / static_cast<double>(STEPS), sum[0] / keys / top, sum[1] / keys / top, sum[2] / keys / top, 0.8 * level * top);
+        else
+            cairo_pattern_add_color_stop_rgba(across, n / static_cast<double>(STEPS), 0, 0, 0, 0);
+    }
+    cairo_surface_t *ready = scaled_picture(k, w, cr, k->plate);
+    cairo_save(cr);
+    cairo_set_source(cr, across);
+    cairo_set_matrix(cr, &base);
+    // ROCCATs plates have the prints already on them. the white one gets tinted, its black prints stay black. on the dark one
+    // (Magma Mini) the light comes on top
+    if (!k->plate_over)
+        cairo_set_operator(cr, k->plate_dark ? CAIRO_OPERATOR_SCREEN : CAIRO_OPERATOR_MULTIPLY);
+    cairo_mask_surface(cr, ready, 0, 0);
+    cairo_restore(cr);
+    cairo_pattern_destroy(across);
+    fast_picture(k, w, cr, base, k->plate_over);
+}
+
 // a spot on the widget in the coordinates of the key table
 void to_keys(const keyboard_art *k, GtkWidget *w, double px, double py, double *x, double *y)
 {
@@ -413,6 +489,9 @@ keyboard_art *keyboard_load(app_state *s)
     int box[4] = {0, 0, 0, 0};
     k->body = load(pid, "body", box);
     k->body_us = load(pid, "body-us");
+    k->plate = load(pid, "plate");
+    k->plate_over = load(pid, "plate-over");
+    k->plate_dark = dark_plate(k->body, k->plate);
     k->caps[0] = load(pid, "keycaps-eu");
     k->legends[0] = load(pid, "legends-eu");
     k->caps[1] = load(pid, "keycaps-us");
@@ -438,7 +517,7 @@ void keyboard_free(keyboard_art *k)
 {
     if (!k)
         return;
-    for (cairo_surface_t *surface : {k->body, k->body_us, k->caps[0], k->caps[1], k->legends[0], k->legends[1]})
+    for (cairo_surface_t *surface : {k->body, k->body_us, k->plate, k->plate_over, k->caps[0], k->caps[1], k->legends[0], k->legends[1]})
         if (surface)
             cairo_surface_destroy(surface);
     for (auto &c : k->scaled_cache)
@@ -526,6 +605,26 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
             on[static_cast<size_t>(led)] = 1;
         }
     }
+    // the colour wave of the keyboard itself: a rainbow over the whole board, none of the stored colours in it. measured on a
+    // Magma: it goes from right to left, once around in 12 s at the slowest speed and in 1.6 s at
+    // the fastest. that the ones in between are even steps is a guess
+    const bool wave = effect == ROCKCAT_EFFECT_COLORWAVE && !whole;
+    if (wave) {
+        const double slow = 1 / 12.0, fast = 1 / 1.6;
+        double pace = (slow + fast) / 2; // rounds a second
+        if (s->speed && s->caps->effect_speed_max > s->caps->effect_speed_min)
+            pace = slow + (fast - slow) * (gtk_range_get_value(GTK_RANGE(s->speed)) - s->caps->effect_speed_min) / (s->caps->effect_speed_max - s->caps->effect_speed_min);
+        for (int i = 0; i < k->key_count; ++i) {
+            const int led = lamp(k->keys[i]);
+            if (led < 0 || led >= leds)
+                continue;
+            const double h = (k->keys[i].x + k->keys[i].w / 2.0) / k->space_w + s->preview_t * pace;
+            GdkRGBA rgb{0, 0, 0, 1};
+            gtk_hsv_to_rgb(h - std::floor(h), 1, 1, &rgb.red, &rgb.green, &rgb.blue);
+            frame[static_cast<size_t>(led)] = rockcat_color{255, static_cast<uint8_t>(rgb.red * 255), static_cast<uint8_t>(rgb.green * 255), static_cast<uint8_t>(rgb.blue * 255)};
+            on[static_cast<size_t>(led)] = 1;
+        }
+    }
     // colour flow: the keyboard wanders through the colours in place of its own, how bright they are follows the effect.
     // the speed is a guess
     if (const int way = s->flow_way && !engine_draws(s) ? combo_type(s->flow_way) : 0; way > 0 && effect != ROCKCAT_EFFECT_OFF)
@@ -568,6 +667,27 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
             on[static_cast<size_t>(i)] = c.a != 0;
         }
     }
+    // several keys on one light (Magma): the picture shows what the light does and not what every key would like to
+    if (!whole) {
+        for (int i = 0; i < leds; ++i)
+            if (!on[static_cast<size_t>(i)])
+                frame[static_cast<size_t>(i)].a = 0;
+        const std::vector<rockcat_color> own = frame;
+        rockcat_keyboard_share_lights(s->caps, frame.data(), leds);
+        for (int i = 0; i < leds; ++i) {
+            const rockcat_color &c = frame[static_cast<size_t>(i)], &o = own[static_cast<size_t>(i)];
+            if (c.a != o.a || c.r != o.r || c.g != o.g || c.b != o.b)
+                on[static_cast<size_t>(i)] = c.r || c.g || c.b;
+        }
+        // the average of a piece of rainbow is pale, a zone in a wave has one clean colour
+        for (int i = 0; wave && s->kb_layer != 1 && i < leds; ++i) {
+            rockcat_color &c = frame[static_cast<size_t>(i)];
+            const int low = std::min({c.r, c.g, c.b}), high = std::max({c.r, c.g, c.b});
+            if (high > low)
+                c = rockcat_color{c.a, static_cast<uint8_t>((c.r - low) * 255 / (high - low)), static_cast<uint8_t>((c.g - low) * 255 / (high - low)),
+                                  static_cast<uint8_t>((c.b - low) * 255 / (high - low))};
+        }
+    }
     // the brightness of the board dims everything alike. never all the way down, a black picture tells nobody anything
     double level = s->brightness ? 0.25 + 0.75 * gtk_range_get_value(GTK_RANGE(s->brightness)) / 255.0 : 1;
 
@@ -603,8 +723,16 @@ gboolean on_draw_keyboard(GtkWidget *w, cairo_t *cr, gpointer data)
     }
 
     fast_picture(k, w, cr, base, set == 1 && k->body_us ? k->body_us : k->body);
-    // light under the keys
-    for (int i = 0; i < k->key_count; ++i) {
+    if (k->plate)
+        plate_light(k, w, cr, base, level, [&](const rockcat_key &key, rockcat_color *c) {
+            const int led = lamp(key);
+            if (led < 0 || led >= leds || !on[static_cast<size_t>(led)])
+                return false;
+            *c = frame[static_cast<size_t>(led)];
+            return true;
+        });
+    // light under the keys (not on a plate, the edge around them would stop hard where a zone ends)
+    for (int i = 0; i < k->key_count && !k->plate; ++i) {
         const rockcat_key &key = k->keys[i];
         if (!(lamp(key) >= 0 && lamp(key) < leds) || !on[static_cast<size_t>(lamp(key))])
             continue;
@@ -779,7 +907,7 @@ void update_keyboard_preview(app_state *s)
         return;
     int effect = s->effect ? static_cast<int>(current_effect(s)) : static_cast<int>(ROCKCAT_EFFECT_FULLY_LIT);
     bool moving = effect == ROCKCAT_EFFECT_BLINKING || effect == ROCKCAT_EFFECT_BREATHING || effect == ROCKCAT_EFFECT_HEARTBEAT ||
-                  effect == ROCKCAT_EFFECT_IMPULSE;
+                  effect == ROCKCAT_EFFECT_IMPULSE || effect == ROCKCAT_EFFECT_COLORWAVE;
     moving = moving || s->idle_preview_t0 >= 0 || engine_draws(s) || (s->flow_way && combo_type(s->flow_way) > 0 && effect != ROCKCAT_EFFECT_OFF);
     if (moving && !s->preview_source)
         s->preview_source = g_timeout_add(40, preview_tick, s);
