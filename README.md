@@ -55,6 +55,7 @@ TLDR: 75 devices, 40 of them supported (Same Hardware/Firmware as tested ones), 
     - Magma
 - Other
     - Khan AIMO (USB Headset with lights)
+    - ELO 7.1 Air (Wireless Headset with lights)
 
 Devices on here might disappear and not be tested if they arrive broken beyond what I can fix or if they dont show up at all.
 
